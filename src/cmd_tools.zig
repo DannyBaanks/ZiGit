@@ -5,7 +5,7 @@ const Str = []const u8;
 const Args = []const [:0]const u8;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "filter-branch");
+    return eq(cmd, "filter-branch") or eq(cmd, "quiltimport");
 }
 
 pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
@@ -19,5 +19,6 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
 
 fn execute(ctx: *Ctx, cmd: Str, args: Args) !void {
     if (eq(cmd, "filter-branch")) return @import("tools_filter.zig").run(ctx, args);
+    if (eq(cmd, "quiltimport")) return @import("tools_quilt.zig").run(ctx, args);
     unreachable;
 }

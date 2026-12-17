@@ -51,3 +51,35 @@ t tools.filter-force exact "$tools_history"'
 t tools.filter-dirty exact "$tools_history"'
     echo unsaved >>other && $G filter-branch HEAD
 '
+
+# The oracle's quilt shell script expands the path to rebase-apply
+# unquoted. Give it a whitespace-free spelling inside our sandbox.
+tools_quilt='
+    git init -q &&
+    export GIT_DIR=/proc/$BASHPID/cwd/.git &&
+    mkdir queue && echo original >f && git add f && git commit -qm start &&
+    echo changed >f &&
+    { printf "Date: Sun, 10 Apr 2005 12:00:00 +0200\n\n"; git diff; } >queue/one.patch &&
+    git add f && echo final >f &&
+    { printf "From: Second Person <b@e>\nDate: Mon, 11 Apr 2005 11:00:00 +0000\nSubject: [RFC] [PATCH] second\n\nbody\n\n"; git diff; } >queue/two.patch &&
+    git restore --staged --worktree f &&
+    printf "# comment\none.patch -p1\n\ntwo.patch\n" >queue/series &&
+'
+t tools.quilt-series exact "$tools_quilt"'
+    $G quiltimport --author "First Person <a@e>" --patches queue --keep-non-patch &&
+    git log --format=raw && git ls-files -s && cat f && git reflog
+'
+t tools.quilt-dry exact "$tools_quilt"'
+    QUILT_PATCHES=queue $G quiltimport -n && git show-ref && cat f
+'
+t tools.quilt-custom exact "$tools_quilt"'
+    echo one.patch >list &&
+    $G quiltimport --series list --author "Test <t@e>" --patches queue &&
+    git cat-file commit HEAD && cat f
+'
+t tools.quilt-missing exact "$tools_quilt"'
+    $G quiltimport --patches absent
+'
+t tools.quilt-author exact "$tools_quilt"'
+    $G quiltimport --patches queue --author invalid
+'

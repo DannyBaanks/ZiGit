@@ -109,7 +109,7 @@ fn advice(s: *State, empty: bool) !u8 {
     try s.ctx.out.writeAll("To restore the original branch and stop patching, run \"git am --abort\".\n");
     return 128;
 }
-fn authorDate(s: *State, raw: Str) !Str {
+pub fn authorDate(s: *State, raw: Str) !Str {
     const when = if (mem.indexOfScalar(u8, raw, ',')) |i| raw[i + 1 ..] else raw;
     var fields = mem.tokenizeAny(u8, when, " \t");
     const day = fields.next() orelse return error.BadDate;
