@@ -14,3 +14,13 @@ t plumb.batch-command-error exact 'git init -q && echo flush | $G cat-file --bat
 t plumb.batch-packed exact "$plumb_tree"' && seq 2000 >big && git add big && git commit -qm big && echo change >>big && git commit -qam delta && git repack -ad && echo loose | git hash-object -w --stdin && $G cat-file --batch-all-objects --batch-check="%(objectname) %(objecttype) %(objectsize:disk) %(deltabase)" && $G cat-file --unordered --batch-all-objects --batch-check | sort'
 t plumb.batch-links exact "$plumb_tree"' && ln -s ../top.c dir/link && ln -s ../outside escape && ln -s cycle cycle && ln -s absent broken && git add . && git commit -qm links && printf "HEAD:dir/link\nHEAD:escape\nHEAD:cycle\nHEAD:broken\n" | $G cat-file --batch-check --follow-symlinks'
 t plumb.batch-sha256 exact 'git init -q --object-format=sha256 && echo x | git hash-object -w --stdin && $G cat-file --batch-all-objects --batch="%(objectname) %(deltabase)"'
+
+t plumb.rev-paths exact "$plumb_tree"' && cd dir/sub && $G rev-parse --show-cdup --git-common-dir --path-format=relative --git-dir --show-toplevel --path-format=absolute --git-path objects'
+t plumb.rev-local exact 'git init -q && $G rev-parse --local-env-vars && $G rev-parse --resolve-git-dir .git && $G rev-parse --resolve-git-dir nope'
+t plumb.rev-env exact 'git init -q && mkdir work && cd work && GIT_DIR=../.git $G rev-parse --show-prefix'
+t plumb.rev-default exact "$plumb_tree"' && $G rev-parse --default HEAD -- dir && $G rev-parse --default nope'
+t plumb.rev-quotes exact "$plumb_tree"' && $G rev-parse --sq-quote "two words" "don'\''t!" && $G rev-parse --sq HEAD -- "a b" "x!"'
+t plumb.rev-filter exact "$plumb_tree"' && for f in --flags --no-flags --revs-only --no-revs; do $G rev-parse "$f" --foo --max-count=4 HEAD -- top.c; done'
+t plumb.rev-disambiguate exact 'git init -q && printf 142 | git hash-object -w --stdin && printf 784 | git hash-object -w --stdin && $G rev-parse --disambiguate=8324'
+t plumb.rev-info exact "$plumb_tree"' && $G rev-parse --is-shallow-repository --show-object-format --since=1970-01-01T00:00:01Z && git update-ref refs/bisect/bad HEAD && $G rev-parse --symbolic-full-name --bisect'
+t plumb.show-exclude exact "$plumb_tree"' && printf "refs/heads/master\nabc refs/heads/new^{}\ninvalid\n" | $G show-ref --exclude-existing && printf "refs/tags/t\nrefs/heads/x\n" | $G show-ref --exclude-existing=refs/heads'

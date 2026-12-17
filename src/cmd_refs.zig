@@ -282,6 +282,7 @@ const Show = struct {
 };
 
 pub fn show(ctx: *Ctx, args: Args) !void {
+    if (args.len == 1 and eq(mem.sliceTo(args[0], '='), "--exclude-existing")) return @import("plumbing_rev.zig").exclude(ctx, args[0]);
     var r = ctx.openRepo();
     defer r.deinit();
     var s: refs.Store = .{ .repo = &r };
@@ -375,12 +376,12 @@ fn verifyFailed(ctx: *Ctx, quiet: bool) noreturn {
     ctx.die("Needed a single revision", .{});
 }
 
-fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
+pub fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
     const r = s.repo;
     const cfg = try refs.readConfig(r);
     const cwd = try std.process.currentPathAlloc(ctx.io, ctx.gpa);
-    const bare = r.common == null and refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
-    const root = if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
+    const bare = r.common == null and refs.boolean(cfg.get("core", "bare"), ctx.env.get("GIT_DIR") == null and !eq(std.fs.path.basename(r.path), ".git"));
+    const root = if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else if (ctx.env.get("GIT_DIR") != null) cwd else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
     const in_git = eq(cwd, r.path) or starts(cwd, s.fmt("{s}/", .{r.path}));
     const inside = !bare and !in_git;
     if (eq(a, "--absolute-git-dir")) return r.path;
