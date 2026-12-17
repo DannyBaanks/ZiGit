@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fault injection for object writes: every command that writes an object runs under strace
+# Fault injection for objects, config, the index and refs. In the object tests, every command that writes an object runs under strace
 # with one system call made to fail, in a fresh repository.
 #
 # Properties checked for each (command, fault):
@@ -8,9 +8,10 @@
 #   - on failure the object is absent; on success its name equals git's;
 #   - `git fsck --strict` is clean;
 #   - running the command again without the fault succeeds with git's object name.
-# git itself is not run under faults: it leaves tmp_obj_* behind on ENOSPC (LEDGER.md).
+# In the object tests git itself is not run under faults: it leaves tmp_obj_* behind on ENOSPC (LEDGER.md).
 #
-# Usage: tests/faults.sh path/to/zigit      (needs strace; exits 0 with a note if missing)
+# Usage: tests/faults.sh path/to/zigit (strace) or, on Linux without ptrace,
+# ZIGIT_FAULT_INJECTOR="$PWD/tests/refsfaults_inject.py" zig build faults
 set -u
 
 ZIGIT=$(realpath "$1")
@@ -169,6 +170,173 @@ if [ $? -eq 128 ] && [ -d target ] && [ ! -e target.lock ] && rmdir target &&
 else
 	fail=$((fail + 1)); failed+=("index/rename")
 fi
+
+# Refs. Probe both writers on a successful run, then fail exactly one
+# occurrence at a time. Git writes the oid and LF separately and appends
+# directly to logs. ZiGit copies an existing log and stages the new line.
+# Match the operations by destination, not by a shared syscall number.
+ref_calls=write,writev,pwrite64,pwritev,rename,renameat,renameat2
+export REF_TRACE=$ROOT/refs.trace
+trace_ref() {
+	local spec=$1
+	shift
+	: >"$REF_TRACE"
+	if [[ -n ${ZIGIT_FAULT_INJECTOR:-} ]]; then
+		"$ZIGIT_FAULT_INJECTOR" "$spec" "$@"
+	elif [[ $spec == *:when=0 ]]; then
+		strace -f -qq -o "$REF_TRACE" -e "trace=$ref_calls" "$@"
+	else
+		strace -f -qq -o "$REF_TRACE" -e "trace=$ref_calls" -e "inject=$spec" "$@"
+	fi
+}
+
+# A path missing from one snapshot may be created/deleted. A path in
+# both snapshots must survive, with one entire version of its contents.
+check_refs() {
+	local path
+	while read -r path; do
+		if [[ -d $path && ! -L $path && $path != *.lock ]]; then
+			[[ -d $before/$path ]] && continue
+			[[ -d $after/$path && -n $(find "$path" -type f -print -quit) ]] && continue
+		elif [[ -f $path && ! -L $path && $path != *.lock ]]; then
+			cmp -s "$path" "$before/$path" || cmp -s "$path" "$after/$path" || problems+=("unexpected bytes: $path")
+			continue
+		fi
+		problems+=("stray path: $path")
+	done < <(find .git)
+	while read -r path; do
+		[[ ! -f $after/$path || -f $path ]] || problems+=("lost $path")
+	done < <(cd "$before" && find .git -type f)
+}
+
+ref_faults() {
+	local impl=$1 exe=$2 probe=$base/$1-probe
+	shift 2
+	local -a writes=("$@") calls errors
+	local -A seen=()
+	local call op fault key rc dir spec case_name i=0 j=0
+	cp -a "$before" "$probe" && cd "$probe" || exit 2
+	trace_ref "$ref_calls:when=0" "$exe" "${args[@]}" <"$base/input" || exit 2
+	mapfile -t calls < <(sed -nE 's/^ *([0-9]+ +)?([a-z0-9]+) *\(.*/\2/p' "$REF_TRACE")
+	if [[ $impl == zigit ]]; then
+		diff -r "$after/.git" .git || exit 2
+	fi
+	for call in "${calls[@]}"; do
+		seen[$call]=$(( ${seen[$call]:-0} + 1 ))
+		if [[ $call == rename* ]]; then
+			op=publish
+			((j+=1))
+			errors=(EIO)
+		else
+			op=${writes[i]:?unexpected write in $impl}
+			((i+=1))
+			errors=(ENOSPC EIO)
+		fi
+		for fault in "${errors[@]}"; do
+			spec="$call:when=${seen[$call]}:error=$fault"
+			case_name="refs/$scenario/$spec"
+			key=$op-$fault
+			dir=$base/$impl-$spec
+			cp -a "$before" "$dir" && cd "$dir" || exit 2
+			trace_ref "$spec" "$exe" "${args[@]}" <"$base/input" 2>err
+			rc=$?
+			if ! grep -q '(INJECTED)' "$REF_TRACE"; then
+				echo "missing injection: $impl/$case_name" >&2
+				exit 2
+			fi
+			if [[ $impl == git ]]; then
+				# symbolic-ref reports log errors but still sets HEAD.
+				if [[ $scenario == symbolic && $op == log ]]; then
+					[[ $rc == 0 && -s err ]] || exit 2
+					sym_result[$fault]=$dir
+				else
+					[[ $rc == 1 || $rc == 128 ]] || exit 2
+				fi
+				[[ ${oracle[$key]:-$rc} == "$rc" ]] || exit 2
+				oracle[$key]=$rc
+				continue
+			fi
+			problems=()
+			[[ $rc == "${oracle[$key]}" ]] || problems+=("rc=$rc, git=${oracle[$key]}")
+			check_refs
+			if [[ ${oracle[$key]} == 0 ]]; then
+				[[ -s err ]] && diff -qr "${sym_result[$fault]}/.git" .git || problems+=("ignored log failure differs")
+			fi
+			# Retry from exactly the same post-fault state with each binary.
+			mkdir retry && cp -a .git retry/ || exit 2
+			(cd retry && git "${args[@]}" <"$base/input") >want || problems+=("git retry failed")
+			"$ZIGIT" "${args[@]}" <"$base/input" >out && cmp -s want out &&
+				diff -qr retry/.git .git || problems+=("retry differs from git")
+			if [[ ${oracle[$key]} != 0 ]]; then
+				diff -qr "$after/.git" .git || problems+=("retry differs from clean git")
+			fi
+			if (( ${#problems[@]} )); then
+				echo "FAIL $case_name: ${problems[*]}"
+				sed 's/^/    stderr: /' err
+				failed+=("$case_name")
+				((fail+=1))
+			else
+				((pass+=1))
+			fi
+		done
+	done
+	if (( i != ${#writes[@]} || j == 0 )); then
+		echo "incomplete trace: $impl/$scenario ($i writes, $j renames)" >&2
+		exit 2
+	fi
+}
+
+declare -A oracle sym_result
+for scenario in loose existing new packed symbolic batch head branch; do
+	base=$ROOT/refs-$scenario
+	before=$base/before
+	after=$base/git-probe
+	oracle=()
+	setup "$before"
+	first=$(git commit-tree "$TREE" -m first) &&
+	second=$(git commit-tree "$TREE" -p "$first" -m second) &&
+	git symbolic-ref HEAD refs/heads/main &&
+	git update-ref HEAD "$first" &&
+	git update-ref refs/heads/side "$second" || exit 2
+	: >"$base/input"
+	git_writes=(ref ref)
+	zig_writes=(ref)
+	case $scenario in
+	loose)
+		args=(update-ref refs/tags/no-log "$second")
+		git update-ref refs/tags/no-log "$first" || exit 2 ;;
+	existing)
+		args=(update-ref -m move refs/heads/side "$first")
+		git_writes+=(log)
+		zig_writes+=(log log) ;;
+	new)
+		args=(update-ref refs/heads/nested/new "$second")
+		git_writes+=(log)
+		zig_writes+=(log) ;;
+	packed)
+		git tag -a -m peeled example "$first" && git pack-refs --all || exit 2
+		args=(update-ref -d refs/tags/example)
+		git_writes=(packed)
+		zig_writes=(packed) ;;
+	symbolic)
+		args=(symbolic-ref -m switch HEAD refs/heads/side)
+		git_writes=(log ref)
+		zig_writes=(ref log log) ;;
+	batch)
+		printf 'update refs/heads/side %s\ncreate refs/heads/nested/new %s\n' "$first" "$second" >"$base/input"
+		args=(update-ref -m batch --stdin)
+		git_writes=(ref ref new new log newlog)
+		zig_writes=(ref log log new newlog) ;;
+	head|branch)
+		name=HEAD
+		[[ $scenario == branch ]] && name=refs/heads/main
+		args=(update-ref -m advance "$name" "$second")
+		if [[ $scenario == head ]]; then git_writes+=(headlog log); else git_writes+=(log headlog); fi
+		zig_writes+=(log log headlog headlog) ;;
+	esac
+	ref_faults git "$(command -v git)" "${git_writes[@]}"
+	ref_faults zigit "$ZIGIT" "${zig_writes[@]}"
+done
 
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

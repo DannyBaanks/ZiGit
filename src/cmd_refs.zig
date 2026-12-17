@@ -246,6 +246,7 @@ pub fn symbolic(ctx: *Ctx, args: Args) !void {
         if (starts(tx.detail, "Cannot delete")) ctx.die("{s}", .{tx.detail});
         report(ctx, if (tx.detail.len == 0) @errorName(e) else tx.detail);
     };
+    if (tx.detail.len != 0) try ctx.err.print("error: {s}\n", .{tx.detail});
 }
 
 const Show = struct {

@@ -443,6 +443,7 @@ const Lock = struct {
     via_head: ?Str = null,
     action: enum { hold, replace, remove } = .hold,
     published: bool = false,
+    log_backup: ?Str = null,
 
     fn write(l: *Lock, io: std.Io, data: Str) !void {
         try l.file.?.writeStreamingAll(io, data);
@@ -487,6 +488,7 @@ pub const Transaction = struct {
     detail: Str = "",
     dirs: std.StringHashMapUnmanaged(Dir) = .empty,
     locks: std.ArrayList(*Lock) = .empty,
+    groups: std.ArrayList(usize) = .empty,
     created: std.ArrayList(Str) = .empty,
     packed_lock: ?*Lock = null,
     committed: bool = false,
@@ -595,7 +597,8 @@ pub const Transaction = struct {
             error.FileNotFound => "",
             else => return e,
         };
-        try l.write(r.io, previous);
+        // Do not mark this lock for publication until both writes succeed.
+        try l.file.?.writeStreamingAll(r.io, previous);
         const who = tx.ident;
         var a: [64]u8 = undefined;
         var b: [64]u8 = undefined;
@@ -681,7 +684,15 @@ pub const Transaction = struct {
             if (!valid(target, true, false)) return error.InvalidRef;
             try l.write(r.io, tx.store.fmt("ref: {s}\n", .{target}));
             const dest = tx.store.follow(target) catch return;
-            if (dest.value.oid) |id| try tx.log(name, old, id);
+            // Git reports a failed symref log append but still sets the ref.
+            if (dest.value.oid) |id| tx.log(name, old, id) catch |err| {
+                const why: Str = switch (err) {
+                    error.NoSpaceLeft => "No space left on device",
+                    error.InputOutput => "Input/output error",
+                    else => return err,
+                };
+                tx.detail = tx.store.fmt("unable to append to '{s}/logs/{s}': {s}", .{ r.path, name, why });
+            };
             return;
         }
         // A verify has no direct write, but Git records the indirect
@@ -739,6 +750,8 @@ pub const Transaction = struct {
         for (updates) |u| {
             const begin = tx.locks.items.len;
             try tx.stage(u);
+            // Keep indices, not slices into a growing lock array.
+            try tx.groups.append(tx.store.repo.gpa, begin);
             // The directory entry keeps the lock alive. Release descriptors
             // as we go, leaving only the packed rewrite open until the end.
             for (tx.locks.items[begin..]) |item| {
@@ -769,12 +782,43 @@ pub const Transaction = struct {
         try l.write(r.io, output.written());
     }
 
-    pub fn commit(tx: *Transaction) !void {
+    // Finish one update while its ref lock is still held. If the ref or
+    // another log fails, restore the logs without allocating or writing data
+    // on a possibly full disk. Never undo a ref after releasing its lock.
+    fn publishGroup(tx: *Transaction, group: []*Lock) !void {
         const io = tx.store.repo.io;
-        if (tx.packed_lock) |l| try l.publish(io);
-        for (tx.locks.items) |l| {
-            if (l == tx.packed_lock) continue;
+        var complete = false;
+        defer for (group) |l| {
+            const base = std.fs.path.basename(l.name);
+            if (l.log_backup) |backup| {
+                if (!complete and l.published) {
+                    l.dir.rename(backup, l.dir, base, io) catch {};
+                } else l.dir.deleteFile(io, backup) catch {};
+            } else if (!complete and l.published and mem.startsWith(u8, l.name, "logs/")) {
+                l.dir.deleteFile(io, base) catch {};
+            }
+        };
+        for (group) |l| {
+            if (l.action != .replace or !mem.startsWith(u8, l.name, "logs/")) continue;
+            const backup = tx.store.fmt("{s}.lock", .{l.path});
+            if (l.dir.hardLink(std.fs.path.basename(l.name), l.dir, backup, io, .{})) {
+                l.log_backup = backup;
+            } else |err| if (err != error.FileNotFound) return err;
             try l.publish(io);
+        }
+        for (group) |l| {
+            if (l == tx.packed_lock or l.published) continue;
+            try l.publish(io);
+        }
+        complete = true;
+    }
+
+    pub fn commit(tx: *Transaction) !void {
+        if (tx.packed_lock) |l| try l.publish(tx.store.repo.io);
+        const groups = tx.groups.items;
+        for (groups, 0..) |begin, i| {
+            const end = if (i + 1 < groups.len) groups[i + 1] else tx.locks.items.len;
+            try tx.publishGroup(tx.locks.items[begin..end]);
         }
         tx.committed = true;
     }
