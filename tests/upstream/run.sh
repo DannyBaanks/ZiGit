@@ -35,7 +35,7 @@ while test "$1" = -C; do
 done
 case "$1" in
     init) shift; exec "$ZIGIT" init -b "$GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME" "$@" ;;
-    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse) exec "$ZIGIT" "$@" ;;
+    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse|for-each-ref) exec "$ZIGIT" "$@" ;;
     *) exec "$BUILT_GIT" "$@" ;;
 esac
 WRAPPER

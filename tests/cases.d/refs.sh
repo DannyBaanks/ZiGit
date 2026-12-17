@@ -113,3 +113,10 @@ t refs.log-date exact 'history r && cd r &&
     cat .git/logs/{HEAD,refs/heads/master} && $G rev-parse "master@{May 26 2005 23:31}" "master@{2005-05-25}" && $G cat-file blob "master@{2005-05-26 23:32}:hello.txt"'
 t refs.log-gap exact 'ref_history && printf "%s %s A <a@b> 1117150320 -0500\n%s %s A <a@b> 1117150380 -0500\n" "$c2" "$c1" "$c2" "$c1" > .git/logs/refs/heads/master &&
     $G rev-parse "master@{2005-05-26 23:32:12}" "master@{May 28 2005}"'
+t refs.each exact 'ref_history && git pack-refs --all && git update-ref refs/heads/sub/name "$c1" &&
+    $G for-each-ref && $G for-each-ref --sort=refname --format="%(refname) %(refname:short) %(objectname:short) %(objecttype) %(symref) %09%%"'
+t refs.each-pattern exact 'ref_history && git update-ref refs/heads/sub/name "$c1" &&
+    $G for-each-ref refs/heads && $G for-each-ref "refs/heads/*" "refs/tags/v?" &&
+    $G for-each-ref --sort=-refname "refs/**/[mn]*"'
+t refs.each-ambiguous exact 'ref_history && git tag master "$c1" && $G for-each-ref --format="%(objectname:short=5) %(refname:short) %(symref:short)"'
+t refs.each-invalid exact 'ref_history && $G for-each-ref --format="%(notanatom)"'

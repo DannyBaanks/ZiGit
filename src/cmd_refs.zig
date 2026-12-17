@@ -417,3 +417,164 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
         }
     }
 }
+
+const Field = union(enum) {
+    literal: Str,
+    refname: bool,
+    symref: bool,
+    objectname: usize,
+    objecttype,
+
+    fn parse(ctx: *Ctx, atom: Str) Field {
+        const colon = mem.indexOfScalar(u8, atom, ':') orelse atom.len;
+        const key = atom[0..colon];
+        const arg = if (colon < atom.len) atom[colon + 1 ..] else "";
+        const short = eq(arg, "short");
+        if (eq(key, "objecttype")) {
+            if (colon != atom.len) ctx.die("%(objecttype) does not take arguments", .{});
+            return .objecttype;
+        }
+        if (eq(key, "objectname")) {
+            if (short) return .{ .objectname = 7 };
+            if (arg.len == 0) return .{ .objectname = 64 };
+            if (starts(arg, "short=")) {
+                if (std.fmt.parseInt(usize, arg[6..], 10)) |n| return .{ .objectname = n } else |_| {}
+            }
+        } else if (eq(key, "symref") or eq(key, "refname")) {
+            if (short or arg.len == 0) return if (eq(key, "symref")) .{ .symref = short } else .{ .refname = short };
+        } else ctx.die("unknown field name: {s}", .{atom});
+        ctx.die("unrecognized %({s}) argument: {s}", .{ key, arg });
+    }
+
+    fn print(field: Field, ctx: *Ctx, s: *refs.Store, ref: refs.Ref) !void {
+        var buf: [64]u8 = undefined;
+        const oid = ref.value.oid.?;
+        const text = switch (field) {
+            .literal => |value| value,
+            .objectname => |n| refs.abbrev(s.repo, oid, n, &buf),
+            .objecttype => blk: {
+                const hdr = s.repo.readHeader(&oid) catch ctx.die("missing object {s} for {s}", .{ oid.hex(&buf), ref.name });
+                break :blk @tagName(hdr.kind);
+            },
+            .refname => |short| if (short) s.shorten(ref.name) else ref.name,
+            .symref => |short| blk: {
+                const target = ref.value.target orelse return;
+                break :blk if (short) s.shorten(target) else target;
+            },
+        };
+        try ctx.out.writeAll(text);
+    }
+};
+
+fn fields(ctx: *Ctx, format: Str) ![]Field {
+    var result: std.ArrayList(Field) = .empty;
+    var literal: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < format.len) : (i += 1) {
+        if (format[i] == '%' and i + 1 < format.len) {
+            if (format[i + 1] == '(') {
+                const end = mem.indexOfScalarPos(u8, format, i + 2, ')') orelse ctx.usage("git for-each-ref [<options>] [<pattern>]");
+                if (literal.items.len != 0) try result.append(ctx.gpa, .{ .literal = try literal.toOwnedSlice(ctx.gpa) });
+                try result.append(ctx.gpa, Field.parse(ctx, format[i + 2 .. end]));
+                i = end;
+                continue;
+            }
+            if (format[i + 1] == '%') {
+                i += 1;
+            } else if (i + 2 < format.len and std.ascii.isHex(format[i + 1]) and std.ascii.isHex(format[i + 2])) {
+                try literal.append(ctx.gpa, try std.fmt.parseInt(u8, format[i + 1 ..][0..2], 16));
+                i += 2;
+                continue;
+            }
+        }
+        try literal.append(ctx.gpa, format[i]);
+    }
+    if (literal.items.len != 0) try result.append(ctx.gpa, .{ .literal = literal.items });
+    return result.items;
+}
+
+fn charClass(set: Str, c: u8) bool {
+    const invert = starts(set, "!") or starts(set, "^");
+    var i: usize = @intFromBool(invert);
+    while (i < set.len) : (i += 1) {
+        if (i + 2 < set.len and set[i + 1] == '-') {
+            if (c >= set[i] and c <= set[i + 2]) return !invert;
+            i += 2;
+        } else if (c == set[i]) return !invert;
+    }
+    return invert;
+}
+
+// Track matching prefixes without recursive backtracking. '*' stays within
+// a component. A whole '**' component can consume directory separators too.
+fn matchesRef(gpa: mem.Allocator, name: Str, p: Str) !bool {
+    if (mem.indexOfAny(u8, p, "*?[") == null)
+        return starts(name, p) and (name.len == p.len or mem.endsWith(u8, p, "/") or name[p.len] == '/');
+    const state = try gpa.alloc(bool, name.len + 1);
+    defer gpa.free(state);
+    @memset(state, false);
+    state[0] = true;
+    var i: usize = 0;
+    while (i < p.len) : (i += 1) {
+        const c = p[i];
+        if (c == '*') {
+            const all = (i == 0 or p[i - 1] == '/') and starts(p[i..], "**") and (i + 2 == p.len or p[i + 2] == '/');
+            const dirs = all and i + 2 < p.len;
+            if (all) i += if (dirs) @as(usize, 2) else 1;
+            var active = false;
+            for (name, 0..) |ch, j| {
+                active = (active or state[j]) and (all or ch != '/');
+                state[j + 1] = state[j + 1] or (active and (!dirs or ch == '/'));
+            }
+            continue;
+        }
+        const end = if (c == '[') mem.indexOfScalarPos(u8, p, i + 1, ']') else null;
+        var j = name.len;
+        while (j > 0) : (j -= 1) {
+            const ch = name[j - 1];
+            const ok = if (end) |k| ch != '/' and charClass(p[i + 1 .. k], ch) else if (c == '?') ch != '/' else c == ch;
+            state[j] = state[j - 1] and ok;
+        }
+        state[0] = false;
+        if (end) |k| i = k;
+    }
+    return state[name.len];
+}
+
+pub fn forEach(ctx: *Ctx, args: Args) !void {
+    var r = ctx.openRepo();
+    defer r.deinit();
+    var s: refs.Store = .{ .repo = &r };
+    var patterns: std.ArrayList(Str) = .empty;
+    var format: Str = "%(objectname) %(objecttype)\t%(refname)";
+    var reverse = false;
+    var options = true;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (!options or !starts(a, "-")) {
+            try patterns.append(ctx.gpa, a);
+        } else if (eq(a, "--")) {
+            options = false;
+        } else if (starts(a, "--format=")) {
+            format = a[9..];
+        } else if (eq(a, "--format") and i + 1 < args.len) {
+            i += 1;
+            format = args[i];
+        } else if (eq(a, "--sort=refname") or eq(a, "--sort=-refname")) {
+            reverse = eq(a, "--sort=-refname");
+        } else ctx.usage("git for-each-ref [<options>] [<pattern>]");
+    }
+    const tokens = try fields(ctx, format);
+    const all = s.list() catch |e| ctx.die("unable to read refs: {t}", .{e});
+    if (reverse) mem.reverse(refs.Ref, all);
+    for (all) |ref| {
+        if (patterns.items.len != 0) {
+            for (patterns.items) |pat| {
+                if (try matchesRef(ctx.gpa, ref.name, pat)) break;
+            } else continue;
+        }
+        for (tokens) |token| try token.print(ctx, &s, ref);
+        try ctx.out.writeByte('\n');
+    }
+}

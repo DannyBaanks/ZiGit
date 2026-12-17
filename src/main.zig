@@ -88,6 +88,8 @@ pub fn main(init: std.process.Init) !void {
         try @import("cmd_refs.zig").show(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "rev-parse")) {
         try @import("cmd_refs.zig").revParse(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "for-each-ref")) {
+        try @import("cmd_refs.zig").forEach(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {
