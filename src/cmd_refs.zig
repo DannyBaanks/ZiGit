@@ -2,6 +2,7 @@ const std = @import("std");
 const main = @import("main.zig");
 const Ctx = main.Ctx;
 const refs = @import("refs.zig");
+const index = @import("index.zig");
 const mem = std.mem;
 const Str = []const u8;
 const Args = []const [:0]const u8;
@@ -11,6 +12,38 @@ fn eq(a: Str, b: Str) bool {
 }
 fn starts(a: Str, b: Str) bool {
     return mem.startsWith(u8, a, b);
+}
+
+/// `:path` and `:N:path` name the blob staged in the index (stage 0 by default).
+/// `:/text` searches commit messages and is not handled here.
+fn indexRevision(ctx: *Ctx, r: *const @import("repo.zig").Repo, name: Str, other: *?u2) !?@import("object.zig").Oid {
+    if (name.len < 2 or name[0] != ':' or name[1] == '/') return null;
+    var path = name[1..];
+    var stage: u2 = 0;
+    if (path.len >= 2 and path[1] == ':' and path[0] >= '0' and path[0] <= '3') {
+        stage = @intCast(path[0] - '0');
+        path = path[2..];
+    }
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.gpa);
+    const file = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(ctx.gpa, &.{ cwd, p }) else try std.fs.path.join(ctx.gpa, &.{ r.path, "index" });
+    const data = std.Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.gpa, .unlimited) catch return error.NotFound;
+    var discard: std.Io.Writer.Discarding = .init(&.{});
+    const idx = index.Index.decode(ctx.gpa, r.algo, data, &discard.writer) catch return error.NotFound;
+    var i = idx.lower(path);
+    while (i < idx.entries.items.len and eq(idx.entries.items[i].path, path)) : (i += 1) {
+        if (idx.entries.items[i].stage == stage) return idx.entries.items[i].oid;
+        if (other.* == null) other.* = idx.entries.items[i].stage;
+    }
+    return error.NotFound;
+}
+
+/// Git's diagnosis for an index path that did not resolve (setup.c/object-name.c).
+fn indexMissing(ctx: *Ctx, name: Str, other: ?u2) noreturn {
+    const has_stage = name.len >= 3 and name[2] == ':' and name[1] >= '0' and name[1] <= '3';
+    const path = if (has_stage) name[3..] else name[1..];
+    if (other) |found| ctx.die("path '{s}' is in the index, but not at stage {c}\nhint: Did you mean ':{d}:{s}'?", .{ path, if (has_stage) name[1] else '0', found, path });
+    std.Io.Dir.cwd().access(ctx.io, path, .{}) catch ctx.die("path '{s}' does not exist (neither on disk nor in the index)", .{path});
+    ctx.die("path '{s}' exists on disk, but not in the index", .{path});
 }
 
 pub fn check(ctx: *Ctx, args: Args) !void {
@@ -346,11 +379,11 @@ fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
     const cfg = try refs.readConfig(r);
     const cwd = try std.process.currentPathAlloc(ctx.io, ctx.gpa);
     const bare = refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
-    const root = std.fs.path.dirname(r.path) orelse "/";
+    const root = if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
     const in_git = eq(cwd, r.path) or starts(cwd, s.fmt("{s}/", .{r.path}));
     const inside = !bare and !in_git;
     if (eq(a, "--absolute-git-dir")) return r.path;
-    if (eq(a, "--git-dir")) return ctx.env.get("GIT_DIR") orelse if (eq(cwd, r.path)) "." else if (inside and eq(root, cwd)) ".git" else r.path;
+    if (eq(a, "--git-dir")) return ctx.env.get("GIT_DIR") orelse if (eq(cwd, r.path)) "." else if (inside and eq(root, cwd) and eq(std.fs.path.dirname(r.path) orelse "", cwd)) ".git" else r.path;
     if (eq(a, "--is-bare-repository")) return if (bare) "true" else "false";
     if (eq(a, "--is-inside-work-tree")) return if (inside) "true" else "false";
     if (eq(a, "--is-inside-git-dir")) return if (in_git) "true" else "false";
@@ -407,10 +440,13 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
     if (revisions.items.len == 0 and default != null) try revisions.append(ctx.gpa, default.?);
     if (verify and revisions.items.len != 1) verifyFailed(ctx, quiet);
     for (revisions.items) |name| {
-        const oid = refs.resolve(&r, name, if (quiet and mem.indexOf(u8, name, "@{") != null) null else ctx.err) catch |e| {
+        var other: ?u2 = null;
+        const staged = indexRevision(ctx, &r, name, &other);
+        const oid = (if (staged) |o| (o orelse refs.resolve(&r, name, if (quiet and mem.indexOf(u8, name, "@{") != null) null else ctx.err)) else |e| e) catch |e| {
             if (e == error.LogTooShort) ctx.exit(128);
             if (verify) verifyFailed(ctx, quiet);
             try ctx.out.print("{s}\n", .{name});
+            if (staged) |_| {} else |_| indexMissing(ctx, name, other);
             std.Io.Dir.cwd().access(ctx.io, name, .{}) catch ctx.die("ambiguous argument '{s}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", .{name});
             continue;
         };

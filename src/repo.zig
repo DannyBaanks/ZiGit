@@ -13,10 +13,13 @@ pub const Repo = struct {
     path: []const u8,
     dir: Dir,
     algo: object.Algo,
+    /// Directory that held the `.git` file, when the repository was found through one.
+    gitfile_root: ?[]const u8 = null,
 
     pub fn deinit(repo: *Repo) void {
         repo.dir.close(repo.io);
         repo.gpa.free(repo.path);
+        if (repo.gitfile_root) |p| repo.gpa.free(p);
     }
 
     fn objectPath(_: *const Repo, oid: *const Oid, buf: *[80]u8) []const u8 {
@@ -158,10 +161,12 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     const cwd = std.process.currentPathAlloc(io, gpa) catch return error.NotARepository;
     defer gpa.free(cwd);
 
+    var gitfile_root: ?[]const u8 = null;
+    errdefer if (gitfile_root) |p| gpa.free(p);
     const git_dir = if (env.get("GIT_DIR")) |d|
         try std.fs.path.resolve(gpa, &.{ cwd, d })
     else
-        try discover(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"));
+        try discoverFrom(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"), &gitfile_root);
     errdefer gpa.free(git_dir);
 
     var dir = Dir.openDirAbsolute(io, git_dir, .{}) catch return error.NotARepository;
@@ -169,17 +174,30 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     if (!isGitDir(io, dir)) return error.NotARepository;
 
     const algo = try readFormat(io, gpa, dir, failure);
-    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo };
+    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root };
 }
 
 pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {
+    var root: ?[]const u8 = null;
+    defer if (root) |p| gpa.free(p);
+    return discoverFrom(io, gpa, cwd, ceilings, &root);
+}
+
+fn discoverFrom(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8, gitfile_root: *?[]const u8) OpenError![]const u8 {
     var cur: []const u8 = cwd;
     while (true) {
         const candidate = try std.fs.path.join(gpa, &.{ cur, ".git" });
         if (Dir.openDirAbsolute(io, candidate, .{})) |d| {
             defer d.close(io);
             if (isGitDir(io, d)) return candidate;
-        } else |_| {}
+        } else |_| if (try readGitfile(io, gpa, cur, candidate)) |target| {
+            gpa.free(candidate);
+            gitfile_root.* = gpa.dupe(u8, cur) catch |e| {
+                gpa.free(target);
+                return e;
+            };
+            return target;
+        }
         gpa.free(candidate);
         // A bare repository takes precedence over an enclosing work tree.
         if (Dir.openDirAbsolute(io, cur, .{})) |d| {
@@ -192,6 +210,23 @@ pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) 
             while (it.next()) |path| if (std.mem.eql(u8, path, cur)) return error.NotARepository;
         }
     }
+}
+
+/// A `.git` file (submodules, linked worktrees) holds `gitdir: <path>`, relative to its directory.
+fn readGitfile(io: Io, gpa: Allocator, base: []const u8, file: []const u8) OpenError!?[]const u8 {
+    var buf: [4096]u8 = undefined;
+    const text = Dir.cwd().readFile(io, file, &buf) catch return null;
+    const line = std.mem.trimEnd(u8, text, "\r\n");
+    if (!std.mem.startsWith(u8, line, "gitdir: ")) return null;
+    const target = try std.fs.path.resolve(gpa, &.{ base, line["gitdir: ".len..] });
+    var d = Dir.openDirAbsolute(io, target, .{}) catch {
+        gpa.free(target);
+        return null;
+    };
+    defer d.close(io);
+    if (isGitDir(io, d)) return target;
+    gpa.free(target);
+    return null;
 }
 
 fn isGitDir(io: Io, dir: Dir) bool {

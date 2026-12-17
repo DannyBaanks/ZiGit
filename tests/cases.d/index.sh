@@ -134,3 +134,11 @@ t index.symlinks-false exact 'history && git config core.symlinks false && git u
 t index.fifo exact 'git init -q && mkfifo pipe && timeout 2 "$G" update-index --add pipe'
 t index.quoted-info exact 'history && printf "100644 %s\t\"line\\\\nwith\\\\t\\\\303\\\\261\"\n" "$b1" | $G update-index --index-info &&
 	git ls-files -s && $G ls-files -s'
+
+# rev-parse reads `:path` and `:N:path` from the index (GIT_INDEX_FILE included).
+t index.rev-parse-path exact 'git init -q && echo hi >f && mkdir d && echo x >d/y && git add f d/y &&
+	$G rev-parse :f :0:f :d/y && $G rev-parse --verify :d/y && cp .git/index alt && git rm -q --cached f &&
+	GIT_INDEX_FILE=alt $G rev-parse :f'
+t index.rev-parse-stage exact 'git init -q && b=$(echo b | git hash-object -w --stdin) &&
+	printf "100644 %s 1\tc\n100644 %s 2\tc\n" $b $b | git update-index --index-info && $G rev-parse :1:c :2:c && $G rev-parse :c'
+t index.rev-parse-missing exact 'git init -q && echo x >disk && echo y >f && git add f; $G rev-parse :nope; $G rev-parse :disk; $G rev-parse --verify -q :nope'

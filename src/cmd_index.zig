@@ -161,7 +161,7 @@ fn lockFailed(s: *State, lock_path: Bytes) error{Reported} {
 fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
     const a = ctx.gpa;
     const cwd = try std.process.currentPathAlloc(ctx.io, a);
-    const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
+    const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (repo.gitfile_root) |r| r else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
     const prefix = if (cwd.len > root.len and starts(cwd, root) and cwd[root.len] == '/') try std.mem.concat(a, u8, &.{ cwd[root.len + 1 ..], "/" }) else "";
     const cfg = repo.dir.readFileAlloc(ctx.io, "config", a, .unlimited) catch "";
     var s = State{ .ctx = ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = try config.parse(a, cfg) };
