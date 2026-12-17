@@ -22,6 +22,8 @@ pub const Record = struct {
     time: u64,
     headers: Str,
     message: Str,
+    boundary: bool = false,
+    links: std.ArrayList(Oid) = .empty,
 
     pub fn read(r: *const Repo, oid: Oid) !Record {
         const obj = try r.readObject(&oid);
@@ -83,8 +85,9 @@ pub const Message = struct {
     }
 };
 
-pub const Order = enum { normal, date, topo };
+pub const Order = enum { normal, date, author, topo };
 pub const Options = struct {
+    filter: ?*const @import("history_filter.zig").Filter = null,
     order: Order = .normal,
     first_parent: bool = false,
     merges: ?bool = null,
@@ -99,9 +102,18 @@ const Node = struct {
     seen: bool = false,
     children: usize = 0,
     serial: usize = 0,
+    same: bool = false,
+    selected: ?[]const Oid = null,
+    emitted: bool = false,
+
+    fn authorTime(n: *Node) u64 {
+        const v = n.record.author.date;
+        return std.fmt.parseInt(u64, v[0 .. mem.indexOfScalar(u8, v, ' ') orelse v.len], 10) catch 0;
+    }
 
     fn priority(order: Order, l: *Node, r: *Node) std.math.Order {
         if (order == .topo) return std.math.order(r.serial, l.serial);
+        if (order == .author) return if (l.authorTime() != r.authorTime()) std.math.order(r.authorTime(), l.authorTime()) else std.math.order(l.serial, r.serial);
         if (l.record.time != r.record.time) return std.math.order(r.record.time, l.record.time);
         return std.math.order(l.serial, r.serial);
     }
@@ -136,9 +148,22 @@ pub const Walker = struct {
         }
     }
 
-    fn parents(n: *Node, opts: Options) []const Oid {
+    fn parents(w: *Walker, n: *Node, opts: Options) ![]const Oid {
+        if (n.selected) |ps| return ps;
         const p = n.record.parents;
-        return if (opts.first_parent and p.len > 1) p[0..1] else p;
+        const ps = if (opts.first_parent and p.len > 1) p[0..1] else p;
+        n.selected = ps;
+        if (opts.filter) |f| if (f.paths.len != 0) {
+            if (ps.len == 0) n.same = try f.same(w.repo, n.record.tree, null);
+            for (ps, 0..) |id, i| {
+                if (try f.same(w.repo, n.record.tree, (try w.node(id)).record.tree)) {
+                    n.same = true;
+                    if (!f.full) n.selected = ps[i..][0..1];
+                    break;
+                }
+            }
+        };
+        return n.selected.?;
     }
 
     pub fn walk(w: *Walker, opts: Options) ![]*const Record {
@@ -159,7 +184,7 @@ pub const Walker = struct {
             var graph: std.ArrayList(*Node) = .empty;
             while (queue.pop()) |n| {
                 try graph.append(a, n);
-                for (parents(n, opts)) |id| {
+                for (try w.parents(n, opts)) |id| {
                     const p = try w.node(id);
                     if (p.excluded) continue;
                     p.children += 1;
@@ -182,11 +207,15 @@ pub const Walker = struct {
         var skip = opts.skip;
         while (result.items.len < opts.limit) {
             const n = queue.pop() orelse break;
-            if (opts.merges == null or opts.merges.? == (n.record.parents.len > 1)) {
-                if (skip != 0) skip -= 1 else try result.append(a, &n.record);
+            _ = try w.parents(n, opts);
+            if (!n.same and (opts.merges == null or opts.merges.? == (n.record.parents.len > 1)) and (opts.filter == null or try opts.filter.?.matches(w.repo, &n.record))) {
+                if (skip != 0) skip -= 1 else {
+                    n.emitted = true;
+                    try result.append(a, &n.record);
+                }
                 if (result.items.len == opts.limit) break;
             }
-            for (parents(n, opts)) |id| {
+            for (try w.parents(n, opts)) |id| {
                 const p = try w.node(id);
                 if (p.excluded) continue;
                 if (opts.order == .normal) {
@@ -199,6 +228,23 @@ pub const Walker = struct {
                 p.serial = serial;
                 serial += 1;
                 try queue.push(a, p);
+            }
+        }
+        if (opts.filter) |f| {
+            if (f.children or f.boundary) {
+                const shown = result.items.len;
+                for (0..shown) |i| {
+                    const rec = result.items[i];
+                    for (rec.parents) |id| {
+                        const p = try w.node(id);
+                        if (f.children) try p.record.links.insert(a, 0, rec.oid);
+                        if (f.boundary and !p.emitted) {
+                            p.record.boundary = true;
+                            p.emitted = true;
+                            try result.append(a, &p.record);
+                        }
+                    }
+                }
             }
         }
         if (opts.reverse) mem.reverse(*const Record, result.items);
