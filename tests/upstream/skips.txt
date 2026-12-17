@@ -1850,6 +1850,7 @@ t1410.14 Counts depend on date-based deletion and rewind in cases 12-13
 t1410.15 Counts depend on date-based deletion and rewind in cases 12-13
 t1410.16 Counts depend on date-based deletion and rewind in cases 12-13
 t1410.18 Counts depend on date-based deletion and rewind in cases 12-13
+t1410.23 Upstream expected failure for non-commit entries unexpectedly passes because ZiGit displays them all
 t1450.2 Alternate object databases are unsupported
 t1450.77 Alternate object databases are unsupported
 t1450.4 Loose corruption or unknown-type diagnostics differ
