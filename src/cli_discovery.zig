@@ -52,5 +52,14 @@ pub fn check(c: *Ctx) !void {
         const value = if (mem.startsWith(u8, e.value, "~/")) try path.join(c.gpa, &.{ c.env.get("HOME") orelse continue, e.value[2..] }) else e.value;
         if (mem.eql(u8, value, "*") or mem.eql(u8, value, tree)) safe = true;
     }
-    if (!safe) c.die("detected dubious ownership in repository at '{s}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory {s}", .{ tree, try @import("cli_config.zig").quote(c.gpa, tree) });
+    if (!safe) c.die("detected dubious ownership in repository at '{s}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory {s}", .{ tree, try quotePretty(c.gpa, tree) });
+}
+
+/// git's sq_quote_buf_pretty: leave the value bare when every byte is
+/// alphanumeric or one of `+,-./:=@_^`, otherwise single-quote it.
+fn quotePretty(a: std.mem.Allocator, value: []const u8) ![]const u8 {
+    const bare = value.len > 0 and for (value) |ch| {
+        if (!std.ascii.isAlphanumeric(ch) and std.mem.indexOfScalar(u8, "+,-./:=@_^", ch) == null) break false;
+    } else true;
+    return if (bare) value else @import("cli_config.zig").quote(a, value);
 }

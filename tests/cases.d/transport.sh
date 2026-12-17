@@ -139,4 +139,4 @@ $G ls-remote linked && git clone -q --upload-pack="$G upload-pack" "file://$PWD/
 git -C copy show-ref && git -C copy fsck && rm -rf copy'
 # A checkout after clone leaves no ORIG_HEAD and only the clone entry in the reflog.
 t transport.clone-checkout-state exact "$transport_setup"' && $G clone -q source copy && cat copy/file && git -C copy status --porcelain &&
-test ! -e copy/.git/ORIG_HEAD && git -C copy reflog --format=%gs'
+test ! -e copy/.git/ORIG_HEAD && git -C copy reflog --format=%gs && rm -rf copy'
