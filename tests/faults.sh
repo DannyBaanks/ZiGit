@@ -833,5 +833,62 @@ for operation in add absorbgitdirs; do
     done
     ((published>=3)) || exit 2
 done
+# F13 tools. A bare rewrite keeps the trace to the publishing process.
+# Each failure must leave every branch, backup and log at its original value.
+tools_fixture() {
+    git init -qb main "$1" && cd "$1" || exit 2
+    echo before >f && git add f && git commit -qm base || exit 2
+    if [[ $operation == filter ]]; then
+        git commit --allow-empty -qm empty && git branch side && git config core.bare true && cd .git || exit 2
+        args=(filter-branch --prune-empty -- --branches)
+    else
+        mkdir patches && echo change.patch >patches/series
+        { echo "From: Example <a@example.com>"; echo "Date: Sun, 10 Apr 2005 12:00:00 +0200"; echo; echo after >f; git diff; } >patches/change.patch
+        git restore f || exit 2
+        args=(quiltimport)
+    fi
+    git show-ref >before-refs && git reflog >before-log || exit 2
+    if [[ $operation == quilt ]]; then cp .git/index before-index || exit 2; fi
+}
+tools_consistent() {
+    [[ -z $(find . -name '*.lock' -o -name '*.lock.orig' -o -name .git-rewrite) ]] &&
+    git show-ref | cmp - before-refs && git reflog | cmp - before-log &&
+    { [[ $operation == filter ]] || { cmp .git/index before-index && [[ $(cat f) == before ]]; }; }
+}
+export FILTER_BRANCH_SQUELCH_WARNING=1
+for operation in filter quilt; do
+    tools_fixture "$ROOT/tools-$operation"
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" >out 2>err || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+    declare -A tools_seen=()
+    published=0
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        tools_seen[$entry]=$(( ${tools_seen[$entry]:-0} + 1 ))
+        case $call in
+            rename*) ((published+=1)); fault=EIO ;;
+            write|writev) ((published==0)) || continue; fault=ENOSPC ;;
+            *) continue ;;
+        esac
+        spec="$call:when=${tools_seen[$entry]}:error=$fault"
+        tools_fixture "$ROOT/tools-$operation-${spec//:/-}"
+        if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err &&
+           grep -q '(INJECTED)' "$REF_TRACE" && tools_consistent &&
+           "$ZIGIT" "${args[@]}" >out 2>err && git fsck --strict >out 2>err &&
+           { if [[ $operation == filter ]]; then
+                 test "$(git rev-parse main)" = "$(git rev-parse side)" &&
+                 test "$(git rev-parse refs/original/refs/heads/main)" = "$(awk 'NR==1 {print $1}' before-refs)" &&
+                 test "$(git log -1 --format=%s)" = base
+             else test "$(cat f)" = after && git diff --exit-code HEAD; fi; }; then
+            echo "ok     tools-$operation/$spec"
+            ((pass+=1))
+        else
+            echo "FAIL   tools-$operation/$spec"
+            failed+=("tools-$operation/$spec")
+            ((fail+=1))
+        fi
+    done
+    ((published>=3)) || exit 2
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
