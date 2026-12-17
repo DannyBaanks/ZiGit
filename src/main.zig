@@ -91,6 +91,12 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("cli_pull.zig").run(&ctx, args);
     } else if (@import("cli_tracking.zig").handles(cmd, args)) {
         @import("cli_tracking.zig").run(&ctx, cmd, args);
+    } else if (std.mem.eql(u8, cmd, "merge-ours")) {
+        @import("cmd_merge2.zig").ours(&ctx) catch ctx.exit(2);
+    } else if (std.mem.eql(u8, cmd, "range-diff")) {
+        @import("cmd_merge2.zig").rangeDiff(&ctx, args) catch |e| ctx.die("range-diff: {t}", .{e});
+    } else if (std.mem.eql(u8, cmd, "rerere")) {
+        @import("cmd_merge2.zig").run(&ctx, args) catch |e| ctx.die("rerere: {t}", .{e});
     } else if (@import("cmd_merge.zig").handles(cmd, args)) {
         @import("cmd_merge.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "merge-file")) {

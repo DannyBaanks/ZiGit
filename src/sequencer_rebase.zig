@@ -49,6 +49,7 @@ const Rebase = struct {
     onto: Oid,
     name: Str,
     quiet: bool,
+    rr_auto: ?bool = null,
     done: Str = "",
     total: usize,
 
@@ -91,7 +92,9 @@ const Rebase = struct {
         try b.state(prefix ++ "patch", patch.written());
         try b.finish("", &.{});
         const desc = fmt(s, "{s}... {s}", .{ branch.short(s, rec.oid), try seq.subject(s, rec) });
-        try s.ctx.err.print("error: could not apply {s}\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\nCould not apply {s}\n", .{ desc, desc });
+        try s.ctx.err.print("error: could not apply {s}\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nhint: You can instead skip this commit: run \"git rebase --skip\".\nhint: To abort and get back to the state before \"git rebase\", run \"git rebase --abort\".\n", .{desc});
+        try @import("merge2.zig").run(s, "", &.{}, r.rr_auto);
+        try s.ctx.err.print("Could not apply {s}\n", .{desc});
         return error.Refused;
     }
     fn pick(r: *Rebase, rec: log.Record, rest: []const Oid) !void {
@@ -168,10 +171,12 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     var upstream: ?Str = null;
     var action: enum { start, proceed, skip, abort } = .start;
     var quiet = false;
+    var rr_auto: ?bool = null;
     var force = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
+        if (@import("merge2.zig").option(arg, &rr_auto)) continue;
         if (eq(arg, "--onto")) {
             i += 1;
             if (i >= args.len) return s.usage("rebase");
@@ -200,7 +205,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     const head = try resolve(s, "HEAD");
     var ids: List = .empty;
     const a = s.ctx.gpa;
-    var r = Rebase{ .s = s, .head = head, .original = head, .onto = head, .name = "detached HEAD", .total = 0, .quiet = quiet };
+    var r = Rebase{ .s = s, .head = head, .original = head, .onto = head, .name = "detached HEAD", .total = 0, .quiet = quiet, .rr_auto = rr_auto };
     const existing = try seq.saved(s, prefix ++ "head-name");
     if (action == .start) {
         if (existing != null or try m.read(s, "MERGE_HEAD") != null or try m.read(s, "CHERRY_PICK_HEAD") != null) return s.fatal("another operation is in progress", .{});
@@ -231,12 +236,14 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
         r.original = try resolve(s, try load(s, "orig-head"));
         r.onto = try resolve(s, try load(s, "onto"));
         r.quiet = try m.read(s, prefix ++ "quiet") != null;
+        if (action == .abort or action == .skip) try @import("merge2.zig").run(s, "clear", &.{}, null);
         if (action == .abort) return r.finish(true);
         r.done = try m.read(s, prefix ++ "done") orelse "";
         r.total = try std.fmt.parseInt(usize, try load(s, "end"), 10);
         try seq.parseTodo(s, try load(s, "git-rebase-todo"), "pick", &ids);
         if (ids.items.len > r.total) return error.BadTodo;
         try r.proceed(action == .skip);
+        if (action == .proceed) try @import("merge2.zig").run(s, "", &.{}, null);
     }
     for (ids.items, 0..) |id, k| try r.pick(try log.Record.read(s.repo, id), ids.items[k + 1 ..]);
     try r.finish(false);

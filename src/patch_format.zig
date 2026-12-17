@@ -62,6 +62,7 @@ const Options = struct {
     encode: bool = true,
     first: usize = 1,
     version: Str = "",
+    range_diff: ?Str = null,
     max: usize = 64,
     rfc: bool = false,
     force_from: bool = false,
@@ -142,11 +143,16 @@ const Options = struct {
             }
             try merge.display(s, before, after, w, .{ .stat = true, .summary = true });
             try w.writeByte('\n');
+            if (o.range_diff) |prev| try @import("merge2_range.zig").commentary(s, w, prev, o.version, records);
         } else {
             try w.writeAll(parts.body);
             if (parts.body.len != 0 and !mem.endsWith(u8, parts.body, "\n")) try w.writeByte('\n');
             if (!try merge.equal(s, before, after)) {
                 try w.writeAll(if (o.stat) "---\n" else "\n");
+                if (!o.cover and first) if (o.range_diff) |prev| {
+                    try @import("merge2_range.zig").commentary(s, w, prev, o.version, records);
+                    try w.writeByte('\n');
+                };
                 try merge.display(s, before, after, w, .{ .stat = o.stat, .summary = o.stat, .patch = true });
             }
         }
@@ -267,6 +273,10 @@ pub fn run(s: *State, args: []const [:0]const u8) !u8 {
             try o.cc.append(c.gpa, v);
         } else if (try option(args, &i, "--add-header")) |v| {
             try o.addHeader(s, v);
+        } else if (eq(arg, "--no-notes")) {
+            continue;
+        } else if (try option(args, &i, "--range-diff")) |v| {
+            o.range_diff = v;
         } else if (try option(args, &i, "-v") orelse try option(args, &i, "--reroll-count")) |v| {
             if (mem.indexOfScalar(u8, v, '/') != null) return error.Usage;
             o.version = v;

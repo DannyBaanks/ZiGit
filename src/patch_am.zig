@@ -20,6 +20,7 @@ const Mode = enum { start, abort, skip, quit, @"continue", show, diff, retry };
 const Options = struct {
     mode: Mode = .start,
     three: bool = false,
+    rr_auto: ?bool = null,
     sign: bool = false,
     quiet: bool = false,
     ignore_date: bool = false,
@@ -160,6 +161,10 @@ fn step(s: *State, o: Options, n: usize, last: usize) !u8 {
         const result = try cmd.stageMail(&b, m.diff, m.subject, o.three, o.quiet, o.opts, o.matching);
         if (result != .clean) {
             try saveFailure(&b, m, msg);
+            if (result == .conflict) {
+                try @import("merge2.zig").run(s, "", &.{}, o.rr_auto);
+                try c.err.writeAll("error: Failed to merge in the changes.\n");
+            }
             try c.out.print("Patch failed at {d:0>4} {s}\n", .{ n, m.subject });
             try c.err.writeAll("hint: Use 'git am --show-current-patch=diff' to see the failed patch\n");
             return advice(s, false);
@@ -181,6 +186,7 @@ fn step(s: *State, o: Options, n: usize, last: usize) !u8 {
     try progress(&b, n + 1, last, id);
     b.force_log = true;
     try b.finish(fmt(s, "am: {s}", .{m.subject}), &.{.{ .name = "HEAD", .old = head orelse .{ .algo = s.repo.algo }, .new = id }});
+    if (o.mode == .@"continue") try @import("merge2.zig").run(s, "", &.{}, null);
     return 0;
 }
 fn reset(s: *State, mode: Mode, n: usize, last: usize) !void {
@@ -194,6 +200,7 @@ fn reset(s: *State, mode: Mode, n: usize, last: usize) !void {
     if (abort and moved) try s.ctx.err.writeAll("warning: You seem to have moved HEAD since the last 'am' failure.\nNot rewinding to ORIG_HEAD\n");
     const restore = mode != .quit and !(abort and moved) and try merge.read(s, dir ++ "dirtyindex") == null;
     if (restore) {
+        try @import("merge2.zig").run(s, "clear", &.{}, null);
         if (abort) target = if (try merge.read(s, "ORIG_HEAD")) |id| try Oid.parseHex(s.repo.algo, mem.trimEnd(u8, id, "\n")) else null;
         try merge.replace(&b, try merge.tree(s, target), true);
     }
@@ -214,6 +221,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !u8 {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
+        if (@import("merge2.zig").option(arg, &o.rr_auto)) continue;
         if (eq(arg, "--abort")) {
             o.mode = .abort;
         } else if (eq(arg, "--quit")) {

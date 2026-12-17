@@ -281,6 +281,7 @@ const Apply = struct {
         if (a.write and a.changes.count() != 0) {
             try a.stage(&b);
             try b.finish("", &.{});
+            if (a.three and a.partial and !a.cached) try @import("merge2.zig").run(s, "", &.{}, null);
         }
         try a.stat.show(c, files.items, ci.enabled(s.cfg.get("core", "quotepath"), true));
         try a.match.summary();
@@ -509,7 +510,6 @@ pub fn stageMail(b: *Batch, data: Str, subject: Str, three: bool, quiet: bool, o
     const result = try @import("merge.zig").applyWithAutoTree(b, ancestor, current, theirs, .{ "HEAD", "constructed merge base", subject }, false);
     if (result.paths.len != 0) {
         try b.state("rebase-apply/patch-merge-index", try theirs.encode(c.gpa, s.repo.algo));
-        try c.err.writeAll("error: Failed to merge in the changes.\n");
         return .conflict;
     }
     return .clean;

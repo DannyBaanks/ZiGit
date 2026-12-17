@@ -1436,42 +1436,17 @@ t5601.104 Requires partial clone or on-demand fetching
 t5601.105 Requires partial clone or on-demand fetching
 
 # F5 merge
+t3206.22  ANSI dual coloring is unsupported.
+t3206.32  Range comparison currently omits default notes.
+t3206.34  Multiple notes refs are unsupported in range-diff.
+t3206.35  Custom notes refs are unsupported in range-diff.
+t3206.37  Custom notes refs are unsupported in format-patch.
+t3206.39  Format-patch does not include notes.
+t3206.40  Format-patch does not read format.notes.
+t3206.41  Multiple notes refs are unsupported in format-patch.
+t4200.34  F5 merges divergent renames as clean and produces no stage-1-only conflict.
 t6403.9 Upstream test_expect_failure for missing final LF, counted separately by test-lib.
 t6403.10 Upstream test_expect_failure for the resulting LF, depends on case 9.
-t4200.1  rerere recording and reuse of resolutions are outside F5.
-t4200.2  rerere recording and reuse of resolutions are outside F5.
-t4200.3  rerere recording and reuse of resolutions are outside F5.
-t4200.4  rerere recording and reuse of resolutions are outside F5.
-t4200.5  rerere recording and reuse of resolutions are outside F5.
-t4200.6  rerere recording and reuse of resolutions are outside F5.
-t4200.7  rerere recording and reuse of resolutions are outside F5.
-t4200.8  rerere recording and reuse of resolutions are outside F5.
-t4200.9  rerere recording and reuse of resolutions are outside F5.
-t4200.10  rerere recording and reuse of resolutions are outside F5.
-t4200.11  rerere recording and reuse of resolutions are outside F5.
-t4200.12  rerere recording and reuse of resolutions are outside F5.
-t4200.13  rerere recording and reuse of resolutions are outside F5.
-t4200.14  rerere recording and reuse of resolutions are outside F5.
-t4200.15  rerere recording and reuse of resolutions are outside F5.
-t4200.16  rerere recording and reuse of resolutions are outside F5.
-t4200.17  rerere recording and reuse of resolutions are outside F5.
-t4200.18  rerere recording and reuse of resolutions are outside F5.
-t4200.19  rerere recording and reuse of resolutions are outside F5.
-t4200.20  rerere recording and reuse of resolutions are outside F5.
-t4200.21  rerere recording and reuse of resolutions are outside F5.
-t4200.22  rerere recording and reuse of resolutions are outside F5.
-t4200.23  rerere recording and reuse of resolutions are outside F5.
-t4200.24  rerere recording and reuse of resolutions are outside F5.
-t4200.25  rerere recording and reuse of resolutions are outside F5.
-t4200.26  rerere recording and reuse of resolutions are outside F5.
-t4200.27  rerere recording and reuse of resolutions are outside F5.
-t4200.28  rerere recording and reuse of resolutions are outside F5.
-t4200.29  rerere recording and reuse of resolutions are outside F5.
-t4200.30  rerere recording and reuse of resolutions are outside F5.
-t4200.31  rerere recording and reuse of resolutions are outside F5.
-t4200.32  rerere recording and reuse of resolutions are outside F5.
-t4200.33  rerere recording and reuse of resolutions are outside F5.
-t4200.34  rerere recording and reuse of resolutions are outside F5.
 t1000.83  Four tree arguments require multiple ancestor trees.
 t6400.2  Directory/file obstruction relocation and conflict names are unsupported.
 t6400.3  Directory/file obstruction relocation and conflict names are unsupported.
@@ -1491,13 +1466,14 @@ t6402.28  Rename pairs with obstructed directories require alternate worktree na
 t6402.42  Extended rename conflict markers need path-specific labels.
 t6402.43  Extended rename conflict markers need path-specific labels.
 t6402.45  Rename/delete resolution is incomplete when the source vanishes.
+t7603.3  Pull with multiple remote refspecs requires transport support.
+t7603.8  Conflicted octopus merges stop before worktree publication.
+t7603.9  Requires the unresolved octopus state from case 8.
 t7600.10  Squash with autostash is unsupported.
 t7600.11  Conflict messages lack commit.cleanup scissors.
 t7600.12  Conflict messages lack commit.cleanup scissors.
-t7600.13  Octopus merge with several independent heads is unsupported.
-t7600.18  Octopus merge with several independent heads is unsupported.
-t7600.23  Octopus merge with several independent heads is unsupported.
-t7600.47  Only the ort strategy is supported, not resolve.
+t7600.18  Octopus with --no-commit is unsupported.
+t7600.23  Octopus with --squash is unsupported.
 t7600.49  Autostash creation and restoration during merges are unsupported.
 t7600.50  Autostash creation and restoration during merges are unsupported.
 t7600.51  Autostash creation and restoration during merges are unsupported.
@@ -2149,7 +2125,6 @@ t1091.70 check-rules quoting outside the requested commands
 t1091.71 check-rules NUL termination outside the requested commands
 # F11 apply
 t4107.11  Inaccurate EOF with a whitespace-normalized preimage differs
-t4108.5  rerere conflict recordings unavailable
 t4111.7  Inside the Git directory, traditional names resolve against the worktree
 t4111.8  Inside the Git directory, traditional names resolve against the worktree
 t4111.9  Inside the Git directory, traditional names resolve against the worktree
@@ -2298,7 +2273,6 @@ t4150.17  Failing pre-applypatch hooks unavailable
 t4150.19  post-applypatch hooks unavailable
 t4150.20  Failing post-applypatch hooks unavailable
 t4150.54  Pine mailbox control message is treated as an empty patch
-t4150.70  No rerere conflict recordings
 t4150.75  Smudge filter and conflict-marker-size integration differs
 t4151.12  Unborn branch with untracked conflict file is blocked by checkout
 t4151.13  Depends on the unborn branch conflict from t4151.12
