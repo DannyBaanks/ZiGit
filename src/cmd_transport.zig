@@ -662,7 +662,7 @@ fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
     if (clone) return cloneRepo(c, &remote, opt, url, rest);
     const r = if (repo) |*value| value else return error.NotARepository;
     if (r.algo != remote.algo) return error.ObjectFormatMismatch;
-    if (push) return send(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"));
+    if (push) return send(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"), name);
     return fetch(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"), name);
 }
 const setFile = @import("cmd_config.zig").setFile;
@@ -901,7 +901,7 @@ fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {
         "hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n");
     return error.Rejected;
 }
-fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, tracking: ?Str) !void {
+fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, tracking: ?Str, remote_name: Str) !void {
     const a = c.gpa;
     const zero: Oid = .{ .algo = r.algo };
     const w = remote.w;
@@ -926,8 +926,17 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
     } else if (args.len == 0) {
         if (!starts(head.name, "refs/heads/")) return error.DetachedHead;
         const cfg = try refs.readConfig(r);
-        const upstream = cfg.get(fmt(c, "branch.{s}", .{short(head.name)}), "merge");
-        if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+        const branch = fmt(c, "branch.{s}", .{short(head.name)});
+        // push.default: "simple" (the default) acts like "current" when the
+        // push goes to a remote other than the branch's fetch remote
+        // (a triangular workflow); otherwise it needs a same-named upstream.
+        const mode = cfg.get("push", "default") orelse "simple";
+        const triangular = !eq(remote_name, cfg.get(branch, "remote") orelse "origin");
+        if (eq(mode, "nothing")) return error.NoRefspec;
+        if (!eq(mode, "current") and !(eq(mode, "simple") and triangular)) {
+            const upstream = cfg.get(branch, "merge");
+            if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+        }
         try specs.append(a, head.name);
     }
     var changes: std.ArrayList(Change) = .empty;

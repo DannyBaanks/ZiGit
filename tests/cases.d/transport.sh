@@ -83,6 +83,13 @@ git clone -q source copy && cd copy &&
 git commit -qm change --allow-empty &&
 $G push origin main 2>err; echo $?; grep "remote rejected" err &&
 git -C ../source rev-parse HEAD && cd .. && rm -rf copy source'
+t transport.push-default exact "$transport_setup"' &&
+git init -qb main --bare sink && git init -qb main --bare other && cd source &&
+git remote add public ../sink && git remote add origin ../other &&
+$G push public && git -C ../sink show-ref &&
+{ $G push origin 2>/dev/null; echo $?; } &&
+{ $G -c push.default=nothing push public 2>/dev/null; echo $?; } &&
+$G -c push.default=current push origin && git -C ../other show-ref'
 t transport.hide exact "$transport_setup"' &&
 git -C source config transfer.hideRefs refs/tags &&
 git -C source config uploadpack.hideRefs refs/heads/topic &&
