@@ -125,10 +125,38 @@ pub const Matcher = struct {
         return if (m.fold) std.ascii.toLower(c) else c;
     }
 
+    fn characterClass(m: *Matcher, name: Str, c: u8) bool {
+        const ascii = std.ascii;
+        if (mem.eql(u8, name, "digit")) return ascii.isDigit(c);
+        if (mem.eql(u8, name, "xdigit")) return ascii.isHex(c);
+        if (mem.eql(u8, name, "alpha")) return ascii.isAlphabetic(c);
+        if (mem.eql(u8, name, "alnum")) return ascii.isAlphanumeric(c);
+        if (mem.eql(u8, name, "lower")) return ascii.isLower(m.lower(c));
+        if (mem.eql(u8, name, "upper")) return if (m.fold) ascii.isAlphabetic(c) else ascii.isUpper(c);
+        if (mem.eql(u8, name, "blank")) return c == ' ' or c == '\t';
+        if (mem.eql(u8, name, "space")) return ascii.isWhitespace(c);
+        if (mem.eql(u8, name, "cntrl")) return ascii.isControl(c);
+        if (mem.eql(u8, name, "graph")) return ascii.isGraphical(c);
+        if (mem.eql(u8, name, "print")) return ascii.isPrint(c);
+        if (mem.eql(u8, name, "punct")) return ascii.isPunctuation(c);
+        return false;
+    }
+
+    fn classEnd(pattern: Str, start: usize) ?usize {
+        if (!mem.startsWith(u8, pattern[start..], "[:")) return null;
+        const colon = mem.indexOfPos(u8, pattern, start + 2, ":]") orelse return null;
+        return colon + 1;
+    }
+
     fn bracket(m: *Matcher, pat: Str, c: u8) bool {
         const invert = pat[0] == '!' or pat[0] == '^';
         var i: usize = @intFromBool(invert);
         while (i < pat.len) : (i += 1) {
+            if (classEnd(pat, i)) |end| {
+                if (m.characterClass(pat[i + 2 .. end - 1], c)) return !invert;
+                i = end;
+                continue;
+            }
             if (pat[i] == '\\' and i + 1 < pat.len) i += 1;
             const lo = m.lower(pat[i]);
             if (i + 2 < pat.len and pat[i + 1] == '-') {
@@ -180,6 +208,10 @@ pub const Matcher = struct {
                 if (i < pat.len and (pat[i] == '!' or pat[i] == '^')) i += 1;
                 if (i < pat.len and pat[i] == ']') i += 1;
                 while (i < pat.len and pat[i] != ']') : (i += 1) {
+                    if (classEnd(pat, i)) |end| {
+                        i = end;
+                        continue;
+                    }
                     if (pat[i] == '\\') i += 1;
                 }
                 if (i >= pat.len) return false;

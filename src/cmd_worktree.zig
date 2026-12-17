@@ -222,14 +222,26 @@ fn bare(ctx: *Ctx) error{Reported} {
 
 fn normalize(s: *State, arg: Str, removing: bool) !Str {
     if (arg.len == 0) return s.fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths", .{});
-    const top = starts(arg, ":/") or starts(arg, ":(top)");
-    const raw = if (starts(arg, ":/")) arg[2..] else if (starts(arg, ":(top)")) arg[6..] else if (starts(arg, ":")) arg[1..] else arg;
-    var temp = s.*;
-    if (top) temp.prefix = "";
-    const resolved = try std.fs.path.resolve(s.ctx.gpa, &.{ s.root, temp.prefix, raw });
-    if (!eq(resolved, s.root) and (!starts(resolved, s.root) or resolved[s.root.len] != '/'))
+    var raw = arg;
+    var prefix = s.prefix;
+    if (!ci.enabled(s.ctx.env.get("GIT_LITERAL_PATHSPECS"), false) and starts(arg, ":")) {
+        if (starts(arg, ":/") or starts(arg, ":(top)")) {
+            prefix = "";
+            raw = if (starts(arg, ":/")) arg[2..] else arg[6..];
+        } else if (starts(arg, ":(literal)")) {
+            raw = arg[10..];
+        } else if (removing and (starts(arg, ":!") or starts(arg, ":^") or starts(arg, ":("))) {
+            // Never interpret exclusion or unknown pathspec magic as a
+            // positive match on a similarly named tracked file.
+            return s.fatal("unsupported pathspec '{s}'", .{arg});
+        } else raw = arg[1..];
+    }
+    const resolved = try std.fs.path.resolve(s.ctx.gpa, &.{ s.root, prefix, raw });
+    if (eq(resolved, s.root)) return "";
+    if (!starts(resolved, s.root) or resolved[s.root.len] != '/')
         return s.fatal("{s}: '{s}' is outside repository at '{s}'", .{ arg, arg, s.root });
-    const path = try temp.normalize(raw);
+    var path: Str = resolved[s.root.len + 1 ..];
+    if (mem.endsWith(u8, raw, "/")) path = try mem.concat(s.ctx.gpa, u8, &.{ path, "/" });
     if (removing) return path;
     for (path, 0..) |c, i| {
         if (c != '/') continue;

@@ -223,3 +223,13 @@ t worktree.add-ignore-missing-error exact 'git init -q; $G add --ignore-missing 
 t worktree.read-head-refresh exact '
  git init -q; echo base >file; git add file; git commit -qm base; echo modified >file; git add file
  $G read-tree HEAD; git ls-files -s; git diff-files --name-only'
+t worktree.ignore-classes exact '
+ git init -q; printf "a[[:digit:]]\nb[![:alpha:]]\nc[[:space:]]x\nd[[:xdigit:]z]\n" >.gitignore
+ $G check-ignore -vn a1 az b2 bA "c x" da dz d0 dg'
+t worktree.ignore-case exact '
+ git init -q; git config core.ignorecase true; printf "Foo/*.TXT\nbar[[:upper:]]\n" >.gitignore
+ $G check-ignore -vn foo/name.txt barx barX'
+t worktree.add-literal exact '
+ git init -q; touch "a*" ab ":f"; $G add -v ":(literal)a*"; GIT_LITERAL_PATHSPECS=1 $G add -v ":f"; git ls-files'
+t worktree.rm-literal exact '
+ git init -q; touch "a*" ab ":f"; git add .; $G rm -f ":(literal)a*"; GIT_LITERAL_PATHSPECS=1 $G rm -f ":f"; ls; git ls-files'
