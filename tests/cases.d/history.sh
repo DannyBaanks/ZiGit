@@ -54,3 +54,24 @@ git cat-file tag release
 $G tag --sort=creatordate
 $G tag release
 '
+t history.show exact "$history_setup"'
+$G show HEAD^
+$G show --stat --format=%s HEAD^
+$G show --name-only --oneline v1
+$G show HEAD:file
+$G show HEAD^{tree}
+git tag -a release -m "new release" HEAD^
+$G show -s release
+'
+t history.diff exact "$history_setup"'
+$G log --oneline --name-status
+$G log --stat HEAD^
+$G log -p --format=%s -- file
+'
+t history.pretty exact "$history_setup"'
+$G log --format=reference
+$G log -1 --format=email HEAD^
+git notes add -m remark
+$G log -z --format="%C(red)%h%C(reset)%n%N"
+$G log --oneline -z
+'

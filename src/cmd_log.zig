@@ -3,11 +3,12 @@ const mem = std.mem;
 const Ctx = @import("main.zig").Ctx;
 const Oid = @import("object.zig").Oid;
 const refs = @import("refs.zig");
+const display_mod = @import("history_show.zig");
 const hist = @import("history.zig");
 const log = @import("log.zig");
 const dates = @import("log_date.zig");
 const Str = []const u8;
-const Format = enum { ids, medium, oneline, short, full, fuller, raw, custom };
+const Format = enum { ids, medium, oneline, short, full, fuller, raw, email, reference, custom };
 const Decorate = enum { no, short, full };
 
 fn eq(x: Str, y: Str) bool {
@@ -21,6 +22,12 @@ fn strip(name: Str) Str {
     return name;
 }
 
+pub fn show(ctx: *Ctx, args: []const [:0]const u8) void {
+    var repo = ctx.openRepo();
+    var c = Command{ .ctx = ctx, .store = .{ .repo = &repo }, .walker = .{ .repo = &repo }, .list = false, .format = .medium, .showing = true };
+    c.execute(args) catch |e| ctx.die("show: {t}", .{e});
+}
+
 pub fn run(ctx: *Ctx, args: []const [:0]const u8, list: bool) void {
     var repo = ctx.openRepo();
     var c = Command{ .ctx = ctx, .store = .{ .repo = &repo }, .walker = .{ .repo = &repo }, .list = list, .format = if (list) .ids else .medium };
@@ -32,6 +39,9 @@ const Command = struct {
     store: refs.Store,
     walker: log.Walker,
     list: bool,
+    showing: bool = false,
+    diff: display_mod.Diff = .{},
+    date_set: bool = false,
     filter: @import("history_filter.zig").Filter = .{},
     show_parents: bool = false,
     opts: log.Options = .{},
@@ -110,6 +120,8 @@ const Command = struct {
             } else if (hist.Set.selector(v) or eq(v, "--not")) {
                 if (!eq(v, "--not")) explicit = true;
                 try c.revision(&set, v);
+            } else if (!c.list and try c.diff.option(ctx.gpa, v)) {
+                continue;
             } else if (try c.filter.option(ctx.gpa, v)) {
                 continue;
             } else if (eq(v, "--parents")) {
@@ -163,13 +175,22 @@ const Command = struct {
                 c.pretty(v[9..]);
             } else if (starts(v, "--date=")) {
                 const d = v[7..];
-                c.date = if (eq(d, "iso8601")) .iso else if (eq(d, "iso8601-strict")) .@"iso-strict" else if (eq(d, "rfc2822")) .rfc else std.meta.stringToEnum(dates.Mode, d) orelse ctx.die("unknown date format {s}", .{d});
+                c.date_set = true;
+                c.date = if (eq(d, "format:%Y-%m-%d")) .short else if (eq(d, "iso8601")) .iso else if (eq(d, "iso8601-strict")) .@"iso-strict" else if (eq(d, "rfc2822")) .rfc else std.meta.stringToEnum(dates.Mode, d) orelse ctx.die("unknown date format {s}", .{d});
             } else if (starts(v, "-")) ctx.die("unrecognized argument: {s}", .{v}) else {
                 explicit = true;
                 try c.revision(&set, v);
             }
         }
+        if (c.showing) {
+            c.opts.limit = @min(c.opts.limit, @max(1, set.tips.items.len));
+            for (set.tips.items) |tip| if (tip.negative) {
+                c.opts.limit = std.math.maxInt(usize);
+                break;
+            };
+        }
         for (set.tips.items) |tip| {
+            if (c.showing and !tip.negative and try display_mod.object(ctx, &c.store, tip, c.date)) continue;
             const oid = refs.peel(r, tip.id, .commit) catch |e| switch (e) {
                 error.WrongType => continue,
                 else => ctx.die("bad object {s}", .{tip.name}),
@@ -223,11 +244,12 @@ const Command = struct {
                 try ctx.out.writeAll(text);
                 if (if (c.list) text.len != 0 else c.terminator) try ctx.out.writeByte(c.separator);
             } else {
-                const long = c.format != .ids and c.format != .oneline;
-                if (!c.list and long and j > 0) try ctx.out.writeByte('\n');
+                const long = c.format != .ids and c.format != .oneline and c.format != .reference;
+                if (!c.list and long and j > 0) try ctx.out.writeByte(c.separator);
                 try c.builtin(rec);
                 if (c.list and long) try ctx.out.writeByte(if (c.header) 0 else '\n');
             }
+            try c.diff.emit(ctx, rec, c.showing, c.filter.paths, c.separator == 0, c.format != .oneline and (c.format != .custom or c.template.len != 0));
         }
     }
     fn hex(c: *Command, oid: Oid, short: bool) !Str {
@@ -265,6 +287,8 @@ const Command = struct {
         const w = c.ctx.out;
         const f = c.format;
         const hash = try c.hex(rec.oid, c.abbrev);
+        if (f == .email) return display_mod.email(c.ctx, rec, hash);
+        if (f == .reference) return w.print("{s} ({s}, {s}){c}", .{ try c.hex(rec.oid, true), (try log.Message.parse(c.ctx.gpa, rec.message)).subject, try dates.format(c.ctx, rec.author.date, if (c.date_set) c.date else .short), c.separator });
         if (rec.boundary or c.filter.sides) {
             try w.writeByte(c.mark(rec));
             if (!c.list) try w.writeByte(' ');
@@ -323,6 +347,22 @@ const Command = struct {
                 'H', 'h' => try w.writeAll(try c.hex(rec.oid, ch == 'h')),
                 'T', 't' => try w.writeAll(try c.hex(rec.tree, ch == 't')),
                 'P', 'p' => try c.parents(w, rec, ch == 'p'),
+                'N' => try w.writeAll(try display_mod.notes(&c.store, rec.oid)),
+                'C' => {
+                    const rest = t[i + 1 ..];
+                    if (starts(rest, "(")) {
+                        if (mem.indexOfScalar(u8, rest, ')')) |end| {
+                            i += end + 1;
+                            continue;
+                        }
+                    }
+                    for ([_]Str{ "red", "green", "blue", "reset" }) |color| {
+                        if (starts(rest, color)) {
+                            i += color.len;
+                            break;
+                        }
+                    } else try w.writeAll("%C");
+                },
                 'm' => try w.writeByte(c.mark(rec)),
                 's' => try w.writeAll(msg.subject),
                 'b' => try w.writeAll(msg.body),
