@@ -580,6 +580,13 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     try init_args.append(a, "-q");
     if (opt.bare) try init_args.append(a, "--bare");
     if (remote.algo == .sha256) try init_args.append(a, "--object-format=sha256");
+    // A detached bare clone sets HEAD explicitly. Avoid implicitly locking it
+    // again when installing the branch named by init.defaultBranch.
+    if (opt.bare and branch == null and chosen != null) {
+        var n: usize = 0;
+        while (remote.find(fmt(c, "refs/heads/unborn-{d}", .{n})) != null) n += 1;
+        try init_args.appendSlice(a, &.{ "-b", try std.fmt.allocPrintSentinel(a, "unborn-{d}", .{n}, 0) });
+    }
     if (branch) |b| try init_args.appendSlice(a, &.{ "-b", try a.dupeZ(u8, b) });
     try init_args.append(a, try a.dupeZ(u8, root));
     try @import("cmd_init.zig").execute(c, init_args.items);

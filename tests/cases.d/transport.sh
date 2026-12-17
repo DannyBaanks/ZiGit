@@ -18,10 +18,15 @@ git init -q --bare -b main sink &&
 git -C source push -q --atomic --receive-pack="$G receive-pack" ../sink main topic --tags &&
 git -C source push -q --receive-pack="$G receive-pack" ../sink :topic &&
 git -C sink show-ref && git -C sink fsck'
-for args in '--symref' '--refs --tags' '--heads "t*"' '--exit-code source missing' '--upload-pack=git-upload-pack --tags'; do
-    [[ $args == *source* ]] || args="$args source"
-    [[ $args != *'"t*"'* ]] || args='--heads source "t*"'
-    t "transport.ls-${args%% *}" exact "$transport_setup"' && $G ls-remote '"$args"
+for mode in symref refs heads exit-code external; do
+    case $mode in
+        symref) args='--symref source' ;;
+        refs) args='--refs --tags source' ;;
+        heads) args='--heads source "t*"' ;;
+        exit-code) args='--exit-code source missing' ;;
+        external) args='--upload-pack=git-upload-pack --tags source' ;;
+    esac
+    t "transport.ls-$mode" exact "$transport_setup"' && $G ls-remote '"$args"
 done
 for mode in local bare nocheckout branch file; do
     case $mode in
@@ -103,3 +108,27 @@ git init --object-format=sha256 -qb main src &&
 git -C src commit --allow-empty -qm initial &&
 $G clone -q "file://$PWD/src" copy &&
 git -C copy show-ref && git -C copy fsck --strict && rm -rf copy'
+t transport.clone-detached exact "$transport_setup"' &&
+git -C source commit --allow-empty -qm second &&
+git -C source checkout -q HEAD~ &&
+GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME=main $G clone -q --bare source copy &&
+git -C copy show-ref --head && cat copy/HEAD'
+# A valid pack containing only the commit lacks its tree. Corrupt the
+# checksum separately to cover both pre-publication failure paths.
+for fault in missing-tree checksum; do
+    t "transport.reject-$fault" exact "$transport_setup"' &&
+    git init -qb main --bare sink &&
+    id=$(git -C source rev-parse HEAD) &&
+    printf "%040d %s refs/heads/main\0report-status\n" 0 "$id" >line &&
+    printf "%04x" "$((4+$(wc -c <line)))" >request &&
+    cat line >>request && printf 0000 >>request &&
+    echo "$id" | git -C source pack-objects --stdout >data &&
+    if test '"$fault"' = checksum; then
+        head -c -20 data >>request && head -c 20 /dev/zero >>request
+    else
+        cat data >>request
+    fi &&
+    $G receive-pack --stateless-rpc sink <request >report 2>err &&
+    grep -aq "ng refs/heads/main" report &&
+    test -z "$(find sink/refs sink/objects -type f)" && echo rejected'
+done
