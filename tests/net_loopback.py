@@ -8,6 +8,9 @@ import threading
 import urllib.parse
 
 
+# A preconnected idle client must not block the next redirect or RPC.
+HTTPServer = http.server.ThreadingHTTPServer
+
 class CGI(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -104,7 +107,7 @@ if __name__ == "__main__":
             finally:
                 os.killpg(daemon.pid, 15)
     else:
-        with http.server.HTTPServer(("127.0.0.1", 0), CGI) as server:
+        with HTTPServer(("127.0.0.1", 0), CGI) as server:
             thread = threading.Thread(target=server.serve_forever, args=(0.02,))
             thread.start()
             try:
