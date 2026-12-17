@@ -154,6 +154,20 @@ for fault in write,writev,pwrite64,pwritev:error=ENOSPC rename,renameat,renameat
 		failed+=("config/$fault")
 	fi
 done
+# A failed blob write must preserve the previous file and index.
+for fault in ENOSPC EIO; do
+	setup "$ROOT/checkout-$fault"
+	git add f && cp .git/index original && echo local >f || exit 2
+	inject "write,writev,pwrite64,pwritev:error=$fault" "$ZIGIT" checkout-index -fu f 2>/dev/null
+	if [ $? -ne 0 ] && [ "$(cat f)" = local ] && cmp original .git/index &&
+	   [ ! -e .git/index.lock ] && [ "$(find . -maxdepth 1 -type f | wc -l)" -eq 3 ] &&
+	   "$ZIGIT" checkout-index -fu f && git diff-files --quiet; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1)); failed+=("checkout/$fault")
+	fi
+done
+
 # Exercise the index lock without tracing. Force a write failure with a
 # file size limit, and a rename failure with a directory as destination.
 setup "$ROOT/index-lock"

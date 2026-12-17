@@ -1,0 +1,7 @@
+co_history='git init -qb main && mkdir d && echo one >a && echo stay >d/b && git add . && git commit -qm first && git branch old && echo two >a && echo new >n && git add . && git commit -qm second'
+t checkout.index exact "$co_history"' && chmod +x a && ln -s a link && git add . && rm a link d/b && $G checkout-index -afu && cat a d/b && readlink link && test -x a && git diff-files --name-only && git status --short'
+t checkout.prefix exact "$co_history"' && printf "d/b\na\n" | $G checkout-index --prefix=copy/ --stdin && cat copy/d/b copy/a'
+t checkout.emulate exact "$co_history"' && ln -s a link && git add link && git config core.symlinks false && rm link && $G checkout-index -u link && test -f link && cat link && git status --short'
+t checkout.exists exact "$co_history"' && echo dirty >a && $G checkout-index a'
+t checkout.quiet exact "$co_history"' && $G checkout-index -q missing'
+t checkout.missing exact "$co_history"' && echo missing | $G checkout-index --stdin'

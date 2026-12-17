@@ -39,7 +39,7 @@ pub fn run(ctx: *main.Ctx, cmd: Bytes, args: Args) void {
     ctx.exit(code);
 }
 
-const State = struct {
+pub const State = struct {
     ctx: *main.Ctx,
     repo: *Repo,
     cfg: config.Config,
@@ -49,17 +49,17 @@ const State = struct {
     dirty: bool = false,
     code: u8 = 0,
 
-    fn fatal(s: *State, comptime fmt: Bytes, args: anytype) error{Reported} {
+    pub fn fatal(s: *State, comptime fmt: Bytes, args: anytype) error{Reported} {
         s.ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
         return error.Reported;
     }
 
-    fn usage(s: *State, cmd: Bytes) error{Usage} {
+    pub fn usage(s: *State, cmd: Bytes) error{Usage} {
         s.ctx.err.print("usage: git {s} [<options>]\n", .{cmd}) catch {};
         return error.Usage;
     }
 
-    fn initialVersion(s: *State) !u32 {
+    pub fn initialVersion(s: *State) !u32 {
         const env = s.ctx.env.get("GIT_INDEX_VERSION");
         const raw = env orelse s.cfg.get("index", "version") orelse return if (enabled(s.cfg.get("feature", "manyfiles"), false)) 4 else 2;
         const n = std.fmt.parseInt(u32, raw, 10) catch 0;
@@ -68,7 +68,7 @@ const State = struct {
         return 2;
     }
 
-    fn normalize(s: *State, arg: Bytes) !Bytes {
+    pub fn normalize(s: *State, arg: Bytes) !Bytes {
         const abs = try std.fs.path.resolve(s.ctx.gpa, &.{ s.root, s.prefix, arg });
         if (eq(abs, s.root)) return "";
         if (!starts(abs, s.root) or abs[s.root.len] != '/') return s.fatal("'{s}' is outside repository at '{s}'", .{ arg, s.root });
@@ -77,13 +77,13 @@ const State = struct {
         return path;
     }
 
-    fn workPath(s: *State, path: Bytes) ![:0]const u8 {
+    pub fn workPath(s: *State, path: Bytes) ![:0]const u8 {
         return std.fmt.allocPrintSentinel(s.ctx.gpa, "{s}/{s}", .{ s.root, path }, 0);
     }
 
     // std.Io.File.Stat lacks dev/uid/gid. Use Linux's no-follow metadata
     // interface so that a symbolic link contributes its own size and times.
-    fn stat(s: *State, path: Bytes, old: ?*Entry) !?index.Stat {
+    pub fn stat(s: *State, path: Bytes, old: ?*Entry) !?index.Stat {
         const linux = std.os.linux;
         var st: linux.Statx = undefined;
         const abs = try s.workPath(path);
@@ -136,7 +136,7 @@ const State = struct {
         return Dir.cwd().readFileAlloc(s.ctx.io, abs, s.ctx.gpa, .unlimited);
     }
 
-    fn changed(s: *State, e: Entry, st: ?index.Stat) !bool {
+    pub fn changed(s: *State, e: Entry, st: ?index.Stat) !bool {
         const current = st orelse return true;
         if (e.stat.mode == 0o160000 and current.mode == 0o040000) return false;
         if (current.mode != e.stat.mode or e.flags & index.intent != 0) return true;
@@ -154,17 +154,22 @@ fn canonical(mode: u32) u32 {
     };
 }
 
-fn lockFailed(s: *State, lock_path: Bytes) error{Reported} {
+pub fn lockFailed(s: *State, lock_path: Bytes) error{Reported} {
     return s.fatal("Unable to create '{s}': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. Please make sure all processes\nare terminated then try again. If it still fails, a git process\nmay have crashed in this repository earlier:\nremove the file manually to continue.", .{lock_path});
+}
+
+pub fn initState(ctx: *main.Ctx, repo: *Repo, cwd: Bytes) !State {
+    const a = ctx.gpa;
+    const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (repo.gitfile_root) |r| r else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
+    const prefix = if (cwd.len > root.len and starts(cwd, root) and cwd[root.len] == '/') try std.mem.concat(a, u8, &.{ cwd[root.len + 1 ..], "/" }) else "";
+    const cfg = repo.dir.readFileAlloc(ctx.io, "config", a, .unlimited) catch "";
+    return .{ .ctx = ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = try config.parse(a, cfg) };
 }
 
 fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
     const a = ctx.gpa;
     const cwd = try std.process.currentPathAlloc(ctx.io, a);
-    const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (repo.gitfile_root) |r| r else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
-    const prefix = if (cwd.len > root.len and starts(cwd, root) and cwd[root.len] == '/') try std.mem.concat(a, u8, &.{ cwd[root.len + 1 ..], "/" }) else "";
-    const cfg = repo.dir.readFileAlloc(ctx.io, "config", a, .unlimited) catch "";
-    var s = State{ .ctx = ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = try config.parse(a, cfg) };
+    var s = try initState(ctx, repo, cwd);
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ repo.path, "index" });
     const lock_path = try std.mem.concat(a, u8, &.{ path, ".lock" });
     var lock: ?index.Lock = null;
@@ -444,7 +449,7 @@ test {
 const escapes = "\x07\x08\t\n\x0b\x0c\r\"\\";
 const letters = "abtnvfr\"\\";
 
-fn unquote(a: std.mem.Allocator, path: Bytes) !Bytes {
+pub fn unquote(a: std.mem.Allocator, path: Bytes) !Bytes {
     if (!starts(path, "\"")) return path;
     if (path.len < 2 or path[path.len - 1] != '"') return error.Malformed;
     var out = std.Io.Writer.Allocating.init(a);
@@ -724,7 +729,7 @@ fn writeTree(s: *State, args: Args) !Oid {
 
 /// Peel through loose tag/commit headers without accepting revision syntax.
 /// Errors unwind the lock before the CLI reports failure.
-fn treeObject(repo: *Repo, start: Oid) !Bytes {
+pub fn treeObject(repo: *Repo, start: Oid) !Bytes {
     var oid = start;
     for (0..64) |_| {
         if (oid.eql(object.hash(repo.algo, .tree, ""))) return "";
@@ -741,7 +746,7 @@ fn treeObject(repo: *Repo, start: Oid) !Bytes {
     return error.NotTree;
 }
 
-fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void {
+pub fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void {
     if (depth > 1024) return error.TooDeep;
     var it = tree.iterate(s.repo.algo, data);
     while (try it.next()) |e| {
