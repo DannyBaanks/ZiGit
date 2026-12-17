@@ -42,3 +42,14 @@ python3 -c "for i in range(17000): print(f\"blob\\ndata 5\\n{i:05}\")" | git fas
 $G log -1 --oneline &&
 $G log --abbrev=7 -1 --oneline
 '
+
+t scale.gitlink-update exact '
+git init -q &&
+git update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,sub &&
+git commit -qm initial &&
+git init -q sub && git -C sub commit --allow-empty -qm next &&
+$G status --porcelain=v2 && $G diff &&
+$G add sub && $G status --porcelain=v2 &&
+$G diff --cached && $G ls-files -s &&
+$G commit -qm update && $G fsck --strict
+'

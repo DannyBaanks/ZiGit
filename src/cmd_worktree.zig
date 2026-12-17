@@ -368,10 +368,21 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
     const snapshot = try a.dupe(index.Entry, s.idx.entries.items);
     for (snapshot, 0..) |entry, i| {
         if (i != 0 and eq(snapshot[i - 1].path, entry.path)) continue;
-        if (!wt.selected(paths, entry.path) or entry.flags & (index.skip | index.assume) != 0 or entry.stat.mode == 0o160000) continue;
+        if (!wt.selected(paths, entry.path) or entry.flags & (index.skip | index.assume) != 0) continue;
         // Stage 2 carries our mode for a conflicted path.
         var e = if (entry.stage == 1 and i + 1 < snapshot.len and snapshot[i + 1].stage == 2 and eq(snapshot[i + 1].path, entry.path)) snapshot[i + 1] else entry;
         if (try wt.stat(s, &e)) |st| {
+            if (entry.stat.mode == 0o160000 and st.mode == 0o040000) {
+                const id = try @import("scale_gitlink.zig").head(s, e.path) orelse continue;
+                if (!id.eql(e.oid) and !o.intent) {
+                    e.oid = id;
+                    e.stat = st;
+                    e.stat.mode = 0o160000;
+                    if (o.verbose or o.dry) try s.ctx.out.print("add '{s}'\n", .{e.path});
+                    if (!try ci.install(s, .{ .add = true, .replace = true }, e)) return addFailure(s, o, e.path);
+                }
+                continue;
+            }
             if (o.intent) {
                 if ((o.dry or o.verbose) and entry.flags & index.intent == 0 and try wt.modified(s, e, st, stamp)) try s.ctx.out.print("add '{s}'\n", .{entry.path});
                 continue;

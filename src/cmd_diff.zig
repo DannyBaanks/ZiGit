@@ -526,7 +526,11 @@ const State = struct {
                 else => return err,
             };
             if (st == null or st.?.mode == 0o40000) {
-                if (s.ignore_missing or (st != null and e.stat.mode == 0o160000)) try new.append(r.gpa, staged);
+                if (st != null and e.stat.mode == 0o160000) {
+                    var current = staged;
+                    current.oid = try @import("scale_gitlink.zig").head(&s.work, e.path) orelse e.oid;
+                    try new.append(r.gpa, current);
+                } else if (s.ignore_missing) try new.append(r.gpa, staged);
                 continue;
             }
             const mode = st.?.mode;
