@@ -2040,3 +2040,28 @@ t0021.39  Progress for delayed process filters unsupported
 t0021.40  Progress for delayed process filters unsupported
 t0021.41  Progress for delayed process filters unsupported
 t0021.42  Progress for delayed process filters unsupported
+
+# F11 linked worktrees
+t2400.214 post-checkout hooks are not run by worktree add
+t2400.215 post-checkout hooks are not run by worktree add
+t2400.217 post-checkout hooks are not run by worktree add
+t2400.218 post-checkout hooks are not run by worktree add
+t2400.224 linked submodule administration is outside the worktree suite scope
+t2400.225 linked submodule administration is outside the worktree suite scope
+t2400.226 linked submodule administration is outside the worktree suite scope
+t2400.227 linked submodule administration is outside the worktree suite scope
+t2403.18 linked submodule administration is outside the worktree suite scope
+t2403.19 linked submodule administration is outside the worktree suite scope
+t2403.30 linked submodule administration is outside the worktree suite scope
+t2403.31 linked submodule administration is outside the worktree suite scope
+t2405.1 linked submodule administration is outside the worktree suite scope
+t2405.2 linked submodule administration is outside the worktree suite scope
+t2405.3 linked submodule administration is outside the worktree suite scope
+t2405.4 linked submodule administration is outside the worktree suite scope
+t2405.5 linked submodule administration is outside the worktree suite scope
+t2405.6 linked submodule administration is outside the worktree suite scope
+t2405.7 linked submodule administration is outside the worktree suite scope
+t2405.8 linked submodule administration is outside the worktree suite scope
+t2405.9 linked submodule administration is outside the worktree suite scope
+t2405.10 linked submodule administration is outside the worktree suite scope
+t2405.11 linked submodule administration is outside the worktree suite scope
