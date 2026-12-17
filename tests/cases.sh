@@ -140,6 +140,9 @@ t corrupt.zlib-fcheck exit 'git init -q r && cd r && b=$(printf "hello\n" | git 
 t corrupt.adler32-small exit 'git init -q r && cd r && b=$(printf "hello\n" | git hash-object -w --stdin) && flip $(objpath . $b) -1 && $G cat-file -t $b'
 t corrupt.adler32-full exit 'git init -q r && cd r && bytes 6 3000 >f && b=$(git hash-object -w f) && flip $(objpath . $b) -1 && $G cat-file -p $b >/dev/null'
 t corrupt.adler32-header-ok exact 'git init -q r && cd r && bytes 6 3000 >f && b=$(git hash-object -w f) && flip $(objpath . $b) -1 && $G cat-file -s $b'
+# A back-reference that crosses byte 32 makes zigit decode past git's header buffer: an
+# error found there (here the adler32 trailer) never reaches git (fuzz_git.py seed 1).
+t corrupt.adler32-past-header exact 'git init -q r && cd r && b=$(printf "%040d" 0 | git hash-object -w --stdin) && flip $(objpath . $b) -1 && $G cat-file -t $b && $G cat-file -s $b'
 t corrupt.zlib-trailing-tree exit 'history r && cd r && p=$(objpath . $tr1) && chmod u+w $p && printf X >>$p && $G cat-file -p $tr1'
 t corrupt.zlib-trailing-commit exit 'history r && cd r && p=$(objpath . $c1) && chmod u+w $p && printf X >>$p && $G cat-file -p $c1'
 t corrupt.zlib-trailing-blob known 'git init -q r && cd r && b=$(printf "hello\n" | git hash-object -w --stdin) && p=$(objpath . $b) && chmod u+w $p && printf X >>$p && $G cat-file -p $b' \

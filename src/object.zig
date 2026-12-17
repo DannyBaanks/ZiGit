@@ -164,15 +164,17 @@ pub fn inflateHeader(gpa: Allocator, compressed: []const u8) DecodeError!Header 
             error.ReadFailed => if (truncated(&d)) break else return error.CorruptZlib,
             error.WriteFailed => unreachable, // the buffer is a full window, far above 32 + 258
         };
+        // That call can decode past the match: zlib stops once its buffer is full, so
+        // an error found after the header length never reaches git.
         if (n == 0) _ = d.reader.stream(&out, .limited(258)) catch |err| switch (err) {
             error.EndOfStream => break,
-            error.ReadFailed => if (truncated(&d)) break else return error.CorruptZlib,
+            error.ReadFailed => if (truncated(&d) or out.end >= max_header_len) break else return error.CorruptZlib,
             error.WriteFailed => unreachable,
         };
     }
     const got = out.buffered();
     // zlib verifies the checksum when it reaches the end of the stream within the bytes asked for.
-    if (d.state == .end and std.hash.Adler32.hash(got) != d.container_metadata.zlib.adler) return error.CorruptZlib;
+    if (d.state == .end and got.len <= max_header_len and std.hash.Adler32.hash(got) != d.container_metadata.zlib.adler) return error.CorruptZlib;
     const nul = std.mem.indexOfScalar(u8, got, 0) orelse return error.BadHeader;
     return parseHeader(got[0..nul]);
 }
