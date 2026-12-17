@@ -246,6 +246,7 @@ pub fn symbolic(ctx: *Ctx, args: Args) !void {
         if (starts(tx.detail, "Cannot delete")) ctx.die("{s}", .{tx.detail});
         report(ctx, if (tx.detail.len == 0) @errorName(e) else tx.detail);
     };
+    if (tx.detail.len != 0) try ctx.err.print("error: {s}\n", .{tx.detail});
 }
 
 const Show = struct {
@@ -378,12 +379,15 @@ fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
     const r = s.repo;
     const cfg = try refs.readConfig(r);
     const cwd = try std.process.currentPathAlloc(ctx.io, ctx.gpa);
-    const bare = refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
+    const bare = r.common == null and refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
     const root = if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
     const in_git = eq(cwd, r.path) or starts(cwd, s.fmt("{s}/", .{r.path}));
     const inside = !bare and !in_git;
     if (eq(a, "--absolute-git-dir")) return r.path;
-    if (eq(a, "--git-dir")) return ctx.env.get("GIT_DIR") orelse if (eq(cwd, r.path)) "." else if (inside and eq(root, cwd) and eq(std.fs.path.dirname(r.path) orelse "", cwd)) ".git" else r.path;
+    if (eq(a, "--git-common-dir")) {
+        if (r.common) |c| return c.path;
+    }
+    if (eq(a, "--git-dir") or eq(a, "--git-common-dir")) return ctx.env.get("GIT_DIR") orelse if (eq(cwd, r.path)) "." else if (inside and eq(root, cwd) and eq(std.fs.path.dirname(r.path) orelse "", cwd)) ".git" else r.path;
     if (eq(a, "--is-bare-repository")) return if (bare) "true" else "false";
     if (eq(a, "--is-inside-work-tree")) return if (inside) "true" else "false";
     if (eq(a, "--is-inside-git-dir")) return if (in_git) "true" else "false";
@@ -392,6 +396,10 @@ fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
         return root;
     }
     if (eq(a, "--show-prefix")) return if (inside and !eq(root, cwd)) s.fmt("{s}/", .{try std.fs.path.relative(ctx.gpa, cwd, ctx.env, root, cwd)}) else "";
+    if (r.common) |c| {
+        const base = if (@import("refs_worktree.zig").sharedPath(path.?)) c.path else r.path;
+        return std.fs.path.join(ctx.gpa, &.{ base, path.? });
+    }
     const rel = try std.fs.path.relative(ctx.gpa, cwd, ctx.env, cwd, r.path);
     return std.fs.path.join(ctx.gpa, &.{ rel, path.? });
 }
@@ -433,7 +441,7 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
             i += 1;
             if (i == args.len) ctx.die("--git-path requires an argument", .{});
             try ctx.out.print("{s}\n", .{try repoInfo(ctx, &s, a, args[i])});
-        } else if (eq(a, "--absolute-git-dir") or eq(a, "--git-dir") or eq(a, "--show-toplevel") or eq(a, "--show-prefix") or eq(a, "--is-inside-work-tree") or eq(a, "--is-inside-git-dir") or eq(a, "--is-bare-repository")) {
+        } else if (eq(a, "--absolute-git-dir") or eq(a, "--git-dir") or eq(a, "--git-common-dir") or eq(a, "--show-toplevel") or eq(a, "--show-prefix") or eq(a, "--is-inside-work-tree") or eq(a, "--is-inside-git-dir") or eq(a, "--is-bare-repository")) {
             try ctx.out.print("{s}\n", .{try repoInfo(ctx, &s, a, null)});
         } else if (!verify) try ctx.out.print("{s}\n", .{a});
     }

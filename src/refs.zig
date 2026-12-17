@@ -1,5 +1,6 @@
 //! Files backend. All returned names and parsed records live in the command arena.
 const std = @import("std");
+const worktree = @import("refs_worktree.zig");
 const object = @import("object.zig");
 const Repo = @import("repo.zig").Repo;
 const Oid = object.Oid;
@@ -67,6 +68,22 @@ pub const Match = struct {
 };
 
 const prefixes = [_]Str{ "", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/", "refs/remotes/" };
+// Resolve the root once for the complete name, including while creating
+// parent directories. A private refs/bisect/ path starts with "refs" too.
+fn shared(name: Str) bool {
+    const ref = if (mem.startsWith(u8, name, "logs/")) name[5..] else name;
+    return eq(name, "packed-refs") or worktree.sharedRef(ref);
+}
+
+fn refDir(r: *const Repo, name: Str) Dir {
+    return if (shared(name)) r.commonDir() else r.dir;
+}
+
+fn refRoot(r: *const Repo, name: Str) Str {
+    if (r.common) |c| if (shared(name)) return c.path;
+    return r.path;
+}
+
 pub const Store = struct {
     repo: *const Repo,
     records: ?std.StringHashMapUnmanaged(Value) = null,
@@ -78,7 +95,7 @@ pub const Store = struct {
     pub fn pack(s: *Store) !*std.StringHashMapUnmanaged(Value) {
         if (s.records) |*records| return records;
         const r = s.repo;
-        const bytes = r.dir.readFileAlloc(r.io, "packed-refs", r.gpa, .unlimited) catch |e| switch (e) {
+        const bytes = r.commonDir().readFileAlloc(r.io, "packed-refs", r.gpa, .unlimited) catch |e| switch (e) {
             error.FileNotFound => "",
             else => return e,
         };
@@ -107,7 +124,8 @@ pub const Store = struct {
     pub fn raw(s: *Store, name: Str) !Value {
         if (!safe(name)) return error.InvalidRef;
         const r = s.repo;
-        const stat = r.dir.statFile(r.io, name, .{ .follow_symlinks = false }) catch |e| switch (e) {
+        const dir = refDir(r, name);
+        const stat = dir.statFile(r.io, name, .{ .follow_symlinks = false }) catch |e| switch (e) {
             error.FileNotFound, error.NotDir => return (try s.pack()).get(name) orelse .{},
             else => return e,
         };
@@ -115,14 +133,14 @@ pub const Store = struct {
             .directory => return (try s.pack()).get(name) orelse error.IsDir,
             .sym_link => {
                 var buf: [4096]u8 = undefined;
-                const path = buf[0..try r.dir.readLink(r.io, name, &buf)];
+                const path = buf[0..try dir.readLink(r.io, name, &buf)];
                 if (!mem.startsWith(u8, path, "refs/") or !valid(path, true, false)) return error.InvalidRef;
                 return .{ .target = try r.gpa.dupe(u8, path) };
             },
             .file => {},
             else => return error.InvalidRef,
         }
-        const bytes = try r.dir.readFileAlloc(r.io, name, r.gpa, .limited(1 << 16));
+        const bytes = try dir.readFileAlloc(r.io, name, r.gpa, .limited(1 << 16));
         const line = mem.trimEnd(u8, bytes, " \r\n\t");
         if (mem.startsWith(u8, line, "ref:")) {
             const target = mem.trimStart(u8, line[4..], " \t");
@@ -148,10 +166,13 @@ pub const Store = struct {
         return error.TooDeep;
     }
 
-    pub fn list(s: *Store) ![]Ref {
+    fn collect(s: *Store, names: *std.StringHashMapUnmanaged(Value), common: bool) !void {
         const r = s.repo;
-        var names = try (try s.pack()).clone(r.gpa);
-        var dir = try r.dir.openDir(r.io, "refs", .{ .iterate = true, .follow_symlinks = false });
+        const root = if (common) r.commonDir() else r.dir;
+        var dir = root.openDir(r.io, "refs", .{ .iterate = true, .follow_symlinks = false }) catch |err| {
+            if (!common and err == error.FileNotFound) return;
+            return err;
+        };
         defer dir.close(r.io);
         var walker = try dir.walk(r.gpa);
         defer walker.deinit();
@@ -159,9 +180,17 @@ pub const Store = struct {
             if (entry.kind != .file and entry.kind != .sym_link) continue;
             const name = s.fmt("refs/{s}", .{entry.path});
             if (!valid(name, false, false)) continue;
+            if (r.common != null and worktree.sharedRef(name) != common) continue;
             const value = s.raw(name) catch Value{ .oid = .{ .algo = r.algo } };
             try names.put(r.gpa, name, value);
         }
+    }
+
+    pub fn list(s: *Store) ![]Ref {
+        const r = s.repo;
+        var names = try (try s.pack()).clone(r.gpa);
+        try s.collect(&names, true);
+        if (r.common != null) try s.collect(&names, false);
         var result: std.ArrayList(Ref) = .empty;
         var it = names.iterator();
         while (it.next()) |entry| {
@@ -272,7 +301,7 @@ fn logRevision(s: *Store, base: Str, at: usize, err: ?*std.Io.Writer) !Oid {
     const which = base[at + 2 .. base.len - 1];
     const ref = s.lookup(if (at == 0) "HEAD" else base[0..at]) orelse return error.NotFound;
     const name = if (eq(base[0..at], "HEAD")) "HEAD" else ref.name;
-    const data = try r.dir.readFileAlloc(r.io, s.fmt("logs/{s}", .{name}), r.gpa, .unlimited);
+    const data = try refDir(r, name).readFileAlloc(r.io, s.fmt("logs/{s}", .{name}), r.gpa, .unlimited);
     var n = std.fmt.parseInt(usize, which, 10) catch {
         const secs = try @import("refs_date.zig").parse(which);
         return logAt(s, data, name, base[0..at], ref.oid, secs, err);
@@ -414,7 +443,7 @@ const Ident = @import("commit.zig").Ident;
 const Dir = std.Io.Dir;
 
 pub fn readConfig(r: *const Repo) !config.Config {
-    const bytes = r.dir.readFileAlloc(r.io, "config", r.gpa, .limited(1 << 20)) catch |e| switch (e) {
+    const bytes = r.commonDir().readFileAlloc(r.io, "config", r.gpa, .limited(1 << 20)) catch |e| switch (e) {
         error.FileNotFound => "",
         else => return e,
     };
@@ -443,6 +472,7 @@ const Lock = struct {
     via_head: ?Str = null,
     action: enum { hold, replace, remove } = .hold,
     published: bool = false,
+    log_backup: ?Str = null,
 
     fn write(l: *Lock, io: std.Io, data: Str) !void {
         try l.file.?.writeStreamingAll(io, data);
@@ -487,7 +517,9 @@ pub const Transaction = struct {
     detail: Str = "",
     dirs: std.StringHashMapUnmanaged(Dir) = .empty,
     locks: std.ArrayList(*Lock) = .empty,
-    created: std.ArrayList(Str) = .empty,
+    groups: std.ArrayList(struct { begin: usize, end: usize }) = .empty,
+    deletions: std.ArrayList(*Lock) = .empty,
+    created: std.ArrayList(struct { root: Dir, path: Str }) = .empty,
     packed_lock: ?*Lock = null,
     committed: bool = false,
     aborted: bool = false,
@@ -506,10 +538,11 @@ pub const Transaction = struct {
         }
         var dirs = tx.dirs.valueIterator();
         while (dirs.next()) |d| d.close(r.io);
-        while (tx.created.pop()) |path| {
+        while (tx.created.pop()) |created| {
+            const path = created.path;
             // A successful explicit abort leaves the prepared ref directories.
             if (tx.aborted and mem.startsWith(u8, path, "refs/")) continue;
-            r.dir.deleteDir(r.io, path) catch {};
+            created.root.deleteDir(r.io, path) catch {};
         }
     }
 
@@ -520,7 +553,7 @@ pub const Transaction = struct {
         while (std.fs.path.dirname(path)) |dir| {
             const relative = dir[name.len - ref.len ..];
             if (mem.countScalar(u8, relative, '/') < 2) break;
-            r.dir.deleteDir(r.io, dir) catch break;
+            refDir(r, name).deleteDir(r.io, dir) catch break;
             path = dir;
         }
     }
@@ -528,9 +561,10 @@ pub const Transaction = struct {
     // Pin the parent and refuse symlink traversal while creating the lock.
     fn parentDir(tx: *Transaction, name: Str) !Dir {
         const r = tx.store.repo;
-        const parent_path = std.fs.path.dirname(name) orelse return r.dir;
+        const root = refDir(r, name);
+        const parent_path = std.fs.path.dirname(name) orelse return root;
         if (tx.dirs.get(parent_path)) |d| return d;
-        var dir = r.dir;
+        var dir = root;
         var owned = false;
         errdefer if (owned) dir.close(r.io);
         var parts = mem.splitScalar(u8, name, '/');
@@ -541,7 +575,7 @@ pub const Transaction = struct {
                 if (e != error.FileNotFound) return e;
                 try tx.created.ensureUnusedCapacity(r.gpa, 1);
                 if (dir.createDir(r.io, part, .default_dir)) {
-                    tx.created.appendAssumeCapacity(name[0..end]);
+                    tx.created.appendAssumeCapacity(.{ .root = root, .path = name[0..end] });
                 } else |err| if (err != error.PathAlreadyExists) return err;
                 break :blk try dir.openDir(r.io, part, .{ .follow_symlinks = false });
             };
@@ -571,11 +605,12 @@ pub const Transaction = struct {
             const denied = e == error.AccessDenied or e == error.PermissionDenied;
             if (denied and mem.startsWith(u8, name, "logs/")) {
                 const cwd = try std.process.currentPathAlloc(r.io, r.gpa);
-                const dir_path = if (eq(cwd, std.fs.path.dirname(r.path) orelse "")) std.fs.path.basename(r.path) else r.path;
+                const root = refRoot(r, name);
+                const dir_path = if (eq(cwd, std.fs.path.dirname(root) orelse "")) std.fs.path.basename(root) else root;
                 return tx.fail("cannot update the ref '{s}': unable to append to '{s}/{s}': Permission denied", .{ name[5..], dir_path, name });
             }
             const why: Str = if (e == error.PathAlreadyExists) busy else if (denied) "Permission denied" else @errorName(e);
-            return tx.fail("{s}Unable to create '{s}/{s}.lock': {s}", .{ prefix, r.path, name, why });
+            return tx.fail("{s}Unable to create '{s}/{s}.lock': {s}", .{ prefix, refRoot(r, name), name, why });
         };
         l.* = .{ .name = name, .dir = dir, .path = path, .file = file };
         tx.locks.appendAssumeCapacity(l);
@@ -589,13 +624,14 @@ pub const Transaction = struct {
         const enabled = boolean(mode, !boolean(tx.cfg.get("core", "bare"), false));
         const usual = eq(name, "HEAD") or mem.startsWith(u8, name, "refs/heads/") or mem.startsWith(u8, name, "refs/remotes/") or mem.startsWith(u8, name, "refs/notes/");
         const create = tx.force_log or std.ascii.eqlIgnoreCase(mode orelse "", "always") or (enabled and usual);
-        if (!create) r.dir.access(r.io, path, .{}) catch return;
+        if (!create) refDir(r, name).access(r.io, path, .{}) catch return;
         const l = try tx.lock(path, null);
         const previous = l.dir.readFileAlloc(r.io, std.fs.path.basename(name), r.gpa, .unlimited) catch |e| switch (e) {
             error.FileNotFound => "",
             else => return e,
         };
-        try l.write(r.io, previous);
+        // Do not mark this lock for publication until both writes succeed.
+        try l.file.?.writeStreamingAll(r.io, previous);
         const who = tx.ident;
         var a: [64]u8 = undefined;
         var b: [64]u8 = undefined;
@@ -622,17 +658,17 @@ pub const Transaction = struct {
         var ancestor = std.fs.path.dirname(name);
         while (ancestor) |p| : (ancestor = std.fs.path.dirname(p)) {
             if ((try tx.store.pack()).contains(p)) return tx.conflict(name, p);
-            const st = r.dir.statFile(r.io, p, .{ .follow_symlinks = false }) catch continue;
+            const st = refDir(r, name).statFile(r.io, p, .{ .follow_symlinks = false }) catch continue;
             if (st.kind != .directory) return tx.conflict(name, p);
         }
         const prefix = tx.store.fmt("{s}/", .{name});
         var keys = (try tx.store.pack()).keyIterator();
         while (keys.next()) |other| if (mem.startsWith(u8, other.*, prefix)) return tx.conflict(name, other.*);
-        const st = r.dir.statFile(r.io, name, .{ .follow_symlinks = false }) catch return;
+        const st = refDir(r, name).statFile(r.io, name, .{ .follow_symlinks = false }) catch return;
         if (st.kind == .directory) {
             for (try tx.store.list()) |ref| if (mem.startsWith(u8, ref.name, prefix)) return tx.conflict(name, ref.name);
             // An empty leftover directory can be replaced by a loose ref.
-            if (mem.startsWith(u8, name, "refs/")) r.dir.deleteDir(r.io, name) catch return error.IsDir;
+            if (mem.startsWith(u8, name, "refs/")) refDir(r, name).deleteDir(r.io, name) catch return error.IsDir;
         }
     }
 
@@ -681,7 +717,15 @@ pub const Transaction = struct {
             if (!valid(target, true, false)) return error.InvalidRef;
             try l.write(r.io, tx.store.fmt("ref: {s}\n", .{target}));
             const dest = tx.store.follow(target) catch return;
-            if (dest.value.oid) |id| try tx.log(name, old, id);
+            // Git reports a failed symref log append but still sets the ref.
+            if (dest.value.oid) |id| tx.log(name, old, id) catch |err| {
+                const why: Str = switch (err) {
+                    error.NoSpaceLeft => "No space left on device",
+                    error.InputOutput => "Input/output error",
+                    else => return err,
+                };
+                tx.detail = tx.store.fmt("unable to append to '{s}/logs/{s}': {s}", .{ refRoot(r, name), name, why });
+            };
             return;
         }
         // A verify has no direct write, but Git records the indirect
@@ -694,7 +738,7 @@ pub const Transaction = struct {
             if (tx.packed_lock == null) tx.packed_lock = try tx.lock("packed-refs", null);
             l.action = .remove;
             const path = tx.store.fmt("logs/{s}", .{name});
-            if (r.dir.access(r.io, path, .{})) {
+            if (refDir(r, name).access(r.io, path, .{})) {
                 const log_lock = try tx.lock(path, null);
                 log_lock.action = .remove;
             } else |_| {}
@@ -739,6 +783,14 @@ pub const Transaction = struct {
         for (updates) |u| {
             const begin = tx.locks.items.len;
             try tx.stage(u);
+            // All deletions share a single packed-refs rename. Keep their
+            // indirect log updates together until that rename succeeds.
+            const zero: Oid = .{ .algo = tx.store.repo.algo };
+            if (u.new != null and u.new.?.eql(zero)) {
+                try tx.deletions.appendSlice(tx.store.repo.gpa, tx.locks.items[begin..]);
+            } else {
+                try tx.groups.append(tx.store.repo.gpa, .{ .begin = begin, .end = tx.locks.items.len });
+            }
             // The directory entry keeps the lock alive. Release descriptors
             // as we go, leaving only the packed rewrite open until the end.
             for (tx.locks.items[begin..]) |item| {
@@ -758,7 +810,7 @@ pub const Transaction = struct {
             if (item.action == .remove and records.remove(item.name)) changed = true;
         }
         if (!changed) return;
-        const bytes = try r.dir.readFileAlloc(r.io, "packed-refs", r.gpa, .unlimited);
+        const bytes = try r.commonDir().readFileAlloc(r.io, "packed-refs", r.gpa, .unlimited);
         var lines = mem.tokenizeScalar(u8, bytes, '\n');
         var keep = true;
         var output: std.Io.Writer.Allocating = .init(r.gpa);
@@ -769,12 +821,43 @@ pub const Transaction = struct {
         try l.write(r.io, output.written());
     }
 
-    pub fn commit(tx: *Transaction) !void {
+    // Finish one update while its ref lock is still held. If the ref or
+    // another log fails, restore the logs without allocating or writing data
+    // on a possibly full disk. Never undo a ref after releasing its lock.
+    fn publishGroup(tx: *Transaction, group: []*Lock) !void {
         const io = tx.store.repo.io;
-        if (tx.packed_lock) |l| try l.publish(io);
-        for (tx.locks.items) |l| {
-            if (l == tx.packed_lock) continue;
+        var complete = false;
+        defer for (group) |l| {
+            const base = std.fs.path.basename(l.name);
+            if (l.log_backup) |backup| {
+                if (!complete and l.published) {
+                    l.dir.rename(backup, l.dir, base, io) catch {};
+                } else l.dir.deleteFile(io, backup) catch {};
+            } else if (!complete and l.published and mem.startsWith(u8, l.name, "logs/")) {
+                l.dir.deleteFile(io, base) catch {};
+            }
+        };
+        for (group) |l| {
+            if (l.action != .replace or !mem.startsWith(u8, l.name, "logs/")) continue;
+            const backup = tx.store.fmt("{s}.lock", .{l.path});
+            if (l.dir.hardLink(std.fs.path.basename(l.name), l.dir, backup, io, .{})) {
+                l.log_backup = backup;
+            } else |err| if (err != error.FileNotFound) return err;
             try l.publish(io);
+        }
+        for (group) |l| {
+            if (l.action == .replace and !l.published) try l.publish(io);
+        }
+        complete = true;
+    }
+
+    pub fn commit(tx: *Transaction) !void {
+        for (tx.groups.items) |group| try tx.publishGroup(tx.locks.items[group.begin..group.end]);
+        if (tx.deletions.items.len != 0) {
+            try tx.publishGroup(tx.deletions.items);
+            for (tx.deletions.items) |l| {
+                if (l.action == .remove) try l.publish(tx.store.repo.io);
+            }
         }
         tx.committed = true;
     }
