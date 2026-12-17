@@ -57,3 +57,22 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
 - Resultado verificado en `a174f79`: `zig build test` ok; `zig build diff` pass=346 fail=0 known=4; `zig build faults` pass=31 fail=0; `zig build upstream` 15 scripts, 619 passed, 0 failed, 276 skipped (t2107 10/0, t1600 7/0); `tests/fuzz_git.py` semillas 1-3 x 10000 entradas, 0 bugs.
 - Pendiente: fallos inyectados ENOSPC/EIO en cada escritura y `rename` de refs (`docs/f2/refs.md`); worktrees enlazados; t1500.
 - Regresiones: ninguna en la suite tras `a174f79`.
+
+## 2026-12-17 · sesión 5 · noche autónoma: F3, F4, F6 y arreglo de identidad
+
+- Coordinador: Claude Opus 5.5 en Claude Code (dos compactaciones con Nemotron). Danny autorizó la noche autónoma con las cuentas de codex-dash y repo público. Workers `codex:gpt-6.3-astra` vía swarm-ext, cada uno en su clon; uno `spur:spur-glm-5-3` (ISyCode headless).
+- Tokens de los workers (del `turn.completed` / `usage` de su log de swarm-ext):
+  - f3-refsfaults (business): 4.811.108 de entrada (4.689.937 en caché), 25.490 de salida (5.197 de razonamiento).
+  - f3-commit (business): 9.825.315 de entrada (9.641.005 en caché), 42.366 de salida (2.082 de razonamiento).
+  - f3-worktree (business): 15.155.175 de entrada (14.958.473 en caché), 53.404 de salida (4.526 de razonamiento).
+  - f4-diff (herit): 15.570.115 de entrada (15.371.789 en caché), 51.827 de salida (3.454 de razonamiento).
+  - f4-checkout (maydoni): 8.743.602 de entrada (8.607.082 en caché), 33.559 de salida (1.910 de razonamiento).
+  - f6-pack (principaldanny): 5.650.434 de entrada (5.538.934 en caché), 28.692 de salida (1.168 de razonamiento).
+  - fix-ident (Spur GLM): 100 peticiones, 4.693.942 de entrada, 31.351 de salida. Un primer intento murió por DNS transitorio del proveedor.
+  - Tokens del coordinador: el agente no los ve; completar con `/cost`.
+- Merges: `633fbaa` refsfaults, `2e78eac` commit, `5667ee4` worktree, `1d22bc8` diff, `a50d3b9` checkout, `8dbf06a` pack, `ebf36e5` identidad. Conflictos a mano en `src/main.zig`, `src/cmd_config.zig`, `tests/upstream/run.sh` (regex de skips, lista de scripts, dispatch) y `skips.txt` (unión).
+- `tests/upstream/run.sh`: los comandos de checkout/branch/reset y de pack se dirigen a ZiGit solo en los scripts de su área (`case "$SUITE"`), para no cambiar cómo preparan su historia los demás scripts.
+- Fallo de integración: `f3.commit.missing-ident` (git usa `login@FQDN` con el nombre canónico del host; zigit siempre fallaba). El worker Spur dejó un borrador sin commitear al llegar a su límite de 100 pasos. El coordinador lo corrigió: `domainName` y `canonicalName` devolvían slices a buffers de pila (identidad basura en el commit); el aviso elegía texto según `GIT_CONFIG_GLOBAL` y git mira `~/.gitconfig` o el config XDG; un nombre vacío explícito debe seguir siendo fatal al commitear. Casos nuevos `f3.commit.implicit-{author,committer}`; control negativo con el build de `8dbf06a`: fallan `missing-ident` y los dos nuevos.
+- Resultado verificado en `ebf36e5`: `zig build test` ok; `zig build diff` pass=745 fail=0 known=4; `zig build faults` pass=127 fail=0; `zig build upstream` 57 scripts, 1835 passed, 0 failed, 1446 skipped.
+- Regresiones: ninguna en la suite tras `ebf36e5`.
+- En curso: F5 (merge, cherry-pick, revert, rebase; cuenta herit) y F7 (transporte: upload-pack, receive-pack, clone, fetch, push; cuenta maydoni), ambos desde `8dbf06a`.

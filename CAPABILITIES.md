@@ -20,7 +20,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | Revisiones: hex completo y prefijo, nombres de ref en el orden de git, `@`, `^`, `~`, `^{tipo}`, `^{}`, `x@{n}`, `x@{fecha}`, `x:ruta`, `:ruta` y `:N:ruta` desde el índice. `cat-file` y `commit-tree` usan este resolvedor | parcial: sin álgebra de rangos (`a..b`, `^x`) ni `:/texto` | `refs.*`, `index.rev-parse-*` |
 | Índice DIRC v2, v3 y v4 (prefijos comprimidos), extensión TREE, flags extendidos, checksum SHA-1/SHA-256, lock + `rename` | parcial: descarta extensiones opcionales que no sean TREE; sin split/sparse index ni `index.skipHash`; ver `docs/f2/index.md` | `index.*` |
 | `repositoryformatversion` 0/1, extensiones desconocidas rechazadas | parcial: sin casos de prueba de extensiones aún | |
-| Packfiles | no (F6) | |
+| Packfiles: lectura (`.idx` v1/v2, deltas OFS/REF, índices inversos) y escritura atómica (`tmp_pack_*`, índice al final) | parcial: sin thin packs, `--strict`, alternates, `--revs`, bitmaps; en memoria con límite de 256 MiB; ver `docs/f6/pack.md` | `pack.*`, t5300-t5316, t1050 |
 
 ## Comandos
 
@@ -39,6 +39,11 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | `update-index` | parcial | ver `docs/f2/index.md`: `--add/--remove/--force-remove/--replace`, `--cacheinfo`, `--stdin`, `--index-info`, `--chmod`, assume-unchanged, skip-worktree, versión, `--refresh` básico. Falta `--again`, `--split-index`, `--untracked-cache`, filtros CRLF/attributes |
 | `ls-files` | parcial | `-c -s -u -d -m -o -t -v -z`, `--debug`, `--full-name`, rutas literales y prefijos. Falta pathspec general, excludes, `--directory` |
 | `write-tree`, `read-tree` | parcial | `write-tree` con `--missing-ok` y `--prefix`; `read-tree` solo `--empty` y `--prefix`, sin merges de varios árboles ni checkout |
+| `add`, `rm`, `status`, `check-ignore` (reglas de ignore) | parcial | ver `docs/f3/worktree.md` |
+| `init`, `commit`, `log`, `rev-list` | parcial | identidad implícita como git (FQDN por nombre canónico, gecos); ver `docs/f3/commit.md` |
+| `diff`, `diff-tree`, `diff-index`, `diff-files` | parcial | Myers (heurística de indentación), `--minimal`, `--patience`, `--histogram`, renombres y copias, `--stat`; falta diff combinado, etapas sin fusionar, color, pickaxe, `--check`, attributes; ver `docs/f4/diff.md` |
+| `checkout`, `switch`, `restore`, `reset`, `branch`, `checkout-index`, `read-tree -m` (1 y 2 árboles) | parcial | sin merge de 3 vías (F5), upstream tracking ni rollback entre archivos; ver `docs/f4/checkout.md` |
+| `show-index`, `verify-pack`, `index-pack`, `unpack-objects`, `pack-objects`, `count-objects` | parcial | ver `docs/f6/pack.md` |
 
 ## Divergencias conocidas
 
@@ -60,3 +65,9 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - Tres áreas hechas en paralelo (config, refs, índice) y unidas en `main`; detalle, límites y reproducciones en `docs/f2/{config,refs,index}.md`.
 - Tests upstream añadidos: t1300, t1400, t1401, t1402, t1403, t1503, t1600, t2102, t2104, t2106, t2107, t1003, t3006. Pasan todos los no saltados; cada salto tiene motivo en `tests/upstream/skips.txt`.
 - Fallos de escritura de config e índice en `tests/faults.sh`. Los de refs bajo ENOSPC/EIO en cada escritura y `rename` (con strace) siguen pendientes; solo hay la prueba con `ulimit -f 0` descrita en `docs/f2/refs.md`.
+
+## Gates F3, F4 y F6 (integrados 2026-12-17)
+
+- F3: fallos inyectados en refs y worktrees enlazados (`docs/f3/refsfaults.md`), `init/commit/log/rev-list` (`docs/f3/commit.md`), `add/rm/status/ignore` (`docs/f3/worktree.md`). F4: `diff*` (`docs/f4/diff.md`) y `checkout/switch/restore/reset/branch` (`docs/f4/checkout.md`). F6: packfiles (`docs/f6/pack.md`).
+- `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
+- Totales de la última corrida en `LEDGER.md`.
