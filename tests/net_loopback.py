@@ -59,7 +59,7 @@ class CGI(http.server.BaseHTTPRequestHandler):
 
 def exercise(base):
     def command(*args):
-        subprocess.run(args, check=True, timeout=15)
+        subprocess.run(args, check=True, timeout=15, stderr=subprocess.PIPE)
 
     args = [client, "-c", "protocol.version=" + version, "-c", "http.extraHeader=X-Net-Test: yes"]
     if mode == "auth":

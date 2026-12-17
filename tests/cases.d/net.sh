@@ -104,3 +104,42 @@ printf "host=local\nprotocol=https\n" | $G -c "credential.helper=!f() { cat >/de
 t net.ssh-bracket-port exact "$net_ssh"' && GIT_SSH_VARIANT=ssh $G ls-remote "[host:42]:source" && cat log'
 t net.ssh-ipv6 exact "$net_ssh"' && GIT_SSH_VARIANT=ssh $G ls-remote "ssh://u@::1/source" && cat log'
 t net.ssh-dash exact "$net_ssh"' && GIT_SSH_VARIANT=simple $G ls-remote "ssh://fake:22/source"'
+for v in 0 1 2; do
+    for peers in 'git $G' '$G git' '$G $G'; do
+        t "net.proxy-$v-${peers// /-}" exact "$net_setup"'
+        cat >proxy <<\END &&
+#!/bin/sh
+test "$1:$2" = 127.0.0.1:9999 || exit 2
+exec "$NET_SERVER" daemon --inetd --base-path="$NET_ROOT" --export-all --enable=receive-pack
+END
+        chmod +x proxy && git init -q --bare -b main sink &&
+        export NET_ROOT="$PWD" GIT_PROXY_COMMAND="$PWD/proxy" &&
+        set -- '"$peers"' &&
+        export NET_SERVER="$2" &&
+        net_client() { timeout 10 "$NET_CLIENT" -c protocol.version='"$v"' "$@"; } &&
+        NET_CLIENT=$1 && base=git://127.0.0.1:9999 &&
+        net_client ls-remote --symref "$base/source" &&
+        net_client clone -q "$base/source" copy &&
+        git -C source commit --allow-empty -qm next &&
+        net_client -C copy fetch -q origin &&
+        git -C copy show-ref && git -C copy fsck &&
+        net_client -C source push -q --atomic "$base/sink" main topic &&
+        git -C sink show-ref && git -C sink fsck --strict && rm -rf copy sink'
+    done
+done
+t net.cgi-chunked exact "$net_setup && $net_cgi"' &&
+export PATH_INFO=/source/git-upload-pack CONTENT_TYPE=application/x-git-upload-pack-request HTTP_GIT_PROTOCOL=version=2 &&
+python3 "$HERE/net_wire.py" refs >body &&
+if test "$G" = git; then
+    git http-backend <body
+else
+    { printf "%x\r\n" "$(wc -c <body)"; cat body; printf "\r\n0\r\n\r\n"; } | HTTP_TRANSFER_ENCODING=chunked $G http-backend
+fi'
+t net.unborn exact '
+git init -q -b custom source &&
+$G -c protocol.version=2 clone -q "file://$PWD/source" copy &&
+cat copy/.git/HEAD && rm -rf copy'
+t net.sha256 exact '
+git init -q --object-format=sha256 source &&
+$G clone --no-local -q source copy &&
+git -C copy rev-parse --show-object-format && rm -rf copy'

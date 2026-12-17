@@ -27,14 +27,14 @@ fn body(c: *Ctx) !Str {
         if (length.len != 0 or !std.ascii.eqlIgnoreCase(transfer, "chunked")) return error.BadTransfer;
         var data: std.Io.Writer.Allocating = .init(c.gpa);
         while (true) {
-            const line = try r.takeDelimiterExclusive('\n');
-            const n = try std.fmt.parseInt(usize, std.mem.sliceTo(std.mem.trimEnd(u8, line, "\r"), ';'), 16);
+            const line = try r.takeDelimiterInclusive('\n');
+            const n = try std.fmt.parseInt(usize, std.mem.sliceTo(std.mem.trimEnd(u8, line, "\r\n"), ';'), 16);
             if (n > limit - data.written().len) return error.BodyTooLarge;
             if (n == 0) break;
             try r.streamExact(&data.writer, n);
             if (!eq(try r.take(2), "\r\n")) return error.BadTransfer;
         }
-        while (!eq(try r.takeDelimiterExclusive('\n'), "\r")) {}
+        while (!eq(try r.takeDelimiterInclusive('\n'), "\r\n")) {}
         bytes = data.written();
     } else if (length.len != 0) {
         const n = std.fmt.parseInt(usize, length, 10) catch return error.Bad_CONTENT_LENGTH;
