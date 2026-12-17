@@ -70,3 +70,25 @@ t patch.symlink-new exact "$patch_base"'
 ln -s .git link; git add link; git diff --cached >p; git reset -q --hard
 mkdir link; echo evil >link/evil; git add link; git diff --cached >>p; git reset -q --hard
 $G apply --cached p; echo $?; git ls-files -s'
+
+patch_series="$patch_base"'
+echo one >>f; git commit -qam "topic: first change" -m "Detail."
+echo new >added; git add added; git commit -qm "add file"
+'
+t patch.format-range exact "$patch_series"'$G format-patch --stdout HEAD~2..HEAD'
+t patch.format-since exact "$patch_series"'$G format-patch --stdout --no-numbered --no-signature HEAD~2'
+t patch.format-one exact "$patch_series"'$G format-patch --stdout -1 --signoff --numbered --subject-prefix=RFC --zero-commit'
+t patch.format-cover exact "$patch_series"'$G format-patch -2 --stdout --cover-letter --signoff --base=HEAD~2'
+t patch.format-base exact "$patch_series"'$G format-patch -2 --stdout --base=HEAD~2'
+t patch.format-files exact "$patch_series"'$G format-patch -o out -2 && cat out/*'
+t patch.format-root exact "$patch_series"'$G format-patch --stdout --root --numbered'
+t patch.format-utf8 exact "$patch_series"'echo more >>f; git commit -qam "test: Un café?"; $G format-patch -1 --stdout'
+t patch.format-header exact "$patch_series"'$G format-patch --stdout --to=a@example.com --cc=b@example.com --from --signature=local -1'
+t patch.format-prereq exact "$patch_series"'$G format-patch -1 --stdout --base=HEAD~2'
+for policy in stable unstable verbatim; do
+    t "patch.id-$policy" exact "$patch_series"'git diff HEAD~2 HEAD | $G patch-id --'"$policy"'
+    git format-patch --stdout -2 | $G patch-id --'"$policy"
+done
+t patch.id-binary exact "$patch_base"'printf "\0changed" >f; git diff --binary | $G patch-id --stable'
+t patch.format-empty exact "$patch_base"'git commit --allow-empty -qm empty; $G format-patch --stdout -1'
+t patch.format-upstream exact "$patch_series"'git branch side; git checkout -q HEAD~2; echo one >>f; git commit -qam equivalent; $G format-patch --stdout --ignore-if-in-upstream HEAD..side'

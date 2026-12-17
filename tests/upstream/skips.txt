@@ -2075,3 +2075,101 @@ t4135.20  Subversion single-sided diff header unsupported
 t4139.3  --unsafe-paths is deliberately unsupported, traversal stays blocked
 t4139.7  --unsafe-paths is deliberately unsupported, traversal stays blocked
 t4141.1  EXPENSIVE prerequisite disabled, generates a one GiB input
+
+# F11 format-patch
+t4014.16  Upstream TODO for quoting and encoding recipient addresses
+t4014.20  Upstream TODO for quoting and encoding recipient addresses
+t4014.21  Upstream TODO for quoting and encoding recipient addresses
+t4014.23  Upstream TODO for quoting and encoding recipient addresses
+t4014.24  Upstream TODO for quoting and encoding recipient addresses
+t4014.42  Non-pathname reroll count is rejected
+t4014.44  Message threading and reply headers unavailable
+t4014.45  Message threading and reply headers unavailable
+t4014.46  Message threading and reply headers unavailable
+t4014.47  Message threading and reply headers unavailable
+t4014.48  Message threading and reply headers unavailable
+t4014.49  Message threading and reply headers unavailable
+t4014.50  Message threading and reply headers unavailable
+t4014.51  Message threading and reply headers unavailable
+t4014.52  Message threading and reply headers unavailable
+t4014.53  Message threading and reply headers unavailable
+t4014.54  Message threading and reply headers unavailable
+t4014.55  Message threading and reply headers unavailable
+t4014.56  Message threading and reply headers unavailable
+t4014.60  Custom diff options or cover shortlog wrapping unavailable
+t4014.61  Custom diff options or cover shortlog wrapping unavailable
+t4014.62  Custom diff options or cover shortlog wrapping unavailable
+t4014.63  Long-subject fixture is created by the skipped cover-letter wrap case
+t4014.64  Subdirectory output path differs
+t4014.67  Reply headers unavailable
+t4014.69  Notes integration unavailable
+t4014.70  Notes integration unavailable
+t4014.71  Notes integration unavailable
+t4014.72  Notes integration unavailable
+t4014.73  Unsupported revision, path or diff option handling
+t4014.74  Unsupported revision, path or diff option handling
+t4014.75  Unsupported revision, path or diff option handling
+t4014.88  Signature file precedence differs
+t4014.89  Signature file precedence differs
+t4014.93  TTY prerequisite absent
+t4014.94  TTY prerequisite absent
+t4014.95  RFC header quoting, encoding or long-line wrapping differs
+t4014.96  RFC header quoting, encoding or long-line wrapping differs
+t4014.97  RFC header quoting, encoding or long-line wrapping differs
+t4014.98  RFC header quoting, encoding or long-line wrapping differs
+t4014.99  RFC header quoting, encoding or long-line wrapping differs
+t4014.100  RFC header quoting, encoding or long-line wrapping differs
+t4014.102  RFC header quoting, encoding or long-line wrapping differs
+t4014.103  RFC header quoting, encoding or long-line wrapping differs
+t4014.104  RFC header quoting, encoding or long-line wrapping differs
+t4014.105  RFC header quoting, encoding or long-line wrapping differs
+t4014.106  RFC header quoting, encoding or long-line wrapping differs
+t4014.107  RFC header quoting, encoding or long-line wrapping differs
+t4014.124  In-body author encoding differs
+t4014.125  Signoff placement in unusual message footers differs
+t4014.131  Signoff placement in unusual message footers differs
+t4014.134  Signoff placement in unusual message footers differs
+t4014.137  Signoff placement in unusual message footers differs
+t4014.138  Signoff placement in unusual message footers differs
+t4014.140  Signoff placement in unusual message footers differs
+t4014.141  Signoff placement in unusual message footers differs
+t4014.143  Relative diff paths unavailable
+t4014.144  Branch description and automatic cover letter policy unavailable
+t4014.145  Branch description and automatic cover letter policy unavailable
+t4014.146  Branch description and automatic cover letter policy unavailable
+t4014.147  Branch description and automatic cover letter policy unavailable
+t4014.148  Branch description and automatic cover letter policy unavailable
+t4014.149  Branch description and automatic cover letter policy unavailable
+t4014.150  Branch description and automatic cover letter policy unavailable
+t4014.151  Branch description and automatic cover letter policy unavailable
+t4014.152  Branch description and automatic cover letter policy unavailable
+t4014.153  Branch description and automatic cover letter policy unavailable
+t4014.154  Branch description and automatic cover letter policy unavailable
+t4014.155  Branch description and automatic cover letter policy unavailable
+t4014.156  Branch description and automatic cover letter policy unavailable
+t4014.157  Branch description and automatic cover letter policy unavailable
+t4014.158  Branch description and automatic cover letter policy unavailable
+t4014.159  Branch description and automatic cover letter policy unavailable
+t4014.160  Branch description and automatic cover letter policy unavailable
+t4014.161  Branch description and automatic cover letter policy unavailable
+t4014.162  Branch description and automatic cover letter policy unavailable
+t4014.163  Branch description and automatic cover letter policy unavailable
+t4014.164  Branch description and automatic cover letter policy unavailable
+t4014.166  Branch description and automatic cover letter policy unavailable
+t4014.176  Output file and directory option interactions differ
+t4014.177  Output file and directory option interactions differ
+t4014.178  Output file and directory option interactions differ
+t4014.181  Automatic base selection or invalid base diagnostics unavailable
+t4014.182  Automatic base selection or invalid base diagnostics unavailable
+t4014.185  Automatic base selection or invalid base diagnostics unavailable
+t4014.186  Automatic base selection or invalid base diagnostics unavailable
+t4014.190  MIME attachment formatting unavailable
+t4014.191  MIME attachment formatting unavailable
+t4014.192  MIME attachment formatting unavailable
+t4014.194  mboxrd formatting unavailable
+t4014.196  Interdiff unavailable
+t4014.197  Interdiff unavailable
+t4014.198  Interdiff unavailable
+t4014.199  Interdiff unavailable
+t4014.200  Interdiff unavailable
+t4014.202  format.noprefix unavailable

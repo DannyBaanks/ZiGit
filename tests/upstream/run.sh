@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t41([0123][0-9]|4[01])|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t4204|t4014|t41([0123][0-9]|4[01])|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -55,10 +55,13 @@ while test "$1" = -C; do
 done
 # Transport and F5 suites build fixtures with Git and route only their commands.
 case "$SUITE" in
-    t41[0-4][0-9]-*)
+    t4204-*|t4014-*|t41[0-4][0-9]-*)
         patch_target () {
             while test "$1" = -c || test "$1" = -C; do shift 2; done
-            test "$1" = apply
+            case "$SUITE:$1" in
+                t4204-*:patch-id|t4014-*:format-patch|t41[0-4]*:apply) return 0 ;;
+            esac
+            return 1
         }
         if patch_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
@@ -178,7 +181,7 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t4100-apply-stat t4101-apply-nonl t4102-apply-rename t4103-apply-binary t4104-apply-boundary \
+for script in t4204-patch-id t4014-format-patch t4100-apply-stat t4101-apply-nonl t4102-apply-rename t4103-apply-binary t4104-apply-boundary \
               t4105-apply-fuzz t4106-apply-stdin t4107-apply-ignore-whitespace t4108-apply-threeway t4109-apply-multifrag \
               t4110-apply-scan t4111-apply-subdir t4112-apply-renames t4113-apply-ending t4114-apply-typechange \
               t4115-apply-symlink t4116-apply-reverse t4117-apply-reject t4118-apply-empty-context t4119-apply-config \

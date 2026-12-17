@@ -15,10 +15,10 @@ const Str = []const u8;
 const Args = []const [:0]const u8;
 const cwd = std.Io.Dir.cwd;
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "apply");
+    return eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
 }
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
-    const code = execute(c, args) catch |e| switch (e) {
+    const code = execute(c, cmd, args) catch |e| switch (e) {
         error.InvalidPatch, error.Reported => c.exit(128),
         error.Usage => c.exit(129),
         else => c.die("{s}: {t}", .{ cmd, e }),
@@ -268,7 +268,7 @@ const Apply = struct {
         return @intFromBool(a.failed or a.partial);
     }
 };
-fn option(args: Args, i: *usize, key: Str) !?Str {
+pub fn option(args: Args, i: *usize, key: Str) !?Str {
     const arg = args[i.*];
     if (!starts(arg, key)) return null;
     if (arg.len > key.len) {
@@ -280,12 +280,17 @@ fn option(args: Args, i: *usize, key: Str) !?Str {
     if (i.* >= args.len) return error.Usage;
     return args[i.*];
 }
-fn execute(c: *Ctx, args: Args) !u8 {
+fn execute(c: *Ctx, cmd: Str, args: Args) !u8 {
     const dir = try std.process.currentPathAlloc(c.io, c.gpa);
     var failure: repo.OpenFailure = .{};
     var r: ?repo.Repo = repo.open(c.io, c.gpa, c.env, &failure) catch |e| if (e == error.NotARepository) null else return e;
     var s: ci.State = if (r) |*v| try ci.initState(c, v, dir) else .{ .ctx = c, .cfg = .{}, .root = dir, .prefix = "", .repo = undefined };
     if (r) |*v| s.cfg = try @import("cmd_config.zig").effective(c, @import("attr.zig").commonPath(v));
+    if (eq(cmd, "patch-id")) return @import("patch_id.zig").run(&s, args, r != null);
+    if (eq(cmd, "format-patch")) {
+        if (r == null) _ = c.openRepo();
+        return @import("patch_format.zig").run(&s, args);
+    }
     var a: Apply = .{ .s = &s, .repository = r != null, .match = .{ .c = c } };
     a.parse.prefix = s.prefix;
     var paths: std.ArrayList(Str) = .empty;
