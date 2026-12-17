@@ -33,6 +33,8 @@ pub const Graph = struct {
     unborn: ?Str = null,
     has_refs: bool = false,
     names: bool = false,
+    checking: bool = false,
+    ref_errors: u8 = 0,
 
     pub fn fmt(g: *Graph, comptime f: Str, args: anytype) Str {
         var s: refs.Store = .{ .repo = g.r };
@@ -95,13 +97,37 @@ pub const Graph = struct {
         r.common = .{ .dir = g.r.commonDir(), .path = g.r.path };
         var store: refs.Store = .{ .repo = &r };
         const head = try store.follow("HEAD");
+        const head_label = if (prefix.len == 0 and g.r.common != null) "main-worktree/HEAD" else g.fmt("{s}HEAD", .{prefix});
+        const odd = g.checking and !eq(head.name, "HEAD") and !starts(head.name, "refs/heads/");
+        if (odd) {
+            try g.c.err.print("error: {s} points to something strange ({s})\n", .{ head_label, head.name });
+            g.ref_errors |= 8;
+        }
         if (head.value.oid) |id| {
-            try g.mark(id);
-            (try g.node(id)).label = head.name;
+            if (g.checking and eq(head.name, "HEAD") and !g.r.hasObject(&id)) {
+                if (std.mem.allEqual(u8, id.bytes(), 0)) {
+                    try g.c.err.print("error: {s}: detached HEAD points at nothing\n", .{head_label});
+                    g.ref_errors |= 8;
+                } else {
+                    try g.c.err.print("error: {s}: invalid sha1 pointer {x}\n", .{ head_label, id.bytes() });
+                    g.ref_errors |= 2;
+                }
+            } else {
+                try g.mark(id);
+                (try g.node(id)).label = head.name;
+            }
             g.has_refs = true;
-        } else if (prefix.len == 0) g.unborn = head.name;
+        } else if (!odd and prefix.len == 0) g.unborn = head.name;
         for (try store.list()) |ref| {
             const id = ref.value.oid orelse return error.BadRef;
+            if (g.checking and prefix.len == 0 and starts(ref.name, "refs/heads/")) {
+                if (g.r.readHeader(&id)) |header| {
+                    if (header.kind != .commit) {
+                        try g.c.err.print("error: {s}: not a commit\n", .{ref.name});
+                        g.ref_errors |= 8;
+                    }
+                } else |_| {}
+            }
             try g.mark(id);
             const n = try g.node(id);
             if (n.label.len == 0) n.label = ref.name;

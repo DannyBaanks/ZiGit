@@ -239,6 +239,10 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
         .push, .create => return save(g, &s, opt),
         .list => return logs.stashList(g, opt.limit),
         .clear => {
+            if (args.len != 1) {
+                try c.err.writeAll("error: git stash clear with arguments is unimplemented\n");
+                c.exit(1);
+            }
             var store: refs.Store = .{ .repo = g.r };
             if ((try store.raw(ref)).oid != null) try update(g, .{ .algo = g.r.algo }, "");
             return;
@@ -278,7 +282,7 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
         if (opt.include and rec.parents.len == 3) {
             const extra = try merge.tree(&s, rec.parents[2]);
             for (extra.entries.items) |e| {
-                if (combined.find(e.path) != null) return error.DuplicatePath;
+                if (combined.find(e.path) != null) c.die("worktree and untracked commit have duplicate entries: {s}", .{e.path});
                 try combined.put(c.gpa, e);
             }
         }

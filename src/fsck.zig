@@ -138,13 +138,23 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
         if (eq(arg, "--tags")) tags = true else if (eq(arg, "--strict")) s.strict = true else if (eq(arg, "--unreachable")) show_all = true else if (eq(arg, "--no-dangling")) dangling = false else if (eq(arg, "--dangling")) dangling = true else if (eq(arg, "--no-reflogs")) logs = false else if (eq(arg, "--lost-found")) lost = true else if (eq(arg, "--connectivity-only")) connectivity = true else if (eq(arg, "--name-objects")) names = true else if (eq(arg, "--full") or eq(arg, "--no-progress") or eq(arg, "--cache") or eq(arg, "--no-full")) continue else if (starts(arg, "-")) return error.BadOption else try g.mark(try @import("refs.zig").resolve(g.r, arg, null));
     }
     g.names = names;
+    g.checking = true;
     try g.inventory();
     if (g.queue.items.len == 0) try g.roots(logs and !lost) else g.has_refs = true;
+    s.code |= g.ref_errors;
     const ids = try c.gpa.dupe(Id, g.nodes.keys());
     std.mem.sort(Id, ids, {}, less);
     for (ids) |id| {
         const n = g.nodes.getPtr(id).?;
         if (n.loose == null and !n.in_pack) continue;
+        if (connectivity) {
+            if (g.r.readHeader(&id)) |hdr| {
+                if (hdr.kind == .blob) {
+                    n.kind = .blob;
+                    continue;
+                }
+            } else |_| {}
+        }
         const obj = g.r.readObject(&id) catch {
             s.code |= 1;
             try c.err.print("error: {x}: object corrupt or missing: .git/{s}\n", .{ id.bytes(), n.loose orelse "objects/pack" });

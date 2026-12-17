@@ -144,3 +144,20 @@ t maint.bad-store exact '
 t maint.log-verbose exact '
  git init -q && git commit -qm root --allow-empty && $G reflog expire --verbose --expire=never --expire-unreachable=never HEAD
 '
+t maint.stash-clear-error exact '
+ git init -q && git commit -qm base --allow-empty && echo staged>f && git add f &&
+ git stash push -q && $G stash clear extra
+'
+t maint.invalid-branch exact '
+ git init -q && git commit -qm base --allow-empty && git rev-parse HEAD^{tree} >.git/refs/heads/invalid &&
+ $G fsck
+'
+t maint.connectivity exact '
+ git init -q && echo a>f && git add f && git commit -qm root &&
+ id=$(git rev-parse HEAD:f) && bad=$(echo unrelated | git hash-object -w --stdin) &&
+ mv .git/objects/${bad:0:2}/${bad:2} .git/objects/${id:0:2}/${id:2} &&
+ $G fsck --connectivity-only
+'
+t maint.unknown-log exact '
+ git init -q && git commit -qm base --allow-empty && $G reflog expire absent
+'

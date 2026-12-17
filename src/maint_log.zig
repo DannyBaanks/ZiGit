@@ -107,9 +107,14 @@ pub fn run(g: *Graph, args: []const [:0]const u8) !void {
         opt.unreachable_date = try cmd.expire(g.c, cfg.get("gc", "reflogexpireunreachable") orelse "30.days.ago");
     }
     var name: Str = "HEAD";
+    var has_name = false;
     for (args[@intFromBool(exists or deleting or expiring or eq(action, "show") and args.len != 0)..]) |arg| {
         if (starts(arg, "--expire")) explicit = true;
-        if (eq(arg, "--single-worktree")) single = true else if (eq(arg, "--verbose")) opt.verbose = true else if (eq(arg, "--all")) all = true else if (eq(arg, "--rewrite")) opt.rewrite = true else if (eq(arg, "--dry-run") or eq(arg, "-n")) opt.dry = true else if (starts(arg, "--expire=")) opt.before = try cmd.expire(g.c, arg[9..]) else if (starts(arg, "--expire-unreachable=")) opt.unreachable_date = try cmd.expire(g.c, arg[21..]) else if (starts(arg, "--format=")) opt.format = arg[9..] else if (starts(arg, "-")) opt.limit = try std.fmt.parseInt(usize, arg[1..], 10) else name = arg;
+        if (eq(arg, "--single-worktree")) single = true else if (eq(arg, "--verbose")) opt.verbose = true else if (eq(arg, "--all")) all = true else if (eq(arg, "--rewrite")) opt.rewrite = true else if (eq(arg, "--dry-run") or eq(arg, "-n")) opt.dry = true else if (starts(arg, "--expire=")) opt.before = try cmd.expire(g.c, arg[9..]) else if (starts(arg, "--expire-unreachable=")) opt.unreachable_date = try cmd.expire(g.c, arg[21..]) else if (starts(arg, "--format=")) opt.format = arg[9..] else if (starts(arg, "-")) opt.limit = try std.fmt.parseInt(usize, arg[1..], 10) else {
+            if (has_name) return error.TooManyArguments;
+            name = arg;
+            has_name = true;
+        }
     }
     if (deleting) {
         const at = std.mem.lastIndexOf(u8, name, "@{") orelse return error.BadSelector;
@@ -117,13 +122,18 @@ pub fn run(g: *Graph, args: []const [:0]const u8) !void {
         opt.delete = try std.fmt.parseInt(usize, name[at + 2 .. name.len - 1], 10);
         name = name[0..at];
     }
+    if (exists and args.len != 2) g.c.usage("git reflog exists <ref>");
+    if (expiring and !all and !has_name) return;
     if (!refs.safe(name)) return error.BadRef;
     if (exists) {
         if (try g.read(g.fmt("logs/{s}", .{name})) == null) g.c.exit(1);
         return;
     }
     var s: refs.Store = .{ .repo = g.r };
-    const full = if (eq(name, "HEAD") or starts(name, "refs/")) name else (s.lookup(name) orelse return error.BadRef).name;
+    const full = if (eq(name, "HEAD") or starts(name, "refs/")) name else (s.lookup(name) orelse {
+        try g.c.err.print("error: {s} points nowhere!\n", .{name});
+        g.c.exit(255);
+    }).name;
     const path = g.fmt("logs/{s}", .{full});
     if (!expiring and !deleting) return show(g, (try g.read(path)) orelse "", name, opt);
     if (expiring and opt.unreachable_date > opt.before) {
