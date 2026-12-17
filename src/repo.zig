@@ -310,6 +310,7 @@ fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure, cache: *p
         return error.BadConfig;
     }
 
+    cache.midx.loaded = !@import("refs.zig").boolean(cfg.get("core", "multipackindex"), true);
     if (cfg.get("core", "deltabasecachelimit")) |v| cache.bases.limit = @intCast(@max(0, config.integer(i64, v) catch 96 << 20));
     if (cfg.get("core", "bigfilethreshold")) |v| cache.big_file = @intCast(@max(0, config.integer(i64, v) catch 512 << 20));
     const version = std.fmt.parseInt(u32, cfg.get("core", "repositoryformatversion") orelse "0", 10) catch return error.UnsupportedVersion;

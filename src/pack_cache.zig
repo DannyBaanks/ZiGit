@@ -3,7 +3,7 @@
 const std = @import("std");
 const o = @import("object.zig");
 const a = std.heap.smp_allocator;
-const Slot = struct { offset: u64, obj: o.Object };
+const Slot = struct { sum: ?o.Oid, offset: u64, obj: o.Object };
 pub const Cache = struct {
     slots: [256]?Slot = @splat(null),
     sum: ?o.Oid = null,
@@ -27,11 +27,12 @@ pub const Cache = struct {
         c.used = 0;
     }
     fn at(c: *Cache, pos: u64) *?Slot {
-        return &c.slots[@as(u8, @truncate(pos ^ (pos >> 8)))];
+        const salt = if (c.sum) |id| id.raw[0] else 0;
+        return &c.slots[salt ^ @as(u8, @truncate(pos ^ (pos >> 8)))];
     }
     pub fn get(c: *Cache, pos: u64) !?o.Object {
         const s = c.at(pos).* orelse return null;
-        if (s.offset != pos) return null;
+        if (s.offset != pos or !std.meta.eql(s.sum, c.sum)) return null;
         return .{ .kind = s.obj.kind, .data = try a.dupe(u8, s.obj.data) };
     }
     pub fn put(c: *Cache, pos: u64, obj: o.Object) !void {
@@ -43,7 +44,7 @@ pub const Cache = struct {
             slot.* = null;
         }
         if (obj.data.len > c.limit - c.used) c.clear();
-        slot.* = .{ .offset = pos, .obj = .{ .kind = obj.kind, .data = try a.dupe(u8, obj.data) } };
+        slot.* = .{ .sum = c.sum, .offset = pos, .obj = .{ .kind = obj.kind, .data = try a.dupe(u8, obj.data) } };
         c.used += obj.data.len;
     }
 };

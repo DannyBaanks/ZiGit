@@ -104,6 +104,13 @@ fn expire(g: *Graph, dir: Dir, v: m.View, lock: *@import("index.zig").Lock) !voi
     if (remove.items.len == 0) return;
     // Verify the surviving copies against actual pack contents before deletion.
     try g.inventory();
+    for (v.names, used) |name, live| {
+        if (!live) continue;
+        const path = g.fmt("objects/pack/{s}", .{base(name)});
+        for (g.packs.items) |p| {
+            if (eq(p.base, path)) break;
+        } else return error.MissingPack;
+    }
     try publish(g, dir, lock, .{}, remove.items);
     for (remove.items) |name| {
         if (try protected(g, dir, name)) continue;

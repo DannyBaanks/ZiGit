@@ -70,6 +70,7 @@ fn loose(g: *Graph, threshold: i64) !void {
     if (added != 0) {
         const result = try maint.writePack(g, ids.written(), false, "loose");
         try g.c.out.print("{x}\n", .{result.pack.sum.bytes()});
+        try g.c.out.flush();
     }
 }
 

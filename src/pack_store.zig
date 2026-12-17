@@ -51,10 +51,7 @@ fn lookupImpl(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid, sink: 
                 const name = try std.fmt.bufPrint(&path, "{s}.pack", .{filename[0 .. filename.len - 4]});
                 const f = dir.openFile(repo.io, name, .{}) catch break;
                 defer f.close(repo.io);
-                if (cache.bases.sum == null or !cache.bases.sum.?.eql(idx.sum)) {
-                    cache.bases.clear();
-                    cache.bases.sum = idx.sum;
-                }
+                cache.bases.sum = idx.sum;
                 const src: Source = .{ .file = f, .io = repo.io, .algo = repo.algo };
                 if (sink) |dest| if (try dest.forward(src, row.offset, wanted)) {
                     found.* = wanted;
@@ -63,6 +60,8 @@ fn lookupImpl(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid, sink: 
                 const obj = src.resolve(&cache.bases, idx, row.offset) catch break;
                 defer obj.deinit(std.heap.smp_allocator);
                 if (!o.hash(repo.algo, obj.kind, obj.data).eql(wanted)) break;
+                // Reuse small verified leaves for header + content requests.
+                if (obj.data.len <= 65536) cache.bases.put(row.offset, obj) catch {};
                 return .{ .kind = obj.kind, .data = try repo.gpa.dupe(u8, obj.data) };
             }
             if (std.mem.startsWith(u8, row.id.hex(&buf), prefix)) {
