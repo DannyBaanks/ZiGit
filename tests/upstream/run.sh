@@ -17,7 +17,7 @@ skips=$(awk '
     # "tNNNN.M?" marks a skip that depends on the host (a test prerequisite
     # such as AUTOIDENT): accepted when it happens, not forced, not required.
     { key = $1; optional = sub(/\?$/, "", key) }
-    key !~ /^(t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
+    key !~ /^(t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t3206|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -138,6 +138,12 @@ case "$SUITE" in
             ls-remote|clone|fetch|push|upload-pack|receive-pack) exec "$ZIGIT" "$@" ;;
             *) exec "$BUILT_GIT" "$@" ;;
         esac ;;
+    t3206-*)
+        case "$1" in
+            range-diff|format-patch) exec "$ZIGIT" "$@" ;;
+            -c) case "$3" in range-diff|format-patch) exec "$ZIGIT" "$@" ;; esac ;;
+        esac
+        exec "$BUILT_GIT" "$@" ;;
     t4200-*)
         case "$1" in
             rerere|merge|-c) exec "$ZIGIT" "$@" ;;
@@ -238,7 +244,7 @@ for script in t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-asci
               t2014-checkout-switch t2060-switch t2070-restore t7102-reset t3200-branch \
               t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune t1450-fsck t6500-gc t7700-repack t1410-reflog t3903-stash t3904-stash-patch t3905-stash-include-untracked \
               t5500-fetch-pack t5510-fetch t5512-ls-remote t5516-fetch-push t5601-clone \
-              t4200-rerere t6010-merge-base t6403-merge-file t1000-read-tree-m-3way t6400-merge-df t7600-merge t6402-merge-rename t3501-revert-cherry-pick t3505-cherry-pick-empty t3508-cherry-pick-many-commits t3400-rebase t3403-rebase-skip; do
+              t3206-range-diff t4200-rerere t6010-merge-base t6403-merge-file t1000-read-tree-m-3way t6400-merge-df t7600-merge t6402-merge-rename t3501-revert-cherry-pick t3505-cherry-pick-empty t3508-cherry-pick-many-commits t3400-rebase t3403-rebase-skip; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \

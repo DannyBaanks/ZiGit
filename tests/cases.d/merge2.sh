@@ -60,3 +60,17 @@ t merge2.pick-continue exact 'merge_history && git config rerere.enabled true &&
 t merge2.am-continue exact 'merge_history && git format-patch -1 side --stdout >box &&
     git config rerere.enabled true && git am -3 box; echo fixed >f; git add f;
     $G am --continue && rr_dump'
+for args in 'root master side' 'master...side' 'root..master root..side' 'master^! side^-1' '--left-only master...side' '--right-only master...side' '--creation-factor=999 master...side' '--creation-factor 0 master...side' '--abbrev=10 --no-notes --no-dual-color root master master'; do
+    t "merge2.range-${args// /_}" exact "merge_history && \$G range-diff $args"
+done
+rr_series() {
+    git init -q && seq 20 >f && git add f && git commit -qm base &&
+    git checkout -qb v1 && sed -i "5s/.*/first/" f && git commit -qam one &&
+    sed -i "15s/.*/second/" f && git commit -qam two &&
+    git checkout -qb v2 master && sed -i "5s/.*/first/" f && git commit -qam changed &&
+    sed -i "15s/.*/other/" f && git commit -qam two
+}
+t merge2.range-changes exact 'rr_series && $G range-diff v1...v2'
+t merge2.range-stat exact 'rr_series && $G range-diff --stat v1...v2'
+t merge2.range-format exact 'merge_history && $G format-patch --stdout --range-diff=side -v2 root'
+t merge2.range-cover exact 'rr_series && $G format-patch --stdout --cover-letter --range-diff=master..v1 master..v2'

@@ -20,3 +20,4 @@ pub fn run(ctx: *@import("main.zig").Ctx, args: []const [:0]const u8) !void {
     }
     try rr.run(&s, "", &.{}, auto);
 }
+pub const rangeDiff = @import("merge2_range.zig").run;
