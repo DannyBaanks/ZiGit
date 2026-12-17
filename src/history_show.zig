@@ -26,6 +26,7 @@ pub const Diff = struct {
         }
         for ([_]Str{ "--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "-p", "--patch", "--raw", "--summary", "--no-renames", "-M", "--binary" }) |flag| {
             if (eq(flag, v)) {
+                if (eq(v, "--raw")) try d.flags.append(a, "--abbrev");
                 try d.flags.append(a, v);
                 return true;
             }

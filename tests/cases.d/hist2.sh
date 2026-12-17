@@ -152,3 +152,13 @@ t hist2.show-branch.sparse exact "$hist2_sides"' &&
 git merge -q --no-edit topic && $G show-branch --sparse master topic && $G show-branch --more=1 master'
 t hist2.show-branch.reflog exact "$hist2_sides"' &&
 GIT_TEST_DATE_NOW=1251660000 $G show-branch --reflog=2'
+
+t hist2.cherry.patch exact "$hist2_sides"' &&
+git cherry-pick topic >/dev/null && $G cherry -v topic && $G cherry --abbrev=5 topic HEAD HEAD~'
+t hist2.cherry.tracking exact "$hist2_sides"' &&
+git branch --set-upstream-to=topic >/dev/null && $G cherry && $G cherry --abbrev -v'
+t hist2.cherry.missing exact "$hist2_sides"' && $G cherry'
+t hist2.cherry.invalid exact "$hist2_sides"' && $G cherry bad'
+t hist2.whatchanged.raw exact "$hist2_sides"' &&
+git merge -q --no-edit topic && $G whatchanged && $G whatchanged --oneline -2'
+t hist2.whatchanged.patch exact "$hist2_fixture"' && $G whatchanged -p -1 -- f'
