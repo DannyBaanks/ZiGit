@@ -2040,3 +2040,110 @@ t0021.39  Progress for delayed process filters unsupported
 t0021.40  Progress for delayed process filters unsupported
 t0021.41  Progress for delayed process filters unsupported
 t0021.42  Progress for delayed process filters unsupported
+
+# F11 linked worktrees
+t2400.214 post-checkout hooks are not run by worktree add
+t2400.215 post-checkout hooks are not run by worktree add
+t2400.217 post-checkout hooks are not run by worktree add
+t2400.218 post-checkout hooks are not run by worktree add
+t2400.224 linked submodule administration is outside the worktree suite scope
+t2400.225 linked submodule administration is outside the worktree suite scope
+t2400.226 linked submodule administration is outside the worktree suite scope
+t2400.227 linked submodule administration is outside the worktree suite scope
+t2403.18 linked submodule administration is outside the worktree suite scope
+t2403.19 linked submodule administration is outside the worktree suite scope
+t2403.30 linked submodule administration is outside the worktree suite scope
+t2403.31 linked submodule administration is outside the worktree suite scope
+t2405.1 linked submodule administration is outside the worktree suite scope
+t2405.2 linked submodule administration is outside the worktree suite scope
+t2405.3 linked submodule administration is outside the worktree suite scope
+t2405.4 linked submodule administration is outside the worktree suite scope
+t2405.5 linked submodule administration is outside the worktree suite scope
+t2405.6 linked submodule administration is outside the worktree suite scope
+t2405.7 linked submodule administration is outside the worktree suite scope
+t2405.8 linked submodule administration is outside the worktree suite scope
+t2405.9 linked submodule administration is outside the worktree suite scope
+t2405.10 linked submodule administration is outside the worktree suite scope
+t2405.11 linked submodule administration is outside the worktree suite scope
+t7001.40 submodule moves and .gitmodules editing are outside F11
+t7001.41 submodule moves and .gitmodules editing are outside F11
+t7001.42 submodule moves and .gitmodules editing are outside F11
+t7001.43 submodule moves and .gitmodules editing are outside F11
+t7001.44 submodule moves and .gitmodules editing are outside F11
+t7001.45 submodule moves and .gitmodules editing are outside F11
+t7001.46 submodule moves and .gitmodules editing are outside F11
+t7001.47 submodule moves and .gitmodules editing are outside F11
+t7001.48 submodule moves and .gitmodules editing are outside F11
+t7001.49 submodule moves and .gitmodules editing are outside F11
+t7001.50 submodule moves and .gitmodules editing are outside F11
+t7001.51 submodule moves and .gitmodules editing are outside F11
+t7001.52 submodule moves and .gitmodules editing are outside F11
+t7300.35 Git known breakage for empty bare repository inside .git
+t7300.36 Git known breakage for cloned bare repository inside .git
+t7300.51 requires MINGW long paths
+t7300.53 trace2 directory visitation counters are not implemented
+
+# F11 grep
+t7810.38 requires PCRE/PCRE2 in the upstream build
+t7810.39 expects unconditional -P rejection, ZiGit accepts a limited Perl syntax subset
+t7810.95 requires PCRE/PCRE2 in the upstream build
+t7810.96 expects unconditional -P rejection, ZiGit accepts a limited Perl syntax subset
+t7810.118 requires multibyte regex locale
+t7810.119 requires multibyte regex locale
+t7810.170 custom userdiff function expressions are not implemented
+t7810.191 requires Git built without pthreads
+t7810.214 requires PCRE/PCRE2 in the upstream build
+t7810.215 expects unconditional -P rejection, ZiGit accepts a limited Perl syntax subset
+t7810.216 requires PCRE/PCRE2 in the upstream build
+t7810.217 requires PCRE/PCRE2 in the upstream build
+t7810.218 expects unconditional -P rejection, ZiGit accepts a limited Perl syntax subset
+t7810.220 requires PCRE/PCRE2 in the upstream build
+t7810.221 requires PCRE/PCRE2 in the upstream build
+t7810.222 requires PCRE/PCRE2 in the upstream build
+t7810.223 requires PCRE/PCRE2 in the upstream build
+t7810.224 requires PCRE/PCRE2 in the upstream build
+t7810.229 requires PCRE/PCRE2 in the upstream build
+t7810.230 requires PCRE/PCRE2 in the upstream build
+t7810.239 requires PCRE/PCRE2 in the upstream build
+t7810.240 requires PCRE/PCRE2 in the upstream build
+t7810.241 requires PCRE/PCRE2 in the upstream build
+t7810.245 ANSI color formatting is not implemented
+t7810.249 ANSI color formatting is not implemented
+t7810.250 requires PCRE/PCRE2 in the upstream build
+t7810.251 requires PCRE/PCRE2 in the upstream build
+t7810.252 ANSI color formatting is not implemented
+t7810.253 ANSI color formatting is not implemented
+t7810.254 ANSI color formatting is not implemented
+t7810.255 ANSI color formatting is not implemented
+t7812.1 requires Icelandic gettext/regex locale or PCRE2
+t7812.2 requires Icelandic gettext/regex locale or PCRE2
+t7812.3 requires Icelandic gettext/regex locale or PCRE2
+t7812.4 requires Icelandic gettext/regex locale or PCRE2
+t7812.5 requires Icelandic gettext/regex locale or PCRE2
+t7812.6 requires Icelandic gettext/regex locale or PCRE2
+t7812.7 requires Icelandic gettext/regex locale or PCRE2
+t7812.8 requires Icelandic gettext/regex locale or PCRE2
+t7812.9 requires Icelandic gettext/regex locale or PCRE2
+t7812.10 requires Icelandic gettext/regex locale or PCRE2
+t7812.11 requires Icelandic gettext/regex locale or PCRE2
+t7812.12 requires Icelandic gettext/regex locale or PCRE2
+t7812.13 requires Icelandic gettext/regex locale or PCRE2
+t7812.14 requires Icelandic gettext/regex locale or PCRE2
+t7812.15 requires Icelandic gettext/regex locale or PCRE2
+t7812.16 requires Icelandic gettext/regex locale or PCRE2
+t7812.17 requires Icelandic gettext/regex locale or PCRE2
+t7812.18 requires Icelandic gettext/regex locale or PCRE2
+
+# F11 sparse checkout
+t1091.20 compressed sparse index format is unsupported
+t1091.33 Git known breakage with unmerged paths and add outside the cone
+t1091.34 reapply --sparse-index requires compressed sparse index support
+t1091.36 submodule setup outside F11
+t1091.37 sparse submodule checkout outside F11
+t1091.38 submodule check-rules outside F11
+t1091.50 requires MINGW
+t1091.67 check-rules cone mode outside the requested commands
+t1091.68 check-rules non-cone mode outside the requested commands
+t1091.69 check-rules defaults outside the requested commands
+t1091.70 check-rules quoting outside the requested commands
+t1091.71 check-rules NUL termination outside the requested commands

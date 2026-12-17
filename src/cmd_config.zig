@@ -48,7 +48,7 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) void {
 pub fn read(ctx: *Ctx, local: ?*const repo.Repo) !cfg.Config {
     var result: cfg.Config = .{};
     var c: Command = .{ .ctx = ctx, .a = ctx.gpa, .collect = &result };
-    if (local) |r| c.local = try path.join(c.a, &.{ if (r.common) |common| common.path else r.path, "config" });
+    if (local) |r| c.local = try path.join(c.a, &.{ r.path, "config" });
     _ = try c.execute(&.{"--list"});
     return result;
 }
@@ -260,6 +260,13 @@ const Command = struct {
                 } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
             } else |_| {}
         }
+        const private = c.local orelse "";
+        if (c.local) |file| {
+            const admin = path.dirname(file) orelse ".";
+            if (cwd().readFileAlloc(c.ctx.io, try path.join(c.a, &.{ admin, "commondir" }), c.a, .limited(4096))) |data| {
+                c.local = try path.resolve(c.a, &.{ admin, std.mem.trimEnd(u8, data, "\r\n"), "config" });
+            } else |_| {}
+        }
         if (c.local != null) if (c.env("GIT_COMMON_DIR")) |d| {
             c.local = try path.join(c.a, &.{ d, "config" });
         };
@@ -269,9 +276,10 @@ const Command = struct {
                 defer conf.deinit(c.a);
                 if (conf.bad_line) |line| return c.badLine(.{ .file = c.display(f) }, line);
                 if (conf.get("extensions", "worktreeconfig")) |v| {
-                    if (cfg.boolWord(v) orelse eq(v, "1")) c.worktree = try c.fmtAlloc("{s}.worktree", .{f});
+                    if (cfg.boolWord(v) orelse eq(v, "1")) c.worktree = try c.fmtAlloc("{s}.worktree", .{private});
                 }
             } else |_| {}
+            if (c.per_tree and c.worktree == null and c.exists(try path.join(c.a, &.{ path.dirname(f) orelse ".", "worktrees" }))) return c.fail(128, "fatal: --worktree cannot be used with multiple working trees unless the config\nextension worktreeConfig is enabled. Please read \"CONFIGURATION FILE\"\nsection in \"git help worktree\" for details", .{});
         } else if (c.selected == .local) return c.fail(128, "fatal: {s} can only be used inside a git repository", .{if (c.per_tree) "--worktree" else "--local"});
     }
     fn display(c: *Command, file: Str) Str {
@@ -281,7 +289,7 @@ const Command = struct {
 
     fn execute(c: *Command, args: []const [:0]const u8) !u8 {
         const rest = try c.options(args);
-        if (c.collect == null) try c.discover();
+        if (c.collect == null or (c.local != null and !c.scanning)) try c.discover();
         const write = switch (c.action) {
             .get, .all, .regexp, .list => false,
             else => true,

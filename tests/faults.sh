@@ -138,6 +138,31 @@ for cmd in hash-object mktree commit-tree; do
 	done
 done
 
+# Linked worktree metadata and mv rollback. Deny all writes of one class
+# so the probes do not depend on merged trace ordinals.
+for tree_op in add remove mv; do
+    setup "$ROOT/tree-$tree_op"
+    git add f && git commit -qm initial && cp .git/index original || exit 2
+    case $tree_op in
+        add) args=(worktree add -q linked); fault=rename,renameat,renameat2:error=EIO ;;
+        remove) git worktree add -q --orphan linked || exit 2
+                args=(worktree remove linked); fault=unlink,unlinkat:error=EIO ;;
+        mv) echo existing >dest; args=(mv -f f dest); fault=write,writev,pwrite64,pwritev:error=ENOSPC ;;
+    esac
+    inject "$fault" "$ZIGIT" "${args[@]}" 2>/dev/null
+    if [ $? -ne 0 ] && cmp original .git/index && [ -z "$(find . -name '*.lock')" ] &&
+        case $tree_op in
+            add) [ ! -e linked ] && [ ! -e .git/worktrees/linked ] && [ ! -e .git/refs/heads/linked ] ;;
+            remove) [ -f linked/.git ] && [ -f .git/worktrees/linked/HEAD ] ;;
+            mv) [ "$(cat f)" = 'fault injection' ] && [ "$(cat dest)" = existing ] ;;
+        esac && "$ZIGIT" "${args[@]}" >/dev/null && git fsck --strict >/dev/null 2>&1; then
+        echo "ok     tree/$tree_op"
+        ((pass+=1))
+    else
+        failed+=("tree/$tree_op")
+        ((fail+=1))
+    fi
+done
 # Config edits must leave the original in place on either write or publish failure.
 for fault in write,writev,pwrite64,pwritev:error=ENOSPC rename,renameat,renameat2:error=EIO; do
 	setup "$ROOT/config-${fault%%,*}"

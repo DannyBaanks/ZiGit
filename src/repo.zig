@@ -318,7 +318,7 @@ fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure, cache: *p
                 failure.detail = try gpa.dupe(u8, e.value);
                 return error.UnknownObjectFormat;
             }
-        } else if (version == 1) {
+        } else if (version == 1 and !std.ascii.eqlIgnoreCase(e.key, "worktreeconfig")) {
             failure.detail = try gpa.dupe(u8, e.key);
             return error.UnknownExtension;
         }
