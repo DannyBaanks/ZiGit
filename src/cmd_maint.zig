@@ -71,19 +71,11 @@ fn packRefs(g: *Graph, all: bool, prune: bool) !void {
         if (id.eql(ref.value.oid.?)) try g.r.commonDir().deleteFile(io, ref.name);
     }
 }
-fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loosen: bool) !void {
-    var out: std.Io.Writer.Allocating = .init(g.c.gpa);
-    for (g.nodes.keys(), g.nodes.values()) |id, n| {
-        if (if (all) n.live and !n.kept else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
-    }
-    if (out.written().len == 0) {
-        if (!quiet) try g.c.out.writeAll("Nothing new to pack.\n");
-        return;
-    }
+pub fn writePack(g: *Graph, ids: Str, aggressive: bool) !struct { base: Str, pack: @import("pack.zig").Pack } {
     const a = g.c.gpa;
     const io = g.c.io;
     const dir = g.r.commonDir();
-    const data = try write.encode(g.r, out.written(), .{ .ofs = true, .window = if (aggressive) 250 else 10 });
+    const data = try write.encode(g.r, ids, .{ .ofs = true, .window = if (aggressive) 250 else 10 });
     defer data.close();
     const p = try data.scan(a, g.r.pack_cache.bases.limit);
     const pi = @import("pack_index.zig");
@@ -96,6 +88,23 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loo
         .{ .dir = dir, .path = g.fmt("{s}.rev", .{base}), .data = files.rev },
         .{ .dir = dir, .path = g.fmt("{s}.idx", .{base}), .data = files.idx },
     });
+    return .{ .base = base, .pack = p };
+}
+fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loosen: bool) !void {
+    var out: std.Io.Writer.Allocating = .init(g.c.gpa);
+    for (g.nodes.keys(), g.nodes.values()) |id, n| {
+        if (if (all) n.live and !n.kept else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
+    }
+    if (out.written().len == 0) {
+        if (!quiet) try g.c.out.writeAll("Nothing new to pack.\n");
+        return;
+    }
+    const result = try writePack(g, out.written(), aggressive);
+    const p = result.pack;
+    const base = result.base;
+    const a = g.c.gpa;
+    const io = g.c.io;
+    const dir = g.r.commonDir();
     if (!remove) return;
     for (p.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
     // -Ad preserves excluded objects as loose copies. All copies must

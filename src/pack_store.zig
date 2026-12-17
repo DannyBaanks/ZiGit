@@ -7,6 +7,7 @@ const Str = []const u8;
 
 pub const Cache = struct {
     idx: @import("perf_index.zig").Cache = .{},
+    midx: @import("midx.zig").Cache = .{},
     bases: @import("pack_cache.zig").Cache = .{},
     big_file: usize = 512 << 20,
 };
@@ -35,16 +36,19 @@ fn lookupImpl(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid, sink: 
     var dir = repo.commonDir().openDir(repo.io, "objects/pack", .{ .iterate = true }) catch return null;
     defer dir.close(repo.io);
     var it = dir.iterate();
-    while (try it.next(repo.io)) |file| {
-        if (!std.mem.endsWith(u8, file.name, ".idx")) continue;
-        const idx = cache.idx.load(dir, repo.io, file.name, repo.algo) catch continue;
+    var hint = if (id) |wanted| cache.midx.hint(repo, dir, wanted) else null;
+    while (true) {
+        const filename = hint orelse (try it.next(repo.io) orelse break).name;
+        hint = null;
+        if (!std.mem.endsWith(u8, filename, ".idx")) continue;
+        const idx = cache.idx.load(dir, repo.io, filename, repo.algo) catch continue;
         var buf: [64]u8 = undefined;
         const start = if (id) |wanted| idx.lowerBound(wanted) else search.lowerBound(idx.rows, prefix);
         for (idx.rows[start..]) |row| {
             if (id) |wanted| {
                 if (!row.id.eql(wanted)) break;
                 var path: [std.fs.max_name_bytes]u8 = undefined;
-                const name = try std.fmt.bufPrint(&path, "{s}.pack", .{file.name[0 .. file.name.len - 4]});
+                const name = try std.fmt.bufPrint(&path, "{s}.pack", .{filename[0 .. filename.len - 4]});
                 const f = dir.openFile(repo.io, name, .{}) catch break;
                 defer f.close(repo.io);
                 if (cache.bases.sum == null or !cache.bases.sum.?.eql(idx.sum)) {

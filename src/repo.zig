@@ -41,6 +41,7 @@ pub const Repo = struct {
         repo.replacements.deinit(repo.gpa);
         repo.pack_cache.bases.clear();
         repo.pack_cache.idx.arena.deinit();
+        repo.pack_cache.midx.arena.deinit();
         repo.gpa.destroy(repo.pack_cache);
         if (repo.common) |c| c.close(repo.io, repo.gpa);
         repo.dir.close(repo.io);
