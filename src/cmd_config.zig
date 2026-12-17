@@ -363,8 +363,22 @@ const Command = struct {
             for (0..n) |i| {
                 const k = c.env(try c.fmtAlloc("GIT_CONFIG_KEY_{d}", .{i})) orelse return c.fail(128, "error: missing config key GIT_CONFIG_KEY_{d}\nfatal: unable to parse command-line config", .{i});
                 const v = c.env(try c.fmtAlloc("GIT_CONFIG_VALUE_{d}", .{i})) orelse return c.fail(128, "error: missing config value GIT_CONFIG_VALUE_{d}\nfatal: unable to parse command-line config", .{i});
-                try c.record(.{}, try c.canonical(k, false), v, 0);
+                try c.parameter(k, v);
             }
+        }
+        var raw = std.mem.trimStart(u8, c.env("GIT_CONFIG_PARAMETERS") orelse "", &std.ascii.whitespace);
+        while (raw.len > 0) {
+            const p = @import("cli_config.zig").next(c.a, &raw) catch return c.fail(128, "error: bogus format in GIT_CONFIG_PARAMETERS\nfatal: unable to parse command-line config", .{});
+            try c.parameter(p.key, p.value);
+        }
+    }
+    fn parameter(c: *Command, k: Str, v: ?Str) !void {
+        const key = c.canonical(k, false) catch return c.fail(128, "fatal: unable to parse command-line config", .{});
+        try c.record(.{}, key, v, 0);
+        if (eq(key, "include.path") and v != null) {
+            const file = try c.expand(v.?);
+            if (!path.isAbsolute(file)) return c.fail(128, "error: relative config includes must come from files\nfatal: unable to parse command-line config", .{});
+            try c.load(.{ .file = file, .scope = .command }, 1);
         }
     }
     fn expand(c: *Command, v: Str) !Str {

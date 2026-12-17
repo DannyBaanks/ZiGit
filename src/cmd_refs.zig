@@ -379,20 +379,21 @@ fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
     const r = s.repo;
     const cfg = try refs.readConfig(r);
     const cwd = try std.process.currentPathAlloc(ctx.io, ctx.gpa);
-    const bare = r.common == null and refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
-    const root = if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
+    const wt_env = ctx.env.get("GIT_WORK_TREE");
+    const bare = wt_env == null and r.common == null and refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
+    const root = if (wt_env) |w| try std.fs.path.resolve(ctx.gpa, &.{ cwd, w }) else if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else if (ctx.env.contains("GIT_DIR")) cwd else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
     const in_git = eq(cwd, r.path) or starts(cwd, s.fmt("{s}/", .{r.path}));
-    const inside = !bare and !in_git;
+    const inside = !bare and (eq(cwd, root) or starts(cwd, s.fmt("{s}/", .{root}))) and (!in_git or wt_env != null or cfg.get("core", "worktree") != null);
     if (eq(a, "--absolute-git-dir")) return r.path;
     if (eq(a, "--git-common-dir")) {
-        if (r.common) |c| return c.path;
+        if (r.common) |c| return ctx.env.get("GIT_COMMON_DIR") orelse c.path;
     }
     if (eq(a, "--git-dir") or eq(a, "--git-common-dir")) return ctx.env.get("GIT_DIR") orelse if (eq(cwd, r.path)) "." else if (inside and eq(root, cwd) and eq(std.fs.path.dirname(r.path) orelse "", cwd)) ".git" else r.path;
     if (eq(a, "--is-bare-repository")) return if (bare) "true" else "false";
     if (eq(a, "--is-inside-work-tree")) return if (inside) "true" else "false";
     if (eq(a, "--is-inside-git-dir")) return if (in_git) "true" else "false";
     if (eq(a, "--show-toplevel")) {
-        if (!inside) ctx.die("this operation must be run in a work tree", .{});
+        if (bare or (!inside and wt_env == null and cfg.get("core", "worktree") == null)) ctx.die("this operation must be run in a work tree", .{});
         return root;
     }
     if (eq(a, "--show-prefix")) return if (inside and !eq(root, cwd)) s.fmt("{s}/", .{try std.fs.path.relative(ctx.gpa, cwd, ctx.env, root, cwd)}) else "";

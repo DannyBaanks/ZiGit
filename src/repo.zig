@@ -187,13 +187,17 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     const git_dir = if (env.get("GIT_DIR")) |d|
         try std.fs.path.resolve(gpa, &.{ cwd, d })
     else
-        try discoverFrom(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"), &gitfile_root);
+        try discoverFrom(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"), &gitfile_root, env.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"));
     errdefer gpa.free(git_dir);
 
     var dir = Dir.openDirAbsolute(io, git_dir, .{}) catch return error.NotARepository;
     errdefer dir.close(io);
     dir.access(io, "HEAD", .{}) catch return error.NotARepository;
-    const common = try worktree.openCommon(io, gpa, dir, git_dir);
+    const common = if (env.get("GIT_COMMON_DIR")) |d| blk: {
+        const base = try std.fs.path.resolve(gpa, &.{ cwd, d });
+        errdefer gpa.free(base);
+        break :blk worktree.Common{ .path = base, .dir = Dir.openDirAbsolute(io, base, .{}) catch return error.NotARepository };
+    } else try worktree.openCommon(io, gpa, dir, git_dir);
     errdefer if (common) |c| c.close(io, gpa);
     const shared = if (common) |c| c.dir else dir;
     if (!hasStore(io, shared)) return error.NotARepository;
@@ -207,10 +211,10 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
 pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {
     var root: ?[]const u8 = null;
     defer if (root) |p| gpa.free(p);
-    return discoverFrom(io, gpa, cwd, ceilings, &root);
+    return discoverFrom(io, gpa, cwd, ceilings, &root, null);
 }
 
-fn discoverFrom(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8, gitfile_root: *?[]const u8) OpenError![]const u8 {
+pub fn discoverFrom(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8, gitfile_root: *?[]const u8, across: ?[]const u8) OpenError![]const u8 {
     var cur: []const u8 = cwd;
     while (true) {
         const candidate = try std.fs.path.join(gpa, &.{ cur, ".git" });
@@ -231,11 +235,11 @@ fn discoverFrom(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8, 
             defer d.close(io);
             if (isGitDir(io, d)) return gpa.dupe(u8, cur);
         } else |_| {}
+        const child = cur;
         cur = std.fs.path.dirname(cur) orelse return error.NotARepository;
-        if (ceilings) |list| {
-            var it = std.mem.splitScalar(u8, list, std.fs.path.delimiter);
-            while (it.next()) |path| if (std.mem.eql(u8, path, cur)) return error.NotARepository;
-        }
+        const cli = @import("cli_discovery.zig");
+        if (ceilings) |list| if (cli.ceiling(io, gpa, list, cur)) return error.NotARepository;
+        if (!@import("refs.zig").boolean(across, false) and cli.boundary(child, cur)) return error.NotARepository;
     }
 }
 
