@@ -67,7 +67,10 @@ fn ident(ctx: *Ctx, cfg: *const Config) !commit.Ident {
     const email = ctx.env.get("GIT_COMMITTER_EMAIL") orelse cfg.get("user", "email") orelse ctx.env.get("EMAIL") orelse "";
     const date = if (ctx.env.get("GIT_COMMITTER_DATE")) |d| blk: {
         const buf = try ctx.gpa.alloc(u8, 64);
-        break :blk commit.parseRawDate(d, buf) catch ctx.die("invalid date format: {s}", .{d});
+        break :blk commit.parseRawDate(d, buf) catch {
+            const secs = @import("refs_date.zig").parse(d) catch ctx.die("invalid date format: {s}", .{d});
+            break :blk try std.fmt.bufPrint(buf, "{d} +0000", .{secs});
+        };
     } else try std.fmt.allocPrint(ctx.gpa, "{d} +0000", .{@divFloor(std.Io.Clock.now(.real, ctx.io).nanoseconds, std.time.ns_per_s)});
     return .{ .name = commit.trimCrud(name), .email = commit.trimCrud(email), .date = date };
 }

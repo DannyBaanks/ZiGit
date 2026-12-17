@@ -48,7 +48,7 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t1006-cat-file t1007-hash-object t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify; do
+for script in t1006-cat-file t1007-hash-object t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \

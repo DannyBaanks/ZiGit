@@ -107,3 +107,9 @@ t refs.stdin-z exact 'ref_history && printf "%s\0" "create refs/heads/new" HEAD 
 t refs.stdin-zempty exact 'ref_history && printf "%s\0" "create refs/heads/a" "" | $G update-ref -z --stdin'
 t refs.stdin-quote exact 'ref_history && printf "create \"refs/heads/m\" \"m\\\\141ster\"\n" | $G update-ref --stdin && git rev-parse m'
 t refs.stdin-large exact 'ref_history && (ulimit -n 32; for i in {1..40}; do echo "create refs/heads/n$i HEAD"; done | $G update-ref --stdin) && git rev-parse n40'
+t refs.log-date exact 'history r && cd r &&
+    GIT_COMMITTER_DATE="2005-05-26 23:30" $G update-ref HEAD "$c1" -m initial &&
+    GIT_COMMITTER_DATE="2005-05-26 23:35" $G update-ref HEAD "$c2" &&
+    cat .git/logs/{HEAD,refs/heads/master} && $G rev-parse "master@{May 26 2005 23:31}" "master@{2005-05-25}" && $G cat-file blob "master@{2005-05-26 23:32}:hello.txt"'
+t refs.log-gap exact 'ref_history && printf "%s %s A <a@b> 1117150320 -0500\n%s %s A <a@b> 1117150380 -0500\n" "$c2" "$c1" "$c2" "$c1" > .git/logs/refs/heads/master &&
+    $G rev-parse "master@{2005-05-26 23:32:12}" "master@{May 28 2005}"'

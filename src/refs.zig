@@ -267,7 +267,10 @@ fn logRevision(s: *Store, base: Str, at: usize, err: ?*std.Io.Writer) !Oid {
     const ref = s.lookup(if (at == 0) "HEAD" else base[0..at]) orelse return error.NotFound;
     const name = if (eq(base[0..at], "HEAD")) "HEAD" else ref.name;
     const data = try r.dir.readFileAlloc(r.io, s.fmt("logs/{s}", .{name}), r.gpa, .unlimited);
-    var n = try std.fmt.parseInt(usize, which, 10);
+    var n = std.fmt.parseInt(usize, which, 10) catch {
+        const secs = try @import("refs_date.zig").parse(which);
+        return logAt(s, data, name, base[0..at], ref.oid, secs, err);
+    };
     const index = n;
     var lines = mem.splitBackwardsScalar(u8, data, '\n');
     const width = r.algo.hexLen();
@@ -278,6 +281,45 @@ fn logRevision(s: *Store, base: Str, at: usize, err: ?*std.Io.Writer) !Oid {
     }
     if (err) |w| try w.print("fatal: log for '{s}' only has {d} entries\n", .{ if (at == 0) s.shorten(name) else base[0..at], index - n });
     return error.LogTooShort;
+}
+
+fn logAt(s: *Store, data: Str, name: Str, label: Str, current: Oid, when: u64, err: ?*std.Io.Writer) !Oid {
+    const r = s.repo;
+    const width = r.algo.hexLen();
+    const dates = @import("refs_date.zig");
+    var lines = mem.splitBackwardsScalar(u8, data, '\n');
+    var next_old: ?Oid = null;
+    var first: ?Oid = null;
+    var first_time: u64 = 0;
+    var first_zone: Str = "";
+    while (lines.next()) |line| {
+        if (line.len < width * 2 + 2) continue;
+        const ident = line[width * 2 + 2 ..];
+        const end = mem.indexOfScalar(u8, ident, '\t') orelse ident.len;
+        var fields = mem.tokenizeAny(u8, ident[0..end], " >");
+        const gt = mem.lastIndexOfScalar(u8, ident[0..end], '>') orelse continue;
+        fields.index = gt + 1;
+        const stamp = std.fmt.parseInt(u64, fields.next() orelse continue, 10) catch continue;
+        const zone = fields.next() orelse continue;
+        const old = try Oid.parseHex(r.algo, line[0..width]);
+        const new = try Oid.parseHex(r.algo, line[width + 1 ..][0..width]);
+        if (stamp <= when) {
+            if (next_old) |next| {
+                if (!next.eql(new)) if (err) |w| try w.print("warning: log for ref {s} has gap after {s}\n", .{ name, try dates.describe(r.gpa, stamp, zone) });
+            } else if (stamp != when and !current.eql(new)) {
+                if (err) |w| try w.print("warning: log for ref {s} unexpectedly ended on {s}\n", .{ name, try dates.describe(r.gpa, stamp, zone) });
+                return current;
+            }
+            return new;
+        }
+        first = if (old.eql(.{ .algo = r.algo })) new else old;
+        first_time = stamp;
+        first_zone = zone;
+        next_old = old;
+    }
+    const id = first orelse return error.NotFound;
+    if (err) |w| try w.print("warning: log for '{s}' only goes back to {s}\n", .{ label, try dates.describe(r.gpa, first_time, first_zone) });
+    return id;
 }
 
 fn treePath(r: *const Repo, start: Oid, path: Str) !Oid {
