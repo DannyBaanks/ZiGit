@@ -43,7 +43,17 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) void {
     ctx.exit(code);
 }
 
+/// Collect the same ordered scopes as config --list in the command arena.
+pub fn effective(ctx: *Ctx, git_dir: Str) !cfg.Config {
+    var result: cfg.Config = .{};
+    var cmd: Command = .{ .ctx = ctx, .a = ctx.gpa, .collect = &result };
+    cmd.local = try path.join(ctx.gpa, &.{ git_dir, "config" });
+    _ = try cmd.execute(&.{"--list"});
+    return result;
+}
+
 const Command = struct {
+    collect: ?*cfg.Config = null,
     ctx: *Ctx,
     a: std.mem.Allocator,
     status: u8 = 0,
@@ -217,18 +227,20 @@ const Command = struct {
 
     fn discover(c: *Command) !void {
         const here = try std.process.currentPathAlloc(c.ctx.io, c.a);
-        if (c.env("GIT_DIR")) |d| {
-            if (c.exists(try path.join(c.a, &.{ d, "HEAD" }))) c.local = try path.join(c.a, &.{ d, "config" });
-        } else if (repo.discover(c.ctx.io, c.a, here, c.env("GIT_CEILING_DIRECTORIES"))) |d| {
-            const root = path.dirname(d) orelse "/";
-            if (eq(path.basename(d), ".git")) {
-                c.local = ".git/config";
-                if (here.len > root.len) {
-                    c.prefix = here[root.len + 1 ..];
-                    c.local = try path.join(c.a, &.{ d, "config" });
-                }
-            } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
-        } else |_| {}
+        if (c.local == null) {
+            if (c.env("GIT_DIR")) |d| {
+                if (c.exists(try path.join(c.a, &.{ d, "HEAD" }))) c.local = try path.join(c.a, &.{ d, "config" });
+            } else if (repo.discover(c.ctx.io, c.a, here, c.env("GIT_CEILING_DIRECTORIES"))) |d| {
+                const root = path.dirname(d) orelse "/";
+                if (eq(path.basename(d), ".git")) {
+                    c.local = ".git/config";
+                    if (here.len > root.len) {
+                        c.prefix = here[root.len + 1 ..];
+                        c.local = try path.join(c.a, &.{ d, "config" });
+                    }
+                } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
+            } else |_| {}
+        }
         if (c.local) |f| {
             if (cwd.readFileAlloc(c.ctx.io, f, c.a, .unlimited)) |bytes| {
                 var conf = try cfg.parsePrefix(c.a, bytes);
@@ -386,6 +398,10 @@ const Command = struct {
     }
 
     fn record(c: *Command, src: Source, key: Str, value: ?Str, line: usize) !void {
+        if (c.collect) |conf| {
+            const dot = std.mem.lastIndexOfScalar(u8, key, '.') orelse return;
+            return conf.entries.append(c.a, .{ .section = key[0..dot], .key = key[dot + 1 ..], .name = key, .value = value orelse "true", .implicit = value == null, .start = 0, .end = 0, .line = line });
+        }
         if (c.key_re) |re| {
             if (!re.matches(key)) return;
         } else if (c.action != .list and !eq(c.key, key)) return;
