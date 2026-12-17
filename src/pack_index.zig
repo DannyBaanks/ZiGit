@@ -15,6 +15,12 @@ pub const Row = struct {
 pub const Index = struct {
     rows: []Row,
     sum: o.Oid,
+    pub fn offsetOf(idx: Index, id: o.Oid) !u64 {
+        var buf: [64]u8 = undefined;
+        const at = @import("selfhost_index.zig").lowerBound(idx.rows, id.hex(&buf));
+        if (at == idx.rows.len or !idx.rows[at].id.eql(id)) return error.MissingBase;
+        return idx.rows[at].offset;
+    }
     pub fn verify(idx: Index, p: pack.Pack) !void {
         if (!idx.sum.eql(p.sum) or idx.rows.len != p.entries.len) return error.BadIndex;
         for (idx.rows) |row| {
@@ -34,7 +40,6 @@ pub fn parse(a: A, algo: o.Algo, data: Str) !Index {
     if (body.len < start + 1024 + h or (v2 and word(body, 4) != 2)) return error.BadIndex;
     const fan = body[start..][0..1024];
     const n: usize = word(fan, 1020);
-    if (n > pack.max_entries) return error.BadCount;
     const tab = body[start + 1024 .. body.len - h];
     const end = n * (h + @as(usize, if (v2) 8 else 4));
     if (tab.len < end or (!v2 and tab.len != end)) return error.BadIndex;
@@ -91,6 +96,7 @@ pub fn build(a: A, p: pack.Pack, fmt: Format) !Files {
     }
     for (rows, 0..) |row, i| {
         order[p.by_id.get(row.id).?] = @intCast(i);
+        if (fmt.version == 1 and row.offset > std.math.maxInt(u32)) return error.BadOffset;
         if (fmt.version == 1) try w.writeInt(u32, @intCast(row.offset), .big);
         try w.writeAll(row.id.bytes());
     }

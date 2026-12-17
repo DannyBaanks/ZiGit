@@ -175,11 +175,18 @@ const Status = struct {
                             c.x = diff(c.modes[0], c.modes[1]);
                         }
                     }
-                    if (e.flags & (index.assume | index.skip) != 0 or e.stat.mode == 0o160000) {
+                    if (e.flags & (index.assume | index.skip) != 0) {
                         c.modes[3] = e.stat.mode;
                     } else if (try wt.stat(s, e)) |st| {
                         c.modes[3] = st.mode;
-                        if (intent) {
+                        if (e.stat.mode == 0o160000 and st.mode == 0o040000) {
+                            c.modes[3] = 0o160000;
+                            if (try @import("scale_gitlink.zig").head(s, e.path)) |id| {
+                                if (!id.eql(e.oid)) c.y = 'M';
+                            }
+                        } else if (e.stat.mode == 0o160000) {
+                            c.y = 'T';
+                        } else if (intent) {
                             c.y = 'A';
                         } else if (try wt.modified(s, e.*, st, stamp)) {
                             c.y = diff(c.modes[1], st.mode);
@@ -234,7 +241,8 @@ const Status = struct {
     fn record(self: *Status, c: *const Change) !void {
         const w = self.s.ctx.out;
         if (self.o.format == .v2) {
-            try w.print("{c} {c}{c} N... ", .{ @as(u8, if (c.mask == 0) '1' else 'u'), c.x, c.y });
+            const sub: Str = if (mem.indexOfScalar(u32, &c.modes, 0o160000) == null) "N..." else if (c.y == 'M') "SC.." else "S...";
+            try w.print("{c} {c}{c} {s} ", .{ @as(u8, if (c.mask == 0) '1' else 'u'), c.x, c.y, sub });
             const n: usize = if (c.mask == 0) 2 else 3;
             for (c.modes[0..n]) |mode| try w.print("{o:0>6} ", .{mode});
             try w.print("{o:0>6} ", .{c.modes[3]});

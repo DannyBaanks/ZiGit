@@ -66,14 +66,18 @@ pub const Graph = struct {
                 } else if (std.mem.endsWith(u8, file.name, ".idx")) {
                     const a = g.c.gpa;
                     const base = g.fmt("objects/pack/{s}", .{file.name[0 .. file.name.len - 4]});
-                    const idx = try pi.parse(a, g.r.algo, try dir.readFileAlloc(io, file.name, a, .limited(pack.limit)));
-                    const bytes = try g.r.commonDir().readFileAlloc(io, g.fmt("{s}.pack", .{base}), a, .limited(pack.limit));
-                    const p = try pack.decode(a, g.r.algo, bytes);
+                    const idx = try pi.parse(a, g.r.algo, try dir.readFileAlloc(io, file.name, a, .unlimited));
+                    const src = try @import("pack_stream.zig").Source.open(io, g.r.commonDir(), g.fmt("{s}.pack", .{base}), g.r.algo);
+                    defer src.close();
+                    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                    defer arena.deinit();
+                    const p = try src.scan(arena.allocator(), g.r.pack_cache.bases.limit);
                     try idx.verify(p);
                     const kept = try g.read(g.fmt("{s}.keep", .{base})) != null;
                     for (idx.rows) |row| {
                         const n = try g.node(row.id);
                         n.in_pack = true;
+                        n.kind = p.entries[p.by_id.get(row.id).?].kind;
                         n.kept = n.kept or kept;
                     }
                     try g.packs.append(a, .{ .base = base, .rows = idx.rows });
@@ -192,7 +196,7 @@ pub const Graph = struct {
             .blob => {},
             .tree => {
                 var it = @import("tree.zig").iterate(g.r.algo, obj.data);
-                while (try it.next()) |e| if (e.mode != 0o160000) try g.edge(e.oid, live, parent, if (e.isTree()) .tree else .blob, if (e.isTree()) g.fmt("{s}/", .{e.name}) else e.name);
+                while (try it.next()) |e| if (e.mode != 0o160000) try g.edge(e.oid, live, parent, if (e.isTree()) .tree else .blob, if (g.names and e.isTree()) g.fmt("{s}/", .{e.name}) else e.name);
             },
             .commit, .tag => {
                 var lines = std.mem.splitScalar(u8, obj.data, '\n');
@@ -211,7 +215,12 @@ pub const Graph = struct {
         var i: usize = 0;
         while (i < g.queue.items.len) : (i += 1) {
             const id = g.queue.items[i];
-            try g.edges(id, try g.r.readObject(&id), true);
+            if (g.nodes.get(id).?.kind == .blob) continue;
+            var reader = g.r.*;
+            reader.gpa = std.heap.smp_allocator;
+            const obj = try reader.readObject(&id);
+            defer obj.deinit(reader.gpa);
+            try g.edges(id, obj, true);
         }
     }
 };

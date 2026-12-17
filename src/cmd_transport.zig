@@ -1,3 +1,4 @@
+const stream = @import("pack_stream.zig");
 const std = @import("std");
 const t = @import("transport.zig");
 const pkt = @import("pktline.zig");
@@ -96,14 +97,12 @@ const Input = struct {
     c: *Ctx,
     r: *std.Io.Reader,
     buf: [pkt.max]u8 = undefined,
-    budget: usize = 16 << 20,
     fn next(in: *Input) !?Str {
         const p = try pkt.read(in.r, &in.buf);
         switch (p) {
             .flush => return null,
             .delim => return error.Delimiter,
             .data => |data| {
-                in.budget = std.math.sub(usize, in.budget, data.len + 32) catch return error.TooLarge;
                 return std.mem.trimEnd(u8, try in.c.gpa.dupe(u8, data), "\n");
             },
             else => return error.BadPacket,
@@ -167,14 +166,12 @@ fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
         }
         try pkt.write(w, if (haves.getLastOrNull()) |last| fmt(c, "ACK {s}\n", .{hex(c, last)}) else "NAK\n");
     }
-    var data = try t.encode(r, wants.items, haves.items, v2 or has(caps, "ofs-delta"));
-    if (!v2 and !has(caps, "side-band-64k")) return w.writeAll(data);
-    while (data.len > 0) {
-        const n = @min(pkt.max - 1, data.len);
-        try w.print("{x:0>4}\x01", .{n + 5});
-        try w.writeAll(data[0..n]);
-        data = data[n..];
-    }
+    var buf: [65536]u8 = undefined;
+    var side = stream.Sideband.init(w, &buf);
+    const dest = if (v2 or has(caps, "side-band-64k")) &side.writer else w;
+    try t.encode(r, wants.items, haves.items, v2 or has(caps, "ofs-delta"), dest);
+    if (dest == w) return;
+    try dest.flush();
     try flush(w);
 }
 fn receive(c: *Ctx, in: *Input, s: *refs.Store) !void {
@@ -204,7 +201,9 @@ fn receive(c: *Ctx, in: *Input, s: *refs.Store) !void {
         try list.append(c.gpa, .{ .name = name, .old = old, .new = new, .no_deref = true });
     }
     if (list.items.len == 0) return;
-    const data = if (needs_pack) try in.r.allocRemaining(c.gpa, .limited(@import("pack.zig").limit)) else "";
+    const data = if (needs_pack) try stream.Source.spool(c.io, r.commonDir(), r.algo) else null;
+    defer if (data) |src| src.close();
+    if (data) |src| try src.receive(in.r);
     var unpack: Str = "ok";
     if (reason == null) t.install(c, r, data, list.items, &.{}, refs.boolean(cfg.get("receive", "denyNonFastForwards"), false), "push", null) catch |e| {
         reason = switch (e) {
@@ -413,7 +412,7 @@ const Remote = struct {
         for (self.list.items) |ref| if (eq(short(ref.name), name)) return ref;
         return null;
     }
-    fn download(self: *Remote, r: *const Repo, wants: []const Oid) !Str {
+    fn download(self: *Remote, r: *const Repo, wants: []const Oid) !?stream.Source {
         const c = self.c;
         const w = self.w;
         var sent = std.AutoHashMapUnmanaged(Oid, void).empty;
@@ -426,7 +425,7 @@ const Remote = struct {
         try flush(w);
         if (sent.count() == 0) {
             try self.finish();
-            return "";
+            return null;
         }
         var store: refs.Store = .{ .repo = r };
         var haves = std.AutoHashMapUnmanaged(Oid, void).empty;
@@ -439,22 +438,26 @@ const Remote = struct {
         try self.closeInput();
         const reply = try self.in.next() orelse return error.BadResponse;
         if (!eq(reply, "NAK") and !starts(reply, "ACK ")) return error.BadResponse;
-        var data: std.ArrayList(u8) = .empty;
+        const data = try stream.Source.spool(c.io, r.commonDir(), r.algo);
+        errdefer data.close();
+        var buf: [65536]u8 = undefined;
+        var writer = data.file.writer(c.io, &buf);
         while (true) {
             switch (try pkt.read(self.in.r, &self.in.buf)) {
                 .flush => break,
                 .data => |chunk| {
                     if (chunk.len == 0) return error.BadResponse;
-                    if (chunk[0] == 2 or (data.items.len == 0 and starts(chunk, "ACK "))) continue;
-                    if (chunk[0] != 1 or data.items.len + chunk.len - 1 > @import("pack.zig").limit) return error.BadPack;
-                    try data.appendSlice(c.gpa, chunk[1..]);
+                    if (chunk[0] == 2 or (writer.logicalPos() == 0 and starts(chunk, "ACK "))) continue;
+                    if (chunk[0] != 1) return error.BadPack;
+                    try writer.interface.writeAll(chunk[1..]);
                 },
                 else => return error.BadResponse,
             }
         }
         try self.finish();
-        if (data.items.len == 0) return error.NoPack;
-        return data.items;
+        if (writer.logicalPos() == 0) return error.NoPack;
+        try writer.interface.flush();
+        return data;
     }
 };
 pub fn localPath(c: *Ctx, url: Str) !Str {
@@ -632,6 +635,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
             try updates.append(a, .{ .name = "refs/remotes/origin/HEAD", .target = fmt(c, "refs/remotes/origin/{s}", .{short(name)}) });
     };
     const bytes = try remote.download(&repo, wants.items);
+    defer if (bytes) |src| src.close();
     try t.install(c, &repo, bytes, updates.items, wants.items, false, fmt(c, "clone: from {s}", .{source}), null);
     if (remote.list.items.len == 0) try c.err.writeAll("warning: You appear to have cloned an empty repository.\n");
     if (!opt.bare and !opt.no_checkout and chosen != null) {
@@ -721,7 +725,8 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
         if (opt.tags or ref.peeled != null) try wants.append(a, ref.id);
     };
     const data = try remote.download(r, wants.items);
-    const p = if (data.len > 0) try @import("pack.zig").decode(a, r.algo, data) else null;
+    defer if (data) |src| src.close();
+    const p = if (data) |src| try src.scan(a, r.pack_cache.bases.limit) else null;
     var graph: t.Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
     try graph.walk(wants.items[0..primary], false, null);
     var output: std.Io.Writer.Allocating = .init(a);
@@ -749,7 +754,7 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
             changed = true;
         }
     }
-    try t.installDecoded(c, r, data, p, updates.items, wants.items[0..primary], false, "fetch", output.written());
+    try t.installDecoded(c, r, p, updates.items, wants.items[0..primary], false, "fetch", output.written());
     if (!opt.quiet and (changed or args.len > 0 or configured == null)) try c.err.print("From {s}\n", .{clean});
 }
 const Change = struct { src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
@@ -835,7 +840,6 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
     }
     for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
     const ofs = has(remote.caps, "ofs-delta");
-    const data = if (wants.items.len > 0) try t.encode(r, wants.items, haves.items, ofs) else "";
     const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
     for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));
     try flush(w);
@@ -844,7 +848,7 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         if (!opt.quiet) try c.err.writeAll("Everything up-to-date\n");
         return;
     }
-    try w.writeAll(data);
+    if (wants.items.len > 0) try t.encode(r, wants.items, haves.items, ofs, w);
     try remote.closeInput();
     const result = try remote.in.next() orelse return error.NoStatus;
     if (!eq(result, "unpack ok")) return error.UnpackFailed;
@@ -864,7 +868,7 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         try c.err.print("error: failed to push some refs to '{s}'\n", .{url});
         return error.Rejected;
     }
-    if (local.items.len > 0) try t.install(c, r, "", local.items, &.{}, false, "update by push", null);
+    if (local.items.len > 0) try t.install(c, r, null, local.items, &.{}, false, "update by push", null);
     if (!opt.quiet) {
         try c.err.print("To {s}\n", .{url});
         for (changes.items) |change| {

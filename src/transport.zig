@@ -1,4 +1,5 @@
 //! Shared graph traversal, pack validation and ref publication.
+const Source = @import("pack_stream.zig").Source;
 const std = @import("std");
 const o = @import("object.zig");
 const tree = @import("tree.zig");
@@ -34,15 +35,19 @@ pub const Graph = struct {
     seen: std.AutoHashMapUnmanaged(Oid, o.Kind) = .empty,
     const Edge = struct { id: Oid, kind: ?o.Kind = null };
     fn get(g: *Graph, id: Oid) !o.Object {
-        if (g.incoming) |p| if (p.by_id.get(id)) |i| return p.entries[i].obj;
-        const obj = try g.repo.readObject(&id);
-        if (!o.hash(id.algo, obj.kind, obj.data).eql(id)) return error.BadHash;
-        return obj;
+        if (g.incoming) |p| if (p.by_id.get(id)) |i| {
+            if (p.entries[i].kind == .blob) return .{ .kind = .blob, .data = &.{} };
+            return p.read(&g.repo.pack_cache.bases, i);
+        };
+        var r = g.repo.*;
+        r.gpa = std.heap.smp_allocator;
+        return try @import("pack_store.zig").readOrStream(&r, id, null) orelse .{ .kind = .blob, .data = &.{} };
     }
     // Parent-only walks also serve as the fast-forward test.
-    pub fn walk(g: *Graph, roots: []const Oid, parents: bool, output: ?*std.Io.Writer) !void {
+    pub fn walk(g: *Graph, roots: []const Oid, parents: bool, output: ?*std.ArrayList(Oid)) !void {
         const a = g.repo.gpa;
         var pending: std.ArrayList(Edge) = .empty;
+        defer pending.deinit(a);
         for (roots) |id| try pending.append(a, .{ .id = id });
         while (pending.pop()) |edge| {
             const id = edge.id;
@@ -52,9 +57,10 @@ pub const Graph = struct {
                 continue;
             }
             const obj = try g.get(id);
+            defer obj.deinit(std.heap.smp_allocator);
             if (edge.kind != null and edge.kind.? != obj.kind) return error.BadLink;
             item.value_ptr.* = obj.kind;
-            if (output) |w| try w.print("{x}\n", .{id.bytes()});
+            if (output) |ids| try ids.append(a, id);
             var lines = std.mem.splitScalar(u8, obj.data, '\n');
             switch (obj.kind) {
                 .blob => {},
@@ -89,19 +95,24 @@ pub const Graph = struct {
         return history.seen.contains(old);
     }
 };
-pub fn encode(repo: *const Repo, wants: []const Oid, haves: []const Oid, ofs: bool) !Str {
-    var g: Graph = .{ .repo = repo };
+pub fn encode(repo: *const Repo, wants: []const Oid, haves: []const Oid, ofs: bool, w: *std.Io.Writer) !void {
+    var local = repo.*;
+    local.gpa = std.heap.smp_allocator;
+    var g: Graph = .{ .repo = &local };
+    defer g.seen.deinit(local.gpa);
     try g.walk(haves, false, null);
-    var lines: std.Io.Writer.Allocating = .init(repo.gpa);
-    try g.walk(wants, false, &lines.writer);
-    return pw.encode(repo, lines.written(), .{ .ofs = ofs });
+    var ids: std.ArrayList(Oid) = .empty;
+    defer ids.deinit(local.gpa);
+    try g.walk(wants, false, &ids);
+    g.seen.clearAndFree(local.gpa);
+    return pw.sendIds(repo, ids.items, .{ .ofs = ofs }, w);
 }
-pub fn install(c: *Ctx, r: *const Repo, data: Str, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
+pub fn install(c: *Ctx, r: *const Repo, data: ?Source, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
     const a = c.gpa;
-    const p = if (data.len != 0) try pack.decode(a, r.algo, data) else null;
-    return installDecoded(c, r, data, p, updates, extra, deny_ff, msg, fetch_head);
+    const p = if (data) |src| try src.scan(a, r.pack_cache.bases.limit) else null;
+    return installDecoded(c, r, p, updates, extra, deny_ff, msg, fetch_head);
 }
-pub fn installDecoded(c: *Ctx, r: *const Repo, data: Str, p: ?pack.Pack, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
+pub fn installDecoded(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
     const a = c.gpa;
     var graph: Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
     try graph.walk(extra, false, null);
@@ -128,7 +139,7 @@ pub fn installDecoded(c: *Ctx, r: *const Repo, data: Str, p: ?pack.Pack, updates
                 if (e != error.FileNotFound) return e;
                 const files = try @import("pack_index.zig").build(a, incoming, .{});
                 const out = try a.alloc(pw.Output, 3);
-                out[0] = .{ .dir = dir, .path = fmt(c, "{s}.pack", .{stem}), .data = data, .exclusive = true };
+                out[0] = .{ .dir = dir, .path = fmt(c, "{s}.pack", .{stem}), .source = incoming.source, .exclusive = true };
                 out[1] = .{ .dir = dir, .path = fmt(c, "{s}.rev", .{stem}), .data = files.rev, .exclusive = true };
                 out[2] = .{ .dir = dir, .path = idx, .data = files.idx, .exclusive = true };
                 try pw.publish(a, c.io, out);

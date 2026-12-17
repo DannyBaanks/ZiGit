@@ -95,6 +95,7 @@ const Command = struct {
         const r = c.store.repo;
         c.head = try c.store.follow("HEAD");
         c.cfg = try @import("cmd_config.zig").read(ctx, r);
+        c.width = @import("pack_store.zig").autoWidth(r);
         c.latin1 = isLatin1(c.cfg.get("i18n", "logOutputEncoding") orelse c.cfg.get("i18n", "commitEncoding") orelse "");
         var explicit = false;
         var end_options = false;

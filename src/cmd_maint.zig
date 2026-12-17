@@ -84,14 +84,15 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loo
     const io = g.c.io;
     const dir = g.r.commonDir();
     const data = try write.encode(g.r, out.written(), .{ .ofs = true, .window = if (aggressive) 250 else 10 });
-    const p = try @import("pack.zig").decode(a, g.r.algo, data);
+    defer data.close();
+    const p = try data.scan(a, g.r.pack_cache.bases.limit);
     const pi = @import("pack_index.zig");
     const files = try pi.build(a, p, .{});
     try (try pi.parse(a, g.r.algo, files.idx)).verify(p);
     const base = g.fmt("objects/pack/pack-{x}", .{p.sum.bytes()});
     try dir.createDirPath(io, "objects/pack");
     try write.publish(a, io, &.{
-        .{ .dir = dir, .path = g.fmt("{s}.pack", .{base}), .data = data },
+        .{ .dir = dir, .path = g.fmt("{s}.pack", .{base}), .source = data },
         .{ .dir = dir, .path = g.fmt("{s}.rev", .{base}), .data = files.rev },
         .{ .dir = dir, .path = g.fmt("{s}.idx", .{base}), .data = files.idx },
     });

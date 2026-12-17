@@ -167,15 +167,38 @@ pub fn inventory(ctx: *Ctx, r: *Repo) ![]Oid {
 
 pub const Storage = struct { disk: u64, base: Oid };
 
-/// Call immediately after reading the object, while its pack is cached.
+/// On-disk size and delta base, from the pack index and the entry header
+/// (the pack itself is never decoded). Loose objects report their file size.
 pub fn storage(r: *const Repo, id: Oid) !Storage {
     const zero = Oid{ .algo = r.algo };
-    if (r.pack_cache.current) |pack| {
-        if (pack.by_id.get(id)) |i| {
-            const e = pack.entries[i];
-            return .{ .disk = e.length, .base = e.base_id orelse if (e.base_pos) |j| pack.entries[j].id else zero };
+    if (r.commonDir().openDir(r.io, "objects/pack", .{ .iterate = true })) |dir_| {
+        var dir = dir_;
+        defer dir.close(r.io);
+        var it = dir.iterate();
+        while (try it.next(r.io)) |file| {
+            if (!mem.endsWith(u8, file.name, ".idx")) continue;
+            const idx = r.pack_cache.idx.load(dir, r.io, file.name, r.algo) catch continue;
+            const at = idx.offsetOf(id) catch continue;
+            var name_buf: [std.fs.max_name_bytes]u8 = undefined;
+            const name = try std.fmt.bufPrint(&name_buf, "{s}.pack", .{file.name[0 .. file.name.len - 4]});
+            const f = try dir.openFile(r.io, name, .{});
+            defer f.close(r.io);
+            var end = (try f.stat(r.io)).size - r.algo.len();
+            for (idx.rows) |row| if (row.offset > at and row.offset < end) {
+                end = row.offset;
+            };
+            var buf: [128]u8 = undefined;
+            var reader = f.reader(r.io, &buf);
+            try reader.seekTo(at);
+            const h = try @import("pack_stream.zig").header(&reader.interface, r.algo, at);
+            var base = h.ref orelse zero;
+            if (h.ofs) |pos| for (idx.rows) |row| if (row.offset == pos) {
+                base = row.id;
+                break;
+            };
+            return .{ .disk = end - at, .base = base };
         }
-    }
+    } else |_| {}
     var buf: [64]u8 = undefined;
     const hex = id.hex(&buf);
     const path = try std.fmt.allocPrint(r.gpa, "objects/{s}/{s}", .{ hex[0..2], hex[2..] });

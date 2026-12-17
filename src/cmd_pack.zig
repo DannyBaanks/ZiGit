@@ -1,3 +1,4 @@
+const Source = @import("pack_stream.zig").Source;
 const std = @import("std");
 const o = @import("object.zig");
 const pack = @import("pack.zig");
@@ -26,7 +27,7 @@ fn suffix(c: *Ctx, path: Str, ext: Str) !Str {
 fn stdin(c: *Ctx) !Str {
     var buf: [4096]u8 = undefined;
     var r = std.Io.File.stdin().readerStreaming(c.io, &buf);
-    return r.interface.allocRemaining(c.gpa, .limited(pack.limit));
+    return r.interface.allocRemaining(c.gpa, .unlimited);
 }
 fn show(c: *Ctx, algo: o.Algo) !void {
     const idx = try index.parse(c.gpa, algo, try stdin(c));
@@ -37,19 +38,21 @@ fn show(c: *Ctx, algo: o.Algo) !void {
     }
 }
 const Mode = enum { quiet, verbose, stats };
-fn verify(c: *Ctx, algo: o.Algo, path: Str, mode: Mode) !void {
+fn verify(c: *Ctx, algo: o.Algo, path: Str, mode: Mode, limit: usize) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const idx = try index.parse(a, algo, try Dir.cwd().readFileAlloc(c.io, try suffix(c, path, "idx"), a, .limited(pack.limit)));
-    const p = try pack.decode(a, algo, try Dir.cwd().readFileAlloc(c.io, path, a, .limited(pack.limit)));
+    const idx = try index.parse(a, algo, try Dir.cwd().readFileAlloc(c.io, try suffix(c, path, "idx"), a, .unlimited));
+    const src = try Source.open(c.io, Dir.cwd(), path, algo);
+    defer src.close();
+    const p = try src.scan(a, limit);
     try idx.verify(p);
     if (mode == .quiet) return;
     var histogram = [_]usize{0} ** (pack.max_depth + 1);
     for (p.entries) |e| {
         histogram[e.depth] += 1;
         if (mode != .verbose) continue;
-        try c.out.print("{x} {s:<6} {d} {d} {d}", .{ e.id.bytes(), @tagName(e.obj.kind), e.raw.len, e.length, e.offset });
+        try c.out.print("{x} {s:<6} {d} {d} {d}", .{ e.id.bytes(), @tagName(e.kind), e.size, e.length, e.offset });
         if (e.base_id) |base| try c.out.print(" {d} {x}", .{ e.depth, base.bytes() });
         try c.out.writeByte('\n');
     }
@@ -129,6 +132,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
             else => c.usage("show-index"),
         }
     }
+    const limit = if (r) |repo| repo.pack_cache.bases.limit else 96 << 20;
     const n = paths.items.len;
     const path: Str = if (n > 0) paths.items[0] else "";
     switch (cmd) {
@@ -141,7 +145,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
             var bad = false;
             for (paths.items) |name| {
                 const file = try suffix(c, name, "pack");
-                verify(c, algo, file, mode) catch |e| {
+                verify(c, algo, file, mode, limit) catch |e| {
                     try c.err.print("fatal: {s}: {s}\n", .{ file, @errorName(e) });
                     if (mode == .verbose) try c.out.print("{s}: bad\n", .{file});
                     bad = true;
@@ -160,30 +164,51 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
     }
     if (r == null and (cmd != .@"index-pack" or input)) c.die("not a git repository (or any of the parent directories): .git", .{});
     if (cmd == .@"count-objects") return count(c, &r.?, mode, human);
-    if (check) return verify(c, algo, path, .quiet);
+    if (check) return verify(c, algo, path, .quiet, limit);
     const writing = cmd == .@"pack-objects";
-    const data = if (writing) try write.encode(&r.?, try stdin(c), opt) else if (input or cmd == .@"unpack-objects") try stdin(c) else try Dir.cwd().readFileAlloc(c.io, path, c.gpa, .limited(pack.limit));
-    if (data.len < 12 + algo.len() and (data.len < 4 or starts(data, "PACK"))) c.die("early EOF", .{});
-    const p = try pack.decode(c.gpa, algo, data);
+    if (stdout and !progress) return write.send(&r.?, try stdin(c), opt, c.out);
+    const pipe = input or cmd == .@"unpack-objects";
+    const data = if (writing) try write.encode(&r.?, try stdin(c), opt) else if (pipe) try Source.spool(c.io, r.?.commonDir(), algo) else try Source.open(c.io, Dir.cwd(), path, algo);
+    defer data.close();
+    if (pipe) {
+        var buf: [8192]u8 = undefined;
+        var reader = std.Io.File.stdin().readerStreaming(c.io, &buf);
+        try data.receive(&reader.interface);
+    }
+    if (try data.length() < 12 + algo.len()) c.die("early EOF", .{});
+    const p = try data.scan(c.gpa, limit);
     if (cmd == .@"index-pack" and r != null and algo == r.?.algo) {
         // Only probe loose files here. Reopening and decoding a resident
         // pack for every entry would be quadratic on re-index.
-        for (p.entries) |e| {
+        for (p.entries, 0..) |e, slot| {
             var buf: [64]u8 = undefined;
             const hex = e.id.hex(&buf);
             var pathbuf: [80]u8 = undefined;
             const loose = try std.fmt.bufPrint(&pathbuf, "objects/{s}/{s}", .{ hex[0..2], hex[2..] });
             r.?.commonDir().access(c.io, loose, .{}) catch continue;
-            const existing = r.?.readObject(&e.id) catch |err| switch (err) {
+            var reader = r.?;
+            reader.gpa = std.heap.smp_allocator;
+            const existing = reader.readObject(&e.id) catch |err| switch (err) {
                 error.HashMismatch => c.die("SHA1 COLLISION FOUND WITH {s} !", .{hex}),
                 else => return err,
             };
-            if (existing.kind != e.obj.kind or !eq(existing.data, e.obj.data)) c.die("SHA1 COLLISION FOUND WITH {s} !", .{hex});
+            defer existing.deinit(reader.gpa);
+            const obj = try p.read(&reader.pack_cache.bases, slot);
+            defer obj.deinit(reader.gpa);
+            if (existing.kind != e.kind or !eq(existing.data, obj.data)) c.die("SHA1 COLLISION FOUND WITH {s} !", .{hex});
         }
     }
     if (cmd == .@"unpack-objects") {
-        if (!dry) for (p.entries) |e| {
-            _ = try r.?.writeObject(e.obj.kind, e.obj.data);
+        var writer = r.?;
+        writer.gpa = std.heap.smp_allocator;
+        if (!dry) for (p.entries, 0..) |e, slot| {
+            if (e.kind == .blob and e.depth == 0 and e.size > @min(16 << 20, writer.pack_cache.big_file)) {
+                try data.unpackBlob(&writer, e);
+                continue;
+            }
+            const obj = try p.read(&writer.pack_cache.bases, slot);
+            defer obj.deinit(writer.gpa);
+            _ = try writer.writeObject(e.kind, obj.data);
         };
         return;
     }
@@ -194,7 +219,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         }
         try c.err.print("Total {d} (delta {d}), reused 0 (delta 0), pack-reused 0\n", .{ p.entries.len, deltas });
     }
-    if (stdout) return c.out.writeAll(data);
+    if (stdout) return data.copy(c.out);
     const files = try index.build(c.gpa, p, fmt);
     const local = input and n == 0;
     const dir = if (local) r.?.commonDir() else Dir.cwd();
@@ -215,7 +240,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         }
     }
     if (promisor) |msg| try list.append(c.gpa, .{ .dir = dir, .path = try suffix(c, name, "promisor"), .data = try std.fmt.allocPrint(c.gpa, "{s}\n", .{msg}) });
-    if (input or writing) try list.append(c.gpa, .{ .dir = dir, .path = name, .data = data, .exclusive = input and !local });
+    if (input or writing) try list.append(c.gpa, .{ .dir = dir, .path = name, .source = data, .exclusive = input and !local });
     if (rev) try list.append(c.gpa, .{ .dir = dest, .path = try suffix(c, idx, "rev"), .data = files.rev });
     try list.append(c.gpa, .{ .dir = dest, .path = idx, .data = files.idx });
     write.publish(c.gpa, c.io, list.items) catch |e| {
@@ -260,7 +285,7 @@ fn count(c: *Ctx, r: *const repo_mod.Repo, mode: Mode, human: bool) !void {
                     continue;
                 }
                 if (!ends(file.name, ".idx")) continue;
-                const data = try d.readFileAlloc(c.io, file.name, c.gpa, .limited(pack.limit));
+                const data = try d.readFileAlloc(c.io, file.name, c.gpa, .unlimited);
                 const idx = index.parse(c.gpa, r.algo, data) catch {
                     try c.err.print("error: index file .git/objects/pack/{s} {s}\n", .{ file.name, if (data.len < 1024) "is too small" else "is corrupt" });
                     continue;
