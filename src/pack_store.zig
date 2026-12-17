@@ -1,27 +1,18 @@
 const std = @import("std");
-const pack = @import("pack.zig");
+const Source = @import("pack_stream.zig").Source;
 const search = @import("selfhost_index.zig");
 const Repo = @import("repo.zig").Repo;
 const o = @import("object.zig");
 const Str = []const u8;
 
-/// A command may walk many objects from the same pack. Retain only the
-/// last verified pack, evicting it before decoding another.
 pub const Cache = struct {
-    arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
     idx: search.Cache = .{},
-    current: ?pack.Pack = null,
-
-    fn get(cache: *Cache, repo: *const Repo, id: o.Oid) !?o.Object {
-        const p = cache.current orelse return null;
-        const obj = p.entries[p.by_id.get(id) orelse return null].obj;
-        return .{ .kind = obj.kind, .data = try repo.gpa.dupe(u8, obj.data) };
-    }
+    bases: @import("pack_cache.zig").Cache = .{},
+    big_file: usize = 512 << 20,
 };
 
 pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Object {
     const cache = repo.pack_cache;
-    if (id) |wanted| if (try cache.get(repo, wanted)) |obj| return obj;
     var dir = repo.commonDir().openDir(repo.io, "objects/pack", .{ .iterate = true }) catch return null;
     defer dir.close(repo.io);
     var it = dir.iterate();
@@ -35,13 +26,17 @@ pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Ob
                 if (!row.id.eql(wanted)) break;
                 var path: [std.fs.max_name_bytes]u8 = undefined;
                 const name = try std.fmt.bufPrint(&path, "{s}.pack", .{file.name[0 .. file.name.len - 4]});
-                cache.current = null;
-                _ = cache.arena.reset(.free_all);
-                const data = dir.readFileAlloc(repo.io, name, cache.arena.allocator(), .limited(pack.limit)) catch break;
-                const p = pack.decode(cache.arena.allocator(), repo.algo, data) catch break;
-                idx.verify(p) catch break;
-                cache.current = p;
-                return cache.get(repo, wanted);
+                const f = dir.openFile(repo.io, name, .{}) catch break;
+                defer f.close(repo.io);
+                if (cache.bases.sum == null or !cache.bases.sum.?.eql(idx.sum)) {
+                    cache.bases.clear();
+                    cache.bases.sum = idx.sum;
+                }
+                const src: Source = .{ .file = f, .io = repo.io, .algo = repo.algo };
+                const obj = src.resolve(&cache.bases, idx, row.offset) catch break;
+                defer obj.deinit(std.heap.smp_allocator);
+                if (!o.hash(repo.algo, obj.kind, obj.data).eql(wanted)) break;
+                return .{ .kind = obj.kind, .data = try repo.gpa.dupe(u8, obj.data) };
             }
             if (std.mem.startsWith(u8, row.id.hex(&buf), prefix)) {
                 if (found.*) |old| if (!old.eql(row.id)) return error.Ambiguous;

@@ -13,3 +13,15 @@ $G commit -qm change &&
 $G fsck --strict &&
 git ls-tree -r HEAD
 '
+
+t scale.unrelated-corruption exact '
+git init -q &&
+a=$(echo first | git hash-object -w --stdin) &&
+b=$(echo second | git hash-object -w --stdin) &&
+printf "%s\n" "$a" "$b" | git pack-objects --window=0 .git/objects/pack/pack &&
+git prune-packed &&
+pack=$(echo .git/objects/pack/*.pack) &&
+chmod u+w "$pack" &&
+printf X | dd of="$pack" bs=1 seek=13 conv=notrunc status=none &&
+$G cat-file -p "$b"
+'

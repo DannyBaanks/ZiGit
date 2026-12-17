@@ -46,11 +46,11 @@ pub fn checked(algo: o.Algo, data: Str) !Str {
     return body;
 }
 
-fn distance(r: *std.Io.Reader, at: usize) !usize {
+pub fn distance(r: *std.Io.Reader, at: usize) !usize {
     var b = try r.takeByte();
     var n: usize = b & 127;
     while (b >= 128) {
-        if (n >= at) return error.BadOffset;
+        if (n >= at or n >= std.math.maxInt(usize) >> 7) return error.BadOffset;
         b = try r.takeByte();
         n = (n + 1) * 128 + (b & 127);
     }

@@ -28,7 +28,7 @@ pub const Repo = struct {
     }
 
     pub fn deinit(repo: *Repo) void {
-        repo.pack_cache.arena.deinit();
+        repo.pack_cache.bases.clear();
         repo.pack_cache.idx.arena.deinit();
         repo.gpa.destroy(repo.pack_cache);
         if (repo.common) |c| c.close(repo.io, repo.gpa);
@@ -201,9 +201,10 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     const shared = if (common) |c| c.dir else dir;
     if (!hasStore(io, shared)) return error.NotARepository;
 
-    const algo = try readFormat(io, gpa, shared, failure);
     const cache = try gpa.create(packed_store.Cache);
+    errdefer gpa.destroy(cache);
     cache.* = .{};
+    const algo = try readFormat(io, gpa, shared, failure, cache);
     return .{ .pack_cache = cache, .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
 }
 
@@ -273,7 +274,7 @@ fn hasStore(io: Io, dir: Dir) bool {
     return true;
 }
 
-fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure) OpenError!object.Algo {
+fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure, cache: *packed_store.Cache) OpenError!object.Algo {
     const text = dir.readFileAlloc(io, "config", gpa, .limited(1 << 20)) catch return .sha1;
     defer gpa.free(text);
     var cfg = try config.parsePrefix(gpa, text);
@@ -283,6 +284,8 @@ fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure) OpenError
         return error.BadConfig;
     }
 
+    if (cfg.get("core", "deltabasecachelimit")) |v| cache.bases.limit = @intCast(@max(0, config.integer(i64, v) catch 96 << 20));
+    if (cfg.get("core", "bigfilethreshold")) |v| cache.big_file = @intCast(@max(0, config.integer(i64, v) catch 512 << 20));
     const version = std.fmt.parseInt(u32, cfg.get("core", "repositoryformatversion") orelse "0", 10) catch return error.UnsupportedVersion;
     if (version > 1) return error.UnsupportedVersion;
 

@@ -15,6 +15,12 @@ pub const Row = struct {
 pub const Index = struct {
     rows: []Row,
     sum: o.Oid,
+    pub fn offsetOf(idx: Index, id: o.Oid) !u64 {
+        var buf: [64]u8 = undefined;
+        const at = @import("selfhost_index.zig").lowerBound(idx.rows, id.hex(&buf));
+        if (at == idx.rows.len or !idx.rows[at].id.eql(id)) return error.MissingBase;
+        return idx.rows[at].offset;
+    }
     pub fn verify(idx: Index, p: pack.Pack) !void {
         if (!idx.sum.eql(p.sum) or idx.rows.len != p.entries.len) return error.BadIndex;
         for (idx.rows) |row| {
