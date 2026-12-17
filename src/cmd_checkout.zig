@@ -632,7 +632,7 @@ const Action = struct {
         if (x.reset) {
             if (x.before) |orig| try branch.update(s, "updating ORIG_HEAD", &.{.{ .name = "ORIG_HEAD", .new = orig }});
             try branch.update(s, branch.fmt(s, "reset: moving to {s}", .{x.name}), &.{.{ .name = "HEAD", .old = x.before, .new = id }});
-            if (o.reset != .soft) for ([_]Str{ "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_RR", "CHERRY_PICK_HEAD", "REVERT_HEAD" }) |file| {
+            if (o.reset != .soft) for ([_]Str{ "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "MERGE_RR", "CHERRY_PICK_HEAD", "REVERT_HEAD" }) |file| {
                 s.repo.dir.deleteFile(s.ctx.io, file) catch |err| if (err != error.FileNotFound) return err;
             };
             if (!o.quiet and o.reset == .hard) try s.ctx.out.print("HEAD is now at {s}\n", .{try branch.summary(s, id)});

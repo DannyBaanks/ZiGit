@@ -330,3 +330,23 @@ pub fn run(s: *State, cmd: Str, args: Args, auto: ?bool) !void {
     try save(&b, map);
     try b.finish("", &.{});
 }
+
+// commit already holds the index lock and has checked that all paths are
+// staged. Use that snapshot and combine state cleanup with cache publication.
+pub fn afterCommit(s: *State, merging: bool) !void {
+    var b = Batch{ .s = s };
+    defer b.deinit();
+    if (merging) try m.clear(&b, &.{ "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE" });
+    if (ci.enabled(s.cfg.get("rerere", "enabled"), if (s.repo.dir.access(s.ctx.io, "rr-cache", .{})) true else |_| false)) {
+        var map = try pending(s);
+        _ = try process(s, &b, &map, null, false);
+        try save(&b, map);
+    }
+    try b.finish("", &.{});
+}
+pub fn secondParent(s: *State) !?@import("object.zig").Oid {
+    const raw = try m.read(s, "MERGE_HEAD") orelse return null;
+    const id = try @import("object.zig").Oid.parseHex(s.repo.algo, mem.trimEnd(u8, raw, "\n"));
+    _ = try @import("log.zig").Record.read(s.repo, id);
+    return id;
+}

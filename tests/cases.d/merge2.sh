@@ -42,3 +42,21 @@ t merge2.rebase exact 'merge_history && git config rerere.enabled true &&
     test_must_conflict $G rebase side && rr_dump && $G rebase --abort && rr_dump'
 t merge2.am exact 'merge_history && git format-patch -1 side --stdout >box &&
     git config rerere.enabled true && $G am -3 box; echo $?; rr_dump; $G am --abort && rr_dump'
+t merge2.commit exact 'rr_start && echo fixed >f && git add f &&
+    $G commit -qm resolved && rr_dump && git log -1 --format=raw'
+t merge2.commit-all exact 'rr_start && echo fixed >f &&
+    $G commit -qam resolved && rr_dump && git log -1 --format=raw'
+t merge2.sha256 exact 'export GIT_DEFAULT_HASH=sha256; merge_history &&
+    git -c rerere.enabled=false merge side >/dev/null 2>&1; $G -c rerere.enabled=true rerere && rr_dump'
+t merge2.diff3 exact 'merge_history && git -c merge.conflictStyle=diff3 merge side >/dev/null 2>&1;
+    mkdir .git/rr-cache && $G rerere && rr_dump'
+t merge2.reset exact 'rr_start && $G reset --hard && rr_dump'
+t merge2.apply exact 'rr_start && echo fixed >f && git rerere &&
+    git reset -q --hard && git diff root side >patch &&
+    test_must_conflict $G apply --index -3 patch && rr_dump'
+t merge2.pick-continue exact 'merge_history && git config rerere.enabled true &&
+    test_must_conflict git cherry-pick side && echo fixed >f && git add f &&
+    $G cherry-pick --continue && rr_dump'
+t merge2.am-continue exact 'merge_history && git format-patch -1 side --stdout >box &&
+    git config rerere.enabled true && git am -3 box; echo fixed >f; git add f;
+    $G am --continue && rr_dump'

@@ -734,5 +734,52 @@ for operation in bisect notes; do
     done
     ((published)) || exit 2
 done
+# Rerere publishes an image and MERGE_RR together. Exercise both writes
+# and both renames, including rollback after the image is already visible.
+rr_fixture=$ROOT/rr-fixture
+git init -q "$rr_fixture" && cd "$rr_fixture" || exit 2
+echo root >f && git add f && git commit -qm root &&
+git checkout -qb side && echo side >f && git commit -qam side &&
+git checkout -q - && echo ours >f && git commit -qam ours || exit 2
+git -c rerere.enabled=false merge side >/dev/null 2>&1
+[[ $? == 1 ]] && mkdir .git/rr-cache || exit 2
+for image in preimage postimage; do
+    if [[ $image == postimage ]]; then
+        cd "$rr_fixture" && git rerere 2>/dev/null && echo fixed >f || exit 2
+    fi
+    probe=$ROOT/rr-$image
+    cp -a "$rr_fixture" "$probe" && cd "$probe" || exit 2
+    trace_ref "$ref_calls:when=0" "$ZIGIT" rerere 2>"$ROOT/err" || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+    declare -A rr_seen=()
+    published=0
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        rr_seen[$entry]=$(( ${rr_seen[$entry]:-0} + 1 ))
+        case "$call" in
+            rename*) ((published+=1)); errors=(EIO) ;;
+            *write*) [[ $published == 0 ]] || continue; errors=(ENOSPC EIO) ;;
+            *) continue ;;
+        esac
+        for fault in "${errors[@]}"; do
+            spec="$call:when=${rr_seen[$entry]}:error=$fault"
+            cp -a "$rr_fixture" "$probe-$spec" && cd "$probe-$spec" || exit 2
+            trace_ref "$spec" "$ZIGIT" rerere 2>"$ROOT/err"
+            rc=$?
+            if [[ $rc == 128 ]] && grep -q '(INJECTED)' "$REF_TRACE" &&
+               diff -r "$rr_fixture" . >"$ROOT/delta" &&
+               "$ZIGIT" rerere 2>"$ROOT/err" && diff -r "$probe" . >"$ROOT/delta"; then
+                echo "ok     rerere/$image/$spec"
+                ((pass+=1))
+            else
+                echo "FAIL   rerere/$image/$spec"
+                failed+=("rerere/$image/$spec")
+                ((fail+=1))
+            fi
+        done
+        [[ $published == 2 ]] && break
+    done
+    [[ $published == 2 ]] || exit 2
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

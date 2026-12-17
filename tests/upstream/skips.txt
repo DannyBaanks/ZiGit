@@ -2116,7 +2116,6 @@ t1091.70 check-rules quoting outside the requested commands
 t1091.71 check-rules NUL termination outside the requested commands
 # F11 apply
 t4107.11  Inaccurate EOF with a whitespace-normalized preimage differs
-t4108.5  rerere conflict recordings unavailable
 t4111.7  Inside the Git directory, traditional names resolve against the worktree
 t4111.8  Inside the Git directory, traditional names resolve against the worktree
 t4111.9  Inside the Git directory, traditional names resolve against the worktree
@@ -2265,7 +2264,6 @@ t4150.17  Failing pre-applypatch hooks unavailable
 t4150.19  post-applypatch hooks unavailable
 t4150.20  Failing post-applypatch hooks unavailable
 t4150.54  Pine mailbox control message is treated as an empty patch
-t4150.70  No rerere conflict recordings
 t4150.75  Smudge filter and conflict-marker-size integration differs
 t4151.12  Unborn branch with untracked conflict file is blocked by checkout
 t4151.13  Depends on the unborn branch conflict from t4151.12

@@ -272,9 +272,11 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     };
     if (bytes) |raw| s.idx = try index.Index.decode(a, r.algo, raw, ctx.err);
     if (s.idx.version == 0) s.idx.version = try s.initialVersion();
+    const other = try @import("merge2.zig").secondParent(&s);
+    if (other != null and (o.amend or old == null)) return error.MergeInProgress;
     var unmerged: ?Str = null;
     for (s.idx.entries.items) |entry| {
-        if (entry.stage == 0 or eq(entry.path, unmerged orelse "")) continue;
+        if (o.all or entry.stage == 0 or eq(entry.path, unmerged orelse "")) continue;
         try ctx.out.print("U\t{s}\n", .{entry.path});
         unmerged = entry.path;
     }
@@ -282,14 +284,13 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         try ctx.err.writeAll("error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n");
         return error.Reported;
     }
-    // Never publish a single-parent commit over an unfinished merge.
-    if (r.dir.access(ctx.io, "MERGE_HEAD", .{})) return error.MergeInProgress else |err| if (err != error.FileNotFound) return err;
     if (o.all) {
         // Mutating the index may invalidate the entry array. Retain just paths.
         var paths: std.ArrayList(Str) = .empty;
         for (s.idx.entries.items) |*e| {
             if (e.flags & (index.skip | index.assume) != 0 or e.stat.mode == 0o160000) continue;
-            if (try s.changed(e.*, try s.stat(e.path, e))) try paths.append(a, e.path);
+            if (paths.items.len > 0 and eq(paths.items[paths.items.len - 1], e.path)) continue;
+            if (e.stage != 0 or try s.changed(e.*, try s.stat(e.path, e))) try paths.append(a, e.path);
         }
         for (paths.items) |p| try staging.processPath(&s, .{ .remove = true }, p);
     }
@@ -322,7 +323,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     var msglock = try index.Lock.acquire(ctx.io, try fmt(a, "{s}.lock", .{file}), file);
     defer msglock.deinit(ctx.io);
     try msglock.commit(ctx.io, edited);
-    const parents: []const Oid = if (o.amend) prev.?.parents else if (old) |oid| &.{oid} else &.{};
+    const parents: []const Oid = if (o.amend) prev.?.parents else if (other) |side| &.{ old.?, side } else if (old) |oid| &.{oid} else &.{};
     if (!o.allow_empty and parents.len <= 1) {
         const base = if (parents.len == 0) object.hash(r.algo, .tree, "") else if (o.amend) (try log.Record.read(r, parents[0])).tree else prev.?.tree;
         if (base.eql(tree)) return nothing(&s, head, branch, parents.len == 0, o.amend);
@@ -343,7 +344,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     const committer = signing orelse try ident.resolve(ctx, &cfg, "COMMITTER", null, null);
     const data = try commit.build(a, tree, parents, author.ident, committer.ident, message);
     const id = try r.writeObject(.commit, data);
-    const action: Str = if (o.amend) "commit (amend)" else if (old == null) "commit (initial)" else "commit";
+    const action: Str = if (o.amend) "commit (amend)" else if (old == null) "commit (initial)" else if (other != null) "commit (merge)" else "commit";
     const first = message[0 .. mem.indexOfScalar(u8, message, '\n') orelse message.len];
     var tx = refs.Transaction{ .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
     defer tx.deinit();
@@ -354,6 +355,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     };
     try tx.commit();
     if (o.all and (s.dirty or bytes == null)) try lock.commit(ctx.io, "");
+    try @import("merge2.zig").afterCommit(&s, other != null);
     if (!o.quiet) {
         var buf: [64]u8 = undefined;
         const msg = try log.Message.parse(a, message);

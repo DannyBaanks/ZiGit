@@ -281,6 +281,7 @@ const Apply = struct {
         if (a.write and a.changes.count() != 0) {
             try a.stage(&b);
             try b.finish("", &.{});
+            if (a.three and a.partial and !a.cached) try @import("merge2.zig").run(s, "", &.{}, null);
         }
         try a.stat.show(c, files.items, ci.enabled(s.cfg.get("core", "quotepath"), true));
         try a.match.summary();
