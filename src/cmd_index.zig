@@ -39,7 +39,7 @@ pub fn run(ctx: *main.Ctx, cmd: Bytes, args: Args) void {
     ctx.exit(code);
 }
 
-const State = struct {
+pub const State = struct {
     ctx: *main.Ctx,
     repo: *Repo,
     cfg: config.Config,
@@ -68,7 +68,7 @@ const State = struct {
         return 2;
     }
 
-    fn normalize(s: *State, arg: Bytes) !Bytes {
+    pub fn normalize(s: *State, arg: Bytes) !Bytes {
         const abs = try std.fs.path.resolve(s.ctx.gpa, &.{ s.root, s.prefix, arg });
         if (eq(abs, s.root)) return "";
         if (!starts(abs, s.root) or abs[s.root.len] != '/') return s.fatal("'{s}' is outside repository at '{s}'", .{ arg, s.root });
@@ -83,7 +83,7 @@ const State = struct {
 
     // std.Io.File.Stat lacks dev/uid/gid. Use Linux's no-follow metadata
     // interface so that a symbolic link contributes its own size and times.
-    fn stat(s: *State, path: Bytes, old: ?*Entry) !?index.Stat {
+    pub fn stat(s: *State, path: Bytes, old: ?*Entry) !?index.Stat {
         const linux = std.os.linux;
         var st: linux.Statx = undefined;
         const abs = try s.workPath(path);
@@ -122,7 +122,7 @@ const State = struct {
         };
     }
 
-    fn content(s: *State, path: Bytes, mode: u32) !Bytes {
+    pub fn content(s: *State, path: Bytes, mode: u32) !Bytes {
         const abs = try s.workPath(path);
         if (mode == 0o120000) {
             const buf = try s.ctx.gpa.alloc(u8, std.fs.max_path_bytes);
@@ -501,7 +501,7 @@ fn stdinPaths(s: *State, o: Options, info: bool) !void {
     }
 }
 
-fn quoted(w: *std.Io.Writer, path: Bytes, high: bool) !void {
+pub fn quoted(w: *std.Io.Writer, path: Bytes, high: bool) !void {
     const limit: u8 = if (high) 127 else 255;
     for (path) |c| {
         if (c < 32 or c == 127 or c > limit or c == '"' or c == '\\') break;

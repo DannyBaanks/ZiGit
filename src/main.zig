@@ -97,6 +97,10 @@ pub fn main(init: std.process.Init) !void {
         std.mem.eql(u8, cmd, "write-tree") or std.mem.eql(u8, cmd, "read-tree"))
     {
         @import("cmd_index.zig").run(&ctx, cmd, args);
+    } else if (std.mem.eql(u8, cmd, "diff") or std.mem.eql(u8, cmd, "diff-tree") or
+        std.mem.eql(u8, cmd, "diff-index") or std.mem.eql(u8, cmd, "diff-files"))
+    {
+        @import("cmd_diff.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {
