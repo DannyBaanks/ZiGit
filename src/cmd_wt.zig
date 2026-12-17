@@ -31,6 +31,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     c.exit(s.code);
 }
 fn execute(s: *State, cmd: Str, args: Args) !void {
+    if (!eq(cmd, "worktree")) return @import("wt_files.zig").run(s, cmd, args);
     if (args.len == 0 or eq(args[0], "-h")) return s.usage(cmd);
     const op = args[0];
     const o = try Options.parse(s, op, args[1..]);

@@ -45,20 +45,26 @@ pub const Matcher = struct {
             if (xdg.len != 0) try std.fs.path.join(a, &.{ xdg, "git/ignore" }) else if (home) |h| try std.fs.path.join(a, &.{ h, ".config/git/ignore" }) else "";
         if (mem.startsWith(u8, global, "~/") and home != null) global = try std.fs.path.join(a, &.{ home.?, global[2..] });
         if (global.len != 0) try m.load(&rules, global, try std.fs.path.resolve(a, &.{ s.root, global }), false);
-        try m.load(&rules, ".git/info/exclude", try std.fs.path.join(a, &.{ s.repo.path, "info/exclude" }), false);
+        try m.load(&rules, ".git/info/exclude", try std.fs.path.join(a, &.{ @import("attr.zig").commonPath(s.repo), "info/exclude" }), false);
         m.common = rules.items;
         return m;
     }
 
     fn load(m: *Matcher, list: *std.ArrayList(Rule), name: Str, file: Str, local: bool) !void {
         const ctx = m.s.ctx;
-        const st = Dir.cwd().statFile(ctx.io, file, .{ .follow_symlinks = !local }) catch return;
-        if (st.kind == .sym_link) {
-            try ctx.err.print("warning: unable to access '{s}': Too many levels of symbolic links\n", .{name});
-            return;
-        }
-        if (st.kind != .file) return;
-        var data: Str = Dir.cwd().readFileAlloc(ctx.io, file, ctx.gpa, .unlimited) catch return;
+        var data: Str = if (Dir.cwd().statFile(ctx.io, file, .{ .follow_symlinks = !local })) |st| blk: {
+            if (st.kind == .sym_link) {
+                try ctx.err.print("warning: unable to access '{s}': Too many levels of symbolic links\n", .{name});
+                return;
+            }
+            if (st.kind != .file) return;
+            break :blk Dir.cwd().readFileAlloc(ctx.io, file, ctx.gpa, .unlimited) catch return;
+        } else |err| blk: {
+            if (!local or err != error.FileNotFound) return;
+            const entry = m.s.idx.find(name) orelse return;
+            if (entry.flags & @import("index.zig").skip == 0) return;
+            break :blk (try m.s.repo.readObject(&entry.oid)).data;
+        };
         if (mem.startsWith(u8, data, "\xef\xbb\xbf")) data = data[3..];
         var lines = mem.splitScalar(u8, data, '\n');
         var number: usize = 0;

@@ -2065,3 +2065,20 @@ t2405.8 linked submodule administration is outside the worktree suite scope
 t2405.9 linked submodule administration is outside the worktree suite scope
 t2405.10 linked submodule administration is outside the worktree suite scope
 t2405.11 linked submodule administration is outside the worktree suite scope
+t7001.40 submodule moves and .gitmodules editing are outside F11
+t7001.41 submodule moves and .gitmodules editing are outside F11
+t7001.42 submodule moves and .gitmodules editing are outside F11
+t7001.43 submodule moves and .gitmodules editing are outside F11
+t7001.44 submodule moves and .gitmodules editing are outside F11
+t7001.45 submodule moves and .gitmodules editing are outside F11
+t7001.46 submodule moves and .gitmodules editing are outside F11
+t7001.47 submodule moves and .gitmodules editing are outside F11
+t7001.48 submodule moves and .gitmodules editing are outside F11
+t7001.49 submodule moves and .gitmodules editing are outside F11
+t7001.50 submodule moves and .gitmodules editing are outside F11
+t7001.51 submodule moves and .gitmodules editing are outside F11
+t7001.52 submodule moves and .gitmodules editing are outside F11
+t7300.35 Git known breakage for empty bare repository inside .git
+t7300.36 Git known breakage for cloned bare repository inside .git
+t7300.51 requires MINGW long paths
+t7300.53 trace2 directory visitation counters are not implemented

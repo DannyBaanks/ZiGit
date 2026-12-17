@@ -34,3 +34,18 @@ t tree-copyconfig exact "$tree_seed"' && git config extensions.worktreeConfig tr
 t tree-orphan exact 'git init -q -b main && $G worktree add wt && $G worktree list && $G worktree add --no-checkout other'
 t tree-lock-reason exact "$tree_seed"' && git worktree add -q wt && $G worktree lock --reason busy wt && cat .git/worktrees/wt/locked'
 t tree-invalid-head exact "$tree_seed"' && git switch -q --orphan none && $G worktree add new'
+t tree-mv exact "$tree_seed"' && mkdir -p dir/sub && echo file >dir/sub/file && git add dir &&
+ $G mv -n dir renamed && $G mv -v dir renamed && $G mv a A && git ls-files -s && cat A renamed/sub/file'
+t tree-mv-force exact "$tree_seed"' && echo different >b && git add b && echo edit >>a &&
+ $G mv -fv a b && git show :b && cat b && git status --short'
+t tree-mv-skip exact "$tree_seed"' && mkdir d && $G mv -vk missing a d && git ls-files'
+t tree-mv-exists exact "$tree_seed"' && touch b && $G mv a b'
+t tree-mv-sparse exact "$tree_seed"' && mkdir d && touch d/x && git add d && git commit -qm dir &&
+ git sparse-checkout set && $G mv d/x x'
+t tree-clean exact "$tree_seed"' && mkdir -p foo/bar build && touch foo/bar/tmp foo/keep build/a a.o temp &&
+ printf "*.o\nbuild/\n" >.gitignore && git add .gitignore &&
+ $G clean -nd -e keep && $G clean -ndX && $G clean -fdx -e keep && ls foo && git status --short'
+t tree-clean-force exact "$tree_seed"' && touch untracked && $G clean'
+t tree-clean-nested exact "$tree_seed"' && git init -q nested && touch nested/f &&
+ $G clean -nd && $G clean -ffd && test ! -d nested'
+t tree-clean-config exact "$tree_seed"' && git config clean.requireForce false && touch x && $G clean -q && test ! -f x'
