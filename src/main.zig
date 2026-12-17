@@ -81,6 +81,8 @@ pub fn main(init: std.process.Init) !void {
         cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {
         cmdMktree(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "commit")) {
+        @import("cmd_commit.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit-tree")) {
         cmdCommitTree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "check-ref-format")) {

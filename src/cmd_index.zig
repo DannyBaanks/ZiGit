@@ -39,7 +39,7 @@ pub fn run(ctx: *main.Ctx, cmd: Bytes, args: Args) void {
     ctx.exit(code);
 }
 
-const State = struct {
+pub const State = struct {
     ctx: *main.Ctx,
     repo: *Repo,
     cfg: config.Config,
@@ -59,7 +59,7 @@ const State = struct {
         return error.Usage;
     }
 
-    fn initialVersion(s: *State) !u32 {
+    pub fn initialVersion(s: *State) !u32 {
         const env = s.ctx.env.get("GIT_INDEX_VERSION");
         const raw = env orelse s.cfg.get("index", "version") orelse return if (enabled(s.cfg.get("feature", "manyfiles"), false)) 4 else 2;
         const n = std.fmt.parseInt(u32, raw, 10) catch 0;
@@ -83,7 +83,7 @@ const State = struct {
 
     // std.Io.File.Stat lacks dev/uid/gid. Use Linux's no-follow metadata
     // interface so that a symbolic link contributes its own size and times.
-    fn stat(s: *State, path: Bytes, old: ?*Entry) !?index.Stat {
+    pub fn stat(s: *State, path: Bytes, old: ?*Entry) !?index.Stat {
         const linux = std.os.linux;
         var st: linux.Statx = undefined;
         const abs = try s.workPath(path);
@@ -136,7 +136,7 @@ const State = struct {
         return Dir.cwd().readFileAlloc(s.ctx.io, abs, s.ctx.gpa, .unlimited);
     }
 
-    fn changed(s: *State, e: Entry, st: ?index.Stat) !bool {
+    pub fn changed(s: *State, e: Entry, st: ?index.Stat) !bool {
         const current = st orelse return true;
         if (e.stat.mode == 0o160000 and current.mode == 0o040000) return false;
         if (current.mode != e.stat.mode or e.flags & index.intent != 0) return true;
@@ -154,7 +154,7 @@ fn canonical(mode: u32) u32 {
     };
 }
 
-fn lockFailed(s: *State, lock_path: Bytes) error{Reported} {
+pub fn lockFailed(s: *State, lock_path: Bytes) error{Reported} {
     return s.fatal("Unable to create '{s}': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. Please make sure all processes\nare terminated then try again. If it still fails, a git process\nmay have crashed in this repository earlier:\nremove the file manually to continue.", .{lock_path});
 }
 
@@ -356,7 +356,7 @@ fn install(s: *State, o: Options, e: Entry) !bool {
     return true;
 }
 
-fn processPath(s: *State, o: Options, path: Bytes) !void {
+pub fn processPath(s: *State, o: Options, path: Bytes) !void {
     if (!index.validPath(path, 0)) {
         try s.ctx.err.print("Ignoring path {s}\n", .{path});
         return;
@@ -621,7 +621,7 @@ fn list(s: *State, args: Args) !void {
     }
 }
 
-fn others(s: *State, l: Listing, prefix: Bytes, names: *std.ArrayList(Bytes)) anyerror!void {
+pub fn others(s: *State, l: Listing, prefix: Bytes, names: *std.ArrayList(Bytes)) anyerror!void {
     const a = s.ctx.gpa;
     const io = s.ctx.io;
     var dir = try Dir.cwd().openDir(io, try s.workPath(prefix), .{ .iterate = true, .follow_symlinks = false });
@@ -683,7 +683,7 @@ fn buildTree(s: *State, entries: []const Entry, prefix: Bytes, name: Bytes, mode
     return .{ .oid = oid, .cache = cache, .empty = items.items.len == 0 };
 }
 
-fn writeTree(s: *State, args: Args) !Oid {
+pub fn writeTree(s: *State, args: Args) !Oid {
     var prefix: Bytes = "";
     var mode: BuildMode = .write;
     for (args) |arg| {

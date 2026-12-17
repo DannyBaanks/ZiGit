@@ -48,3 +48,50 @@ t f3.log.unknown exact 'git init -q && $G log missing'
 t f3.log.bad-format exact 'git init -q && $G log --pretty=bogus'
 t f3.rev-list.walk exact "$f3_history"'$G rev-list --reverse --max-count=3 HEAD && $G rev-list --count --all && $G rev-list --topo-order --all'
 t f3.rev-list.range exact "$f3_history"'$G rev-list --count HEAD^..HEAD && $G rev-list HEAD ^topic && $G rev-list --format="%h %p" HEAD'
+
+f3_base='git init -q && echo one >a && echo two >b && git add a b && git commit -qm base && '
+f3_inspect='git cat-file commit HEAD && cat .git/logs/HEAD .git/logs/refs/heads/master && git fsck --strict'
+t f3.commit.summary exact 'git init -q && $G commit --allow-empty -m first -m body && $G commit --allow-empty --no-verify -m "two
+lines" && '"$f3_inspect"
+t f3.commit.staged exact 'git init -q && echo one >a && git add a && echo two >a && $G commit -qmone -m "next" && git show HEAD:a && git status --short && '"$f3_inspect"
+t f3.commit.sha256 exact 'git init -q --object-format=sha256 && mkdir sub && echo x >sub/f && git add sub && (cd sub && $G commit -qm msg) && '"$f3_inspect"
+t f3.commit.amend-root exact "$f3_base"'GIT_AUTHOR_NAME=Other GIT_COMMITTER_DATE="1112999999 +0400" $G commit --amend --no-edit -q && '"$f3_inspect"
+t f3.commit.amend exact "$f3_base"'$G commit -qm old --allow-empty && $G commit --allow-empty --amend -m new --author="Jane Doe <jane@example.com>" && '"$f3_inspect"
+t f3.commit.amend-merge exact "$f3_history"'$G commit --amend -qm updated && '"$f3_inspect"
+t f3.commit.amend-unborn exact 'git init -q && $G commit --amend --no-edit'
+t f3.commit.amend-empty exact 'git init -q && git commit --allow-empty -qm root && $G commit --amend --no-edit'
+t f3.commit.detached exact "$f3_base"'git checkout -q --detach && $G commit --allow-empty -m detached && '"$f3_inspect"
+t f3.commit.all exact "$f3_base"'echo changed >a && rm b && echo new >untracked && $G commit -qam update && git ls-files -s && git status --short && '"$f3_inspect"
+t f3.commit.all-subdir exact "$f3_base"'chmod +x a && rm b && ln -s a b && mkdir sub && (cd sub && $G commit --all --quiet --message=changed) && git ls-tree HEAD && '"$f3_inspect"
+t f3.commit.all-abort exact "$f3_base"'echo changed >a && rm b && { $G commit -am ""; echo $?; git ls-files -s; git status --short; }'
+t f3.commit.file exact 'git init -q && printf "\nsubject  \n\n\n# keep\nbody\t " >input && $G commit --allow-empty --cleanup=whitespace -F input && cat .git/COMMIT_EDITMSG && '"$f3_inspect"
+t f3.commit.strip exact 'git init -q && printf "# no\n\nsubject  \n\n# skip\n\nbody  " | $G commit --allow-empty --cleanup=strip -F - && cat .git/COMMIT_EDITMSG && '"$f3_inspect"
+t f3.commit.verbatim exact 'git init -q && printf "\nsubject   \n\n# keep\nbody" | $G commit --allow-empty --cleanup=verbatim -F - && '"$f3_inspect"
+t f3.commit.sign exact 'git init -q && $G commit -sm msg --allow-empty && $G commit --allow-empty --signoff -m subject -m "Signed-off-by: C O Mitter <committer@example.com>" && '"$f3_inspect"
+t f3.commit.author exact 'git init -q && $G commit --allow-empty --author="New Author <a@b>" --date="2001-02-03T04:05:06+05:30" -m subject && $G commit --author="new author" --allow-empty --date="@1112912053 -0700" -m match && '"$f3_inspect"
+t f3.commit.ident exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL && git config user.name Local && git config user.email local@host && $G commit --allow-empty -m config && '"$f3_inspect"
+t f3.commit.global exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL && export GIT_CONFIG_GLOBAL=$PWD/globals && git config --global user.name Global && git config --global user.email global@host && $G commit --allow-empty -m global && '"$f3_inspect"
+t f3.commit.missing-ident exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL EMAIL && $G commit -m msg --allow-empty'
+t f3.commit.missing-name exact 'git init -q && unset GIT_AUTHOR_NAME && git config user.useConfigOnly true && $G commit -m msg --allow-empty'
+t f3.commit.missing-committer exact 'git init -q && unset GIT_COMMITTER_EMAIL && git config user.useConfigOnly true && $G commit -m msg --allow-empty'
+t f3.commit.empty-name exact 'git init -q && GIT_AUTHOR_NAME="" $G commit -m msg --allow-empty'
+t f3.commit.invalid-date exact 'git init -q && $G commit -m msg --date=nonsense --allow-empty'
+t f3.commit.bad-author exact 'git init -q && $G commit -m msg --author=nobody'
+t f3.commit.invalid-cleanup exact 'git init -q && $G commit -m msg --cleanup=invalid'
+t f3.commit.missing-file exact 'git init -q && $G commit -F absent'
+t f3.commit.incompatible exact 'git init -q && $G commit -m msg -F foo'
+t f3.commit.no-editor exact 'git init -q && echo text >a && git add a && GIT_EDITOR=false $G commit'
+t f3.commit.empty-message exact 'git init -q && $G commit --allow-empty -m ""'
+t f3.commit.allow-empty-message exact 'git init -q && $G commit --allow-empty --allow-empty-message -m "" && '"$f3_inspect"
+t f3.commit.nothing exact 'git init -q && $G commit -m nothing'
+t f3.commit.clean exact "$f3_base"'$G commit -qm nothing'
+t f3.commit.untracked exact "$f3_base"'touch z c && $G commit -m nothing'
+t f3.commit.unstaged exact "$f3_base"'echo changed >a && rm b && $G commit -m nothing'
+t f3.commit.index-lock exact "$f3_base"'echo other >.git/index.lock && $G commit -am fail'
+t f3.commit.ref-lock exact "$f3_base"'echo changed >a && echo other >.git/HEAD.lock && { $G commit -am fail; echo $?; git status --short; cat .git/HEAD.lock; }'
+t f3.commit.bare exact 'git init -q --bare && $G commit -m fail'
+t f3.commit.sign-only exact 'git init -q && $G commit --allow-empty -m "Signed-off-by: hula"'
+t f3.commit.hook-bypass exact 'git init -q && printf "#!/bin/sh\nexit 1\n" >.git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && $G commit --no-verify --allow-empty -m good'
+t f3.commit.no-edit exact 'git init -q && $G commit --allow-empty --no-edit'
+t f3.commit.index-env exact 'git init -q && export GIT_INDEX_FILE=$PWD/custom && echo x >a && git add a && $G commit -qm msg && git ls-tree HEAD'
+t f3.commit.unmerged exact "$f3_base"'o=$(git rev-parse HEAD:a) && git update-index --force-remove a && printf "100644 %s 2\ta\n" "$o" | git update-index --index-info && $G commit -m unresolved'
