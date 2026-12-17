@@ -30,6 +30,7 @@ const Image = struct { data: Str, mode: u32 };
 const Change = struct {
     next: ?Image = null,
     intermediate: ?Str = null,
+    empty_base: bool = false,
     stages: ?[3]?Image = null,
     reject: bool = false,
 };
@@ -92,21 +93,23 @@ const Apply = struct {
     }
     fn merge(a: *Apply, f: patch.File, old: Image, change: *Change) !?Str {
         const s = a.s;
-        const id = s.repo.resolve(f.before) catch {
+        const base: Str = if (f.create) "" else blk: {
+            if (f.before.len < 4 or f.before.len > 64 or std.mem.indexOfNone(u8, f.before, "0123456789abcdefABCDEF") != null) break :blk null;
+            const id = s.repo.resolve(f.before) catch break :blk null;
+            const blob = s.repo.readObject(&id) catch break :blk null;
+            if (blob.kind != .blob) break :blk null;
+            break :blk blob.data;
+        } orelse {
             try a.match.msg("error: repository lacks the necessary blob to perform 3-way merge.\n", .{});
             return null;
         };
-        const blob = s.repo.readObject(&id) catch {
-            try a.match.msg("error: repository lacks the necessary blob to perform 3-way merge.\n", .{});
-            return null;
-        };
-        if (blob.kind != .blob) return null;
-        const theirs = try a.transform(f, blob.data) orelse return null;
+        const theirs = try a.transform(f, base) orelse return null;
         change.intermediate = theirs;
+        change.empty_base = f.create;
         const mf = @import("merge_file.zig");
-        const result: mf.Result = if (eq(old.data, blob.data) or eq(old.data, theirs)) .{ .data = theirs, .conflicts = 0 } else if (eq(theirs, blob.data)) .{ .data = old.data, .conflicts = 0 } else if (f.binary) .{ .data = old.data, .conflicts = 1 } else try mf.merge(s.ctx.gpa, old.data, blob.data, theirs, .{ .labels = .{ "ours", "base", "theirs" }, .style = mf.style(s.cfg.get("merge", "conflictstyle")) });
+        const result: mf.Result = if (eq(old.data, base) or eq(old.data, theirs)) .{ .data = theirs, .conflicts = 0 } else if (eq(theirs, base)) .{ .data = old.data, .conflicts = 0 } else if (f.binary) .{ .data = old.data, .conflicts = 1 } else try mf.merge(s.ctx.gpa, old.data, base, theirs, .{ .labels = .{ "ours", "base", "theirs" }, .style = mf.style(s.cfg.get("merge", "conflictstyle")) });
         if (result.conflicts != 0) {
-            change.stages = .{ .{ .mode = old.mode, .data = blob.data }, old, .{ .mode = old.mode, .data = theirs } };
+            change.stages = .{ if (f.create) null else .{ .mode = old.mode, .data = base }, old, .{ .mode = old.mode, .data = theirs } };
             a.partial = true;
         }
         try a.match.msg("Applied patch to '{s}' {s}.\n", .{ f.path(), if (result.conflicts == 0) "cleanly" else "with conflicts" });
@@ -120,10 +123,19 @@ const Apply = struct {
         if (m.verbose) try m.msg("Checking patch {s}...\n", .{path});
         try a.checkPath(f.old, f.old_mode);
         try a.checkPath(path, f.new_mode);
+        for (path, 0..) |ch, i| {
+            if (ch != '/') continue;
+            const prefix = path[0..i];
+            if (a.changes.get(prefix)) |change| {
+                if (change.next) |v| if (f.create and v.mode == 0o120000) return error.BeyondLink;
+            } else if (s.idx.find(prefix)) |e| if (e.stat.mode == 0o120000) return error.BeyondLink;
+        }
+        if (a.repository and m.ws != .nowarn) try m.configure(s, path);
         var old: Image = .{ .data = "", .mode = 0o100644 };
         const initial = f.traditional and f.hunks.items.len != 0 and f.hunks.items[0].old == 0 and f.removed == 0;
         const missing = initial and (if (a.indexed) s.idx.find(f.old) == null else try s.stat(f.old, null) == null);
-        if (!f.create and !missing) {
+        const add_add = a.three and f.create and s.idx.find(path) != null and !a.changes.contains(path);
+        if ((!f.create or add_add) and !missing) {
             if (!f.rename and !f.copy and a.changes.contains(f.old)) {
                 old = a.changes.get(f.old).?.next orelse return a.fail("{s}: has been deleted/renamed", .{f.old});
             } else {
@@ -152,8 +164,8 @@ const Apply = struct {
             const vacated = for (files) |other| {
                 if ((other.delete or other.rename) and eq(other.old, path)) break true;
             } else false;
-            if (!vacated) {
-                if (a.indexed and s.idx.find(path) != null) return a.fail("{s}: already exists in index", .{path});
+            if (!vacated and !add_add) {
+                if (a.indexed and s.idx.find(path) != null and (!a.cached or s.idx.find(path).?.flags & index.intent == 0)) return a.fail("{s}: already exists in index", .{path});
                 if (!a.cached and try s.stat(path, null) != null) return a.fail("{s}: already exists in working directory", .{path});
             }
         }
@@ -162,7 +174,8 @@ const Apply = struct {
         try a.checkPath(path, mode);
         var data: ?Str = null;
         if (a.three and !f.delete and !(f.rename and f.hunks.items.len == 0)) {
-            if (!f.create) data = try a.merge(f, old, &change);
+            if (add_add) try m.msg("Performing three-way merge...\n", .{});
+            if (!f.create or add_add) data = try a.merge(f, old, &change);
             if (data == null) try m.msg("Falling back to direct application...\n", .{});
         }
         if (data == null) data = try a.transform(f, old.data);
@@ -204,6 +217,7 @@ const Apply = struct {
         const s = a.s;
         for (a.changes.keys(), a.changes.values()) |path, ch| {
             if (a.indexed and !ch.reject) {
+                if (ch.empty_base) _ = try s.repo.writeObject(.blob, "");
                 if (ch.intermediate) |data| _ = try s.repo.writeObject(.blob, data);
                 _ = s.idx.remove(path);
                 if (ch.stages) |stages| {
@@ -233,7 +247,10 @@ const Apply = struct {
             const path = c.env.get("GIT_INDEX_FILE") orelse fmt(s, "{s}/index", .{s.repo.path});
             if (cwd().readFileAlloc(c.io, path, c.gpa, .unlimited)) |bytes| s.idx = try index.Index.decode(c.gpa, s.repo.algo, bytes, c.err) else |e| if (e != error.FileNotFound) return e;
         }
-        for (files.items) |f| try a.match.whitespace(f);
+        if (a.match.ws != .nowarn) for (files.items) |f| {
+            if (a.repository and index.validPath(f.path(), f.new_mode)) try a.match.configure(s, f.path());
+            try a.match.whitespace(f);
+        };
         if (!a.match.stop() and (a.check or a.write)) {
             for (files.items) |f| a.plan(f, files.items) catch |e| switch (e) {
                 error.BeyondLink => try a.fail("affected file '{s}' is beyond a symbolic link", .{f.path()}),

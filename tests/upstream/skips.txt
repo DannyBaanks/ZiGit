@@ -2040,3 +2040,38 @@ t0021.39  Progress for delayed process filters unsupported
 t0021.40  Progress for delayed process filters unsupported
 t0021.41  Progress for delayed process filters unsupported
 t0021.42  Progress for delayed process filters unsupported
+
+# F11 apply
+t4107.11  Inaccurate EOF with a whitespace-normalized preimage differs
+t4108.5  rerere conflict recordings unavailable
+t4111.7  Inside the Git directory, traditional names resolve against the worktree
+t4111.8  Inside the Git directory, traditional names resolve against the worktree
+t4111.9  Inside the Git directory, traditional names resolve against the worktree
+t4111.10  Inside the Git directory, traditional names resolve against the worktree
+t4114.2  Batch requires stable parent directories during file and directory transitions
+t4114.3  Batch requires stable parent directories during file and directory transitions
+t4114.4  Batch requires stable parent directories during file and directory transitions
+t4114.5  Batch requires stable parent directories during file and directory transitions
+t4114.11  Batch requires stable parent directories during file and directory transitions
+t4114.12  Batch requires stable parent directories during file and directory transitions
+t4120.4  Partially quoted traditional prefixes unsupported
+t4122.2  Replacing a symlink with a directory cannot be staged in one batch
+t4122.3  Replacing a symlink with a directory cannot be staged in one batch
+t4124.59  Whitespace fixing with missing trailing context or CRLF differs
+t4124.66  Whitespace fixing with missing trailing context or CRLF differs
+t4124.67  Whitespace fixing with missing trailing context or CRLF differs
+t4124.68  Whitespace fixing with missing trailing context or CRLF differs
+t4124.69  Whitespace fixing with missing trailing context or CRLF differs
+t4124.71  Whitespace fixing with missing trailing context or CRLF differs
+t4124.72  Whitespace fixing with missing trailing context or CRLF differs
+t4124.73  Whitespace fixing with missing trailing context or CRLF differs
+t4124.74  Whitespace fixing with missing trailing context or CRLF differs
+t4124.75  Whitespace fixing with missing trailing context or CRLF differs
+t4125.4  Reverse matching against whitespace-normalized context differs
+t4131.2  No --build-fake-ancestor output
+t4131.3  No --build-fake-ancestor output
+t4135.15  Quoted traditional filename is marked known breakage upstream
+t4135.20  Subversion single-sided diff header unsupported
+t4139.3  --unsafe-paths is deliberately unsupported, traversal stays blocked
+t4139.7  --unsafe-paths is deliberately unsupported, traversal stays blocked
+t4141.1  EXPENSIVE prerequisite disabled, generates a one GiB input

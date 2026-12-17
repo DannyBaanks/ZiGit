@@ -579,5 +579,44 @@ for operation in repack gc; do
         done
     done
 done
+# F11. Prewrite both blobs so the probe covers worktree and index
+# publication only. Compare the complete repository before retrying.
+fixture="$ROOT/patch-index"
+git init -qb main "$fixture" && cd "$fixture" &&
+echo old >f && echo old >g && git add f g && git commit -qm base &&
+echo changed >f && echo next >g && git diff >p &&
+git hash-object -w f g >/dev/null && git restore f g || exit 2
+args=(apply --index p)
+cp -a "$fixture" "$fixture-probe" && cd "$fixture-probe" || exit 2
+trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
+mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+declare -A patch_seen=()
+for entry in "${calls[@]}"; do
+    call=${entry#*:}
+    patch_seen[$entry]=$(( ${patch_seen[$entry]:-0} + 1 ))
+    case "$call" in
+        *write*) errors=(ENOSPC EIO) ;;
+        rename*) errors=(EIO) ;;
+        *) continue ;;
+    esac
+    for fault in "${errors[@]}"; do
+        spec="$call:when=${patch_seen[$entry]}:error=$fault"
+        target="$fixture-$entry-$spec"
+        cp -a "$fixture" "$target" && cd "$target" || exit 2
+        if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" >"$ROOT/out" 2>"$ROOT/err" &&
+           grep -q '(INJECTED)' "$REF_TRACE" &&
+           diff -r "$fixture" . >"$ROOT/delta" &&
+           "$ZIGIT" "${args[@]}" &&
+           git apply -R --index --check p &&
+           git diff --exit-code && git fsck --strict >/dev/null 2>&1; then
+            echo "ok     apply-index/$spec"
+            ((pass+=1))
+        else
+            echo "FAIL   apply-index/$spec"
+            failed+=("apply-index/$spec")
+            ((fail+=1))
+        fi
+    done
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

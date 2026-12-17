@@ -59,3 +59,14 @@ t patch.cached-conflict exact "$patch_base"'
 sed -i "s/^6$/other/" f; git add f; $G apply --3way --cached p; echo $?; cat f; git ls-files -u'
 t patch.symlink exact "$patch_base"'
 mkdir dest; ln -s dest link; cp f dest; $G apply --directory=link p; echo $?; cat dest/f'
+t patch.ws-attr exact "$patch_base"'
+echo "f -whitespace" >.gitattributes; sed "s/changed/changed  /" p | $G apply --whitespace=error && cat -A f'
+t patch.ws-indent exact "$patch_base"'
+sed "s/changed/\tchanged/" p | $G -c core.whitespace=tab-in-indent,tabwidth=4 apply --whitespace=fix && cat -A f'
+t patch.three-add exact "$patch_base"'
+echo abc >new; git add new; git diff --cached >p; echo different >new; git add new
+$G apply -3 p; echo $?; cat new; git ls-files -s'
+t patch.symlink-new exact "$patch_base"'
+ln -s .git link; git add link; git diff --cached >p; git reset -q --hard
+mkdir link; echo evil >link/evil; git add link; git diff --cached >>p; git reset -q --hard
+$G apply --cached p; echo $?; git ls-files -s'
