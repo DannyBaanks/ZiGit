@@ -1,4 +1,5 @@
 const std = @import("std");
+const sm = @import("sub_diff.zig");
 const Ctx = @import("main.zig").Ctx;
 const diff = @import("diff.zig");
 const index = @import("index.zig");
@@ -58,6 +59,7 @@ const State = struct {
     hide_id: bool = false,
     delimiter: bool = false,
     ignore_missing: bool = false,
+    ignore_sub: ?sm.Ignore = null,
     work: Work = undefined,
     moves: rename.Options = .{},
 
@@ -71,6 +73,7 @@ const State = struct {
         o.lines.indent = refs.boolean(cfg.get("diff", "indentheuristic"), true);
         if (cfg.get("diff", "renamelimit")) |n| s.moves.limit = number(n) catch 1000;
         if (!eq(s.cmd, "diff")) return;
+        if (cfg.get("diff", "submodule")) |v| o.sub_format = std.meta.stringToEnum(sm.Format, v) orelse .short;
         const policy = cfg.get("diff", "renames");
         s.moves.mode = if (std.ascii.eqlIgnoreCase(policy orelse "", "copies")) .copy else if (refs.boolean(policy, true)) .rename else .off;
         if (cfg.get("diff", "context")) |n| o.lines.context = number(n) catch 3;
@@ -114,7 +117,15 @@ const State = struct {
                 try s.operands.append(s.ctx.gpa, arg);
                 continue;
             }
-            if (eq(arg, "--root")) {
+            if (eq(arg, "--submodule")) {
+                o.sub_format = .log;
+            } else if (value(arg, "--submodule=")) |v| {
+                o.sub_format = std.meta.stringToEnum(sm.Format, v) orelse return error.Usage;
+            } else if (eq(arg, "--ignore-submodules")) {
+                s.ignore_sub = .all;
+            } else if (value(arg, "--ignore-submodules=")) |v| {
+                s.ignore_sub = std.meta.stringToEnum(sm.Ignore, v) orelse return error.Usage;
+            } else if (eq(arg, "--root")) {
                 s.root = true;
             } else if (eq(arg, "--no-commit-id")) {
                 s.hide_id = true;
@@ -383,6 +394,7 @@ const State = struct {
             if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
         const prefix = if (cwd.len > root.len and std.mem.startsWith(u8, cwd, root) and cwd[root.len] == '/') cwd[root.len + 1 ..] else "";
         s.work = .{ .ctx = s.ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = cfg };
+        s.out.sub_state = &s.work;
         var revs: [2]Oid = undefined;
         var count: usize = 0;
         var path_mode = eq(s.cmd, "diff-files");
@@ -534,7 +546,14 @@ const State = struct {
             if (st == null or st.?.mode == 0o40000) {
                 if (st != null and e.stat.mode == 0o160000) {
                     var current = staged;
-                    current.oid = try @import("scale_gitlink.zig").head(&s.work, e.path) orelse e.oid;
+                    const ignore = try sm.mode(&s.work, e.path, s.ignore_sub, .untracked);
+                    if (ignore != .all) {
+                        if (try @import("scale_gitlink.zig").head(&s.work, e.path)) |id| {
+                            current.oid = id;
+                            current.working = !id.eql(e.oid);
+                            current.sub = try sm.inspect(&s.work, e.path, ignore, false);
+                        }
+                    }
                     try new.append(r.gpa, current);
                 } else if (s.ignore_missing) try new.append(r.gpa, staged);
                 continue;
@@ -571,6 +590,7 @@ const State = struct {
             };
             if (order != .gt) i += 1;
             if (order != .lt) j += 1;
+            if ((c.old.mode == 0o160000 or c.new.mode == 0o160000) and try sm.mode(&s.work, c.path(), s.ignore_sub, .untracked) == .all) continue;
             // Plumbing reports a tentative difference when the working file
             // changed relative to the index, even if it matches the tree.
             if (s.moves.mode == .harder or !c.same() or (c.new.working and !eq(s.cmd, "diff"))) try changes.append(s.ctx.gpa, c);

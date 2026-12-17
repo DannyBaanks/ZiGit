@@ -133,3 +133,27 @@ git -C d/x checkout -q HEAD~2 && $G submodule summary --files
 t sub-summary-add exact "$sub_source"'
 mv ../u src && git add src 2>/dev/null && $G submodule summary
 '
+t sub-status-dirty exact "$sub_fixture"'
+echo dirt >>d/x/f && touch d/x/new &&
+$G status && $G status -s && $G status --porcelain=v2 && $G status --ignore-submodules=dirty
+'
+t sub-status-untracked exact "$sub_fixture"'
+touch d/x/new && $G status --short && $G status --porcelain && $G status --porcelain=v2 &&
+$G status --ignore-submodules=untracked
+'
+t sub-status-summary exact "$sub_fixture"'
+git -C d/x commit -qm second --allow-empty && $G -c status.submoduleSummary=true status &&
+git add d/x && $G -c status.submoduleSummary=1 status
+'
+t sub-diff-dirty exact "$sub_fixture"'
+echo dirt >>d/x/f && touch d/x/new &&
+$G diff && $G diff --submodule=log && $G diff --ignore-submodules=dirty
+'
+t sub-diff-log exact "$sub_fixture"'
+git -C d/x commit -qm second --allow-empty && $G diff --submodule &&
+git add d/x && $G -c diff.submodule=log diff --cached && $G diff --cached --ignore-submodules=all
+'
+t sub-diff-inline exact "$sub_fixture"'
+echo next >>d/x/f && git -C d/x commit -qam second &&
+$G diff --submodule=diff && echo dirty >>d/x/f && $G diff --submodule=diff
+'
