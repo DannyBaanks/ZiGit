@@ -1,5 +1,6 @@
 const std = @import("std");
 const object = @import("object.zig");
+const worktree = @import("refs_worktree.zig");
 const config = @import("config.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -16,7 +17,14 @@ pub const Repo = struct {
     /// Directory that held the `.git` file, when the repository was found through one.
     gitfile_root: ?[]const u8 = null,
 
+    common: ?worktree.Common = null,
+
+    pub fn commonDir(repo: *const Repo) Dir {
+        return if (repo.common) |c| c.dir else repo.dir;
+    }
+
     pub fn deinit(repo: *Repo) void {
+        if (repo.common) |c| c.close(repo.io, repo.gpa);
         repo.dir.close(repo.io);
         repo.gpa.free(repo.path);
         if (repo.gitfile_root) |p| repo.gpa.free(p);
@@ -30,7 +38,7 @@ pub const Repo = struct {
 
     pub fn hasObject(repo: *const Repo, oid: *const Oid) bool {
         var buf: [80]u8 = undefined;
-        repo.dir.access(repo.io, repo.objectPath(oid, &buf), .{}) catch return false;
+        repo.commonDir().access(repo.io, repo.objectPath(oid, &buf), .{}) catch return false;
         return true;
     }
 
@@ -61,7 +69,7 @@ pub const Repo = struct {
     /// Writes `bytes` to a temporary file (mode 0444) and publishes it at `path`. Nothing is
     /// left behind on failure: the temporary file is unnamed (link) or deleted (rename).
     fn writeFileOnce(repo: *const Repo, path: []const u8, bytes: []const u8, how: enum { link, rename }) !void {
-        var af = try repo.dir.createFileAtomic(repo.io, path, .{
+        var af = try repo.commonDir().createFileAtomic(repo.io, path, .{
             .permissions = .fromMode(0o444),
             .make_path = true,
             .replace = how == .rename,
@@ -84,7 +92,7 @@ pub const Repo = struct {
 
     fn readCompressed(repo: *const Repo, oid: *const Oid) ReadError![]u8 {
         var buf: [80]u8 = undefined;
-        return repo.dir.readFileAlloc(repo.io, repo.objectPath(oid, &buf), repo.gpa, .unlimited) catch |err| switch (err) {
+        return repo.commonDir().readFileAlloc(repo.io, repo.objectPath(oid, &buf), repo.gpa, .unlimited) catch |err| switch (err) {
             error.FileNotFound => error.MissingObject,
             error.OutOfMemory => error.OutOfMemory,
             else => error.ReadFailed,
@@ -123,7 +131,7 @@ pub const Repo = struct {
 
         var sub_buf: [16]u8 = undefined;
         const sub = std.fmt.bufPrint(&sub_buf, "objects/{s}", .{name[0..2]}) catch unreachable;
-        var dir = repo.dir.openDir(repo.io, sub, .{ .iterate = true }) catch return error.NotFound;
+        var dir = repo.commonDir().openDir(repo.io, sub, .{ .iterate = true }) catch return error.NotFound;
         defer dir.close(repo.io);
 
         var found: ?Oid = null;
@@ -171,10 +179,14 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
 
     var dir = Dir.openDirAbsolute(io, git_dir, .{}) catch return error.NotARepository;
     errdefer dir.close(io);
-    if (!isGitDir(io, dir)) return error.NotARepository;
+    dir.access(io, "HEAD", .{}) catch return error.NotARepository;
+    const common = try worktree.openCommon(io, gpa, dir, git_dir);
+    errdefer if (common) |c| c.close(io, gpa);
+    const shared = if (common) |c| c.dir else dir;
+    if (!hasStore(io, shared)) return error.NotARepository;
 
-    const algo = try readFormat(io, gpa, dir, failure);
-    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root };
+    const algo = try readFormat(io, gpa, shared, failure);
+    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
 }
 
 pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {
@@ -231,6 +243,13 @@ fn readGitfile(io: Io, gpa: Allocator, base: []const u8, file: []const u8) OpenE
 
 fn isGitDir(io: Io, dir: Dir) bool {
     dir.access(io, "HEAD", .{}) catch return false;
+    // Defer validation of the shared store to open(), even when this
+    // worktree lives inside a different repository.
+    dir.access(io, "commondir", .{}) catch return hasStore(io, dir);
+    return true;
+}
+
+fn hasStore(io: Io, dir: Dir) bool {
     dir.access(io, "objects", .{}) catch return false;
     dir.access(io, "refs", .{}) catch return false;
     return true;
