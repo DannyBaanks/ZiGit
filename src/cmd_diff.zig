@@ -501,7 +501,15 @@ const State = struct {
         var new: List = .empty;
         for (s.work.idx.entries.items) |*e| {
             if (!s.selected(e.path, false)) continue;
-            if (e.stage != 0) return error.UnmergedIndex;
+            if (e.stage != 0) {
+                if (s.work.idx.find(e.path).? != e) continue;
+                s.different = true;
+                if (!s.quiet) try @import("merge_diff.zig").show(&s.work, s.out, e.path, s.cached);
+                if (base != null) for (old.items) |file| {
+                    if (eq(file.path, e.path)) try new.append(r.gpa, file);
+                };
+                continue;
+            }
             const staged = File{ .path = e.path, .mode = e.stat.mode, .oid = e.oid };
             const intent = e.flags & index.intent != 0;
             if (s.cached) {

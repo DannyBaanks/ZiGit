@@ -42,3 +42,13 @@ t merge.file-binary exact '
 t merge.file-objects exact '
     git init -q && merge_inputs && git add base ours theirs &&
     $G merge-file --object-id :ours :base :theirs'
+t merge.read exact '
+    merge_history && $G read-tree -m root master side &&
+    $G ls-files -u && $G diff && $G diff --cached'
+t merge.read-update exact '
+    merge_history && git checkout -q side && echo new >g && git add g &&
+    git commit -qm g && git checkout -q master &&
+    $G read-tree -mu root master side && cat f g && $G ls-files -s'
+t merge.combined exact '
+    merge_history && (git merge side >out || test $? = 1) &&
+    $G diff && $G diff --name-status && $G diff --cached --name-only'
