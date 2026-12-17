@@ -71,23 +71,31 @@ fn validMode(mode: u32) bool {
 /// Strict checks in the spirit of `git hash-object`'s fsck pass: canonical
 /// modes, safe names, strictly increasing order.
 pub fn validate(algo: object.Algo, data: []const u8) ParseError!void {
+    if (try issue(algo, data)) |id| return if (id == .duplicateEntries) error.DuplicateEntries else error.MalformedTree;
+}
+
+pub const Issue = enum { zeroPaddedFilemode, badFilemode, hasDot, hasDotdot, hasDotgit, fullPathname, duplicateEntries, treeNotSorted };
+
+pub fn issue(algo: object.Algo, data: []const u8) ParseError!?Issue {
     var it = iterate(algo, data);
     var prev: ?Entry = null;
     var rest_before = data;
     while (try it.next()) |e| {
         const mode_text = rest_before[0 .. std.mem.indexOfScalar(u8, rest_before, ' ') orelse unreachable];
-        if (mode_text[0] == '0') return error.MalformedTree;
-        if (!validMode(e.mode)) return error.MalformedTree;
-        if (std.mem.eql(u8, e.name, ".") or std.mem.eql(u8, e.name, "..") or std.ascii.eqlIgnoreCase(e.name, ".git"))
-            return error.MalformedTree;
-        if (std.mem.indexOfScalar(u8, e.name, '/') != null) return error.MalformedTree;
+        if (mode_text[0] == '0') return .zeroPaddedFilemode;
+        if (!validMode(e.mode)) return .badFilemode;
+        if (std.mem.eql(u8, e.name, ".")) return .hasDot;
+        if (std.mem.eql(u8, e.name, "..")) return .hasDotdot;
+        if (std.ascii.eqlIgnoreCase(e.name, ".git")) return .hasDotgit;
+        if (std.mem.indexOfScalar(u8, e.name, '/') != null) return .fullPathname;
         if (prev) |p| {
-            if (std.mem.eql(u8, p.name, e.name)) return error.DuplicateEntries;
-            if (entryOrder(p.name, p.isTree(), e.name, e.isTree()) != .lt) return error.MalformedTree;
+            if (std.mem.eql(u8, p.name, e.name)) return .duplicateEntries;
+            if (entryOrder(p.name, p.isTree(), e.name, e.isTree()) != .lt) return .treeNotSorted;
         }
         prev = e;
         rest_before = it.rest;
     }
+    return null;
 }
 
 /// One line per entry, as `git cat-file -p` and `git ls-tree` print it.

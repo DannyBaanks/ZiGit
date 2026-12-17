@@ -49,3 +49,27 @@ t maint.expire exact '
  git init -q && git commit -qm base --allow-empty && git commit -qm lost --allow-empty &&
  git reset -q HEAD^ && $G reflog expire --expire=never --expire-unreachable=now --all && git reflog
 '
+t maint.fsck exact '
+ git init -q && git commit -qm base --allow-empty && git repack -ad &&
+ echo orphan | git hash-object -w --stdin &&
+ $G fsck --strict && $G fsck --unreachable && $G fsck --no-dangling &&
+ $G fsck --lost-found && cat .git/lost-found/other/*
+'
+t maint.author exact '
+ git init -q && git commit --allow-empty -qm base &&
+ printf "tree %s\n\nmessage\n" "$(git rev-parse HEAD^{tree})" |
+ git hash-object --literally -t commit -w --stdin &&
+ $G fsck --connectivity-only && $G fsck
+'
+t maint.tree exact '
+ git init -q && git commit --allow-empty -qm base &&
+ id=$(echo a|git hash-object -w --stdin) &&
+ printf "100644 blob %s\ta\n100644 blob %s\ta\n" "$id" "$id" | git mktree &&
+ git config fsck.duplicateEntries warn && $G fsck --no-dangling &&
+ git config fsck.duplicateEntries error && $G fsck --strict
+'
+t maint.missing exact '
+ git init -q && echo a>f && git add f && git commit -qm root &&
+ id=$(git rev-parse HEAD:f) && mv .git/objects/${id:0:2}/${id:2} out &&
+ $G fsck --name-objects
+'

@@ -17,6 +17,9 @@ pub const Node = struct {
     live: bool = false,
     referenced: bool = false,
     kind: ?o.Kind = null,
+    expected: ?o.Kind = null,
+    label: Str = "",
+    parent: ?Id = null,
 };
 const Archive = struct { base: Str, rows: []pi.Row };
 pub const Graph = struct {
@@ -87,15 +90,24 @@ pub const Graph = struct {
         const head = try store.follow("HEAD");
         if (head.value.oid) |id| {
             try g.mark(id);
+            (try g.node(id)).label = head.name;
             g.has_refs = true;
         } else if (prefix.len == 0) g.unborn = head.name;
         for (try store.list()) |ref| {
-            try g.mark(ref.value.oid orelse return error.BadRef);
+            const id = ref.value.oid orelse return error.BadRef;
+            try g.mark(id);
+            const n = try g.node(id);
+            if (n.label.len == 0) n.label = ref.name;
             g.has_refs = true;
         }
         if (try g.read(g.fmt("{s}index", .{prefix}))) |data| {
             const idx = try index.Index.decode(r.gpa, r.algo, data, g.c.err);
-            for (idx.entries.items) |e| if (e.stat.mode != 0o160000) try g.mark(e.oid);
+            for (idx.entries.items) |e| if (e.stat.mode != 0o160000) {
+                try g.mark(e.oid);
+                const n = try g.node(e.oid);
+                n.label = g.fmt(":{s}", .{e.path});
+                n.expected = .blob;
+            };
             if (idx.cache) |t| try g.cacheTree(t);
         }
         if (!logs) return;
@@ -131,26 +143,33 @@ pub const Graph = struct {
             try g.rootsAt(dir, g.fmt("worktrees/{s}/", .{f.name}), logs);
         }
     }
-    fn edge(g: *Graph, id: Id, live: bool) !void {
-        (try g.node(id)).referenced = true;
+    fn edge(g: *Graph, id: Id, live: bool, parent: Id, kind: ?o.Kind, suffix: Str) !void {
+        const n = try g.node(id);
+        n.referenced = true;
+        if (live and !n.live) {
+            n.expected = kind;
+            n.parent = parent;
+            const label = g.nodes.get(parent).?.label;
+            if (label.len > 0) n.label = g.fmt("{s}{s}", .{ label, suffix });
+        }
         if (live) try g.mark(id);
     }
-    pub fn edges(g: *Graph, obj: o.Object, live: bool) !void {
+    pub fn edges(g: *Graph, parent: Id, obj: o.Object, live: bool) !void {
         switch (obj.kind) {
             .blob => {},
             .tree => {
                 var it = @import("tree.zig").iterate(g.r.algo, obj.data);
-                while (try it.next()) |e| if (e.mode != 0o160000) try g.edge(e.oid, live);
+                while (try it.next()) |e| if (e.mode != 0o160000) try g.edge(e.oid, live, parent, if (e.isTree()) .tree else .blob, if (e.isTree()) g.fmt("{s}/", .{e.name}) else e.name);
             },
             .commit, .tag => {
                 var lines = std.mem.splitScalar(u8, obj.data, '\n');
                 const key: Str = if (obj.kind == .commit) "tree " else "object ";
                 const first = lines.next().?;
                 if (!starts(first, key)) return error.BadHeader;
-                try g.edge(try Id.parseHex(g.r.algo, first[key.len..]), live);
+                try g.edge(try Id.parseHex(g.r.algo, first[key.len..]), live, parent, if (obj.kind == .commit) .tree else null, if (obj.kind == .commit) ":" else "^{}");
                 if (obj.kind == .commit) while (lines.next()) |line| {
                     if (!starts(line, "parent ")) break;
-                    try g.edge(try Id.parseHex(g.r.algo, line[7..]), live);
+                    try g.edge(try Id.parseHex(g.r.algo, line[7..]), live, parent, .commit, "^");
                 };
             },
         }
@@ -159,7 +178,7 @@ pub const Graph = struct {
         var i: usize = 0;
         while (i < g.queue.items.len) : (i += 1) {
             const id = g.queue.items[i];
-            try g.edges(try g.r.readObject(&id), true);
+            try g.edges(id, try g.r.readObject(&id), true);
         }
     }
 };
