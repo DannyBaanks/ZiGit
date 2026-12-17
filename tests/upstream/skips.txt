@@ -1466,13 +1466,14 @@ t6402.28  Rename pairs with obstructed directories require alternate worktree na
 t6402.42  Extended rename conflict markers need path-specific labels.
 t6402.43  Extended rename conflict markers need path-specific labels.
 t6402.45  Rename/delete resolution is incomplete when the source vanishes.
+t7603.3  Pull with multiple remote refspecs requires transport support.
+t7603.8  Conflicted octopus merges stop before worktree publication.
+t7603.9  Requires the unresolved octopus state from case 8.
 t7600.10  Squash with autostash is unsupported.
 t7600.11  Conflict messages lack commit.cleanup scissors.
 t7600.12  Conflict messages lack commit.cleanup scissors.
-t7600.13  Octopus merge with several independent heads is unsupported.
-t7600.18  Octopus merge with several independent heads is unsupported.
-t7600.23  Octopus merge with several independent heads is unsupported.
-t7600.47  Only the ort strategy is supported, not resolve.
+t7600.18  Octopus with --no-commit is unsupported.
+t7600.23  Octopus with --squash is unsupported.
 t7600.49  Autostash creation and restoration during merges are unsupported.
 t7600.50  Autostash creation and restoration during merges are unsupported.
 t7600.51  Autostash creation and restoration during merges are unsupported.

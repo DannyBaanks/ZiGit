@@ -74,3 +74,27 @@ t merge2.range-changes exact 'rr_series && $G range-diff v1...v2'
 t merge2.range-stat exact 'rr_series && $G range-diff --stat v1...v2'
 t merge2.range-format exact 'merge_history && $G format-patch --stdout --range-diff=side -v2 root'
 t merge2.range-cover exact 'rr_series && $G format-patch --stdout --cover-letter --range-diff=master..v1 master..v2'
+t merge2.ours exact 'merge_history && $G merge -s ours side && merge_check'
+t merge2.ours-ff exact 'merge_history && git reset -q --hard root &&
+    $G merge --strategy=ours side && merge_check'
+t merge2.resolve-strategy exact 'merge_clean && $G merge -s resolve side && merge_check'
+t merge2.into exact 'merge_clean && $G merge --into-name=release side && merge_check'
+rr_octopus() {
+    merge_clean && git checkout -qb extra root && echo extra >h &&
+    git add h && git commit -qm extra && git checkout -q master
+}
+t merge2.octopus exact 'rr_octopus && $G merge side extra && merge_check'
+t merge2.octopus-ff exact 'rr_octopus && git reset -q --hard root &&
+    $G merge -s octopus side extra && merge_check'
+t merge2.octopus-reduce exact 'rr_octopus && $G merge root side extra side &&
+    git log -1 --format=raw && git ls-files -s'
+t merge2.helper-ours exact 'merge_history && $G merge-ours root -- HEAD side &&
+    echo dirty >f && git add f && $G merge-ours root -- HEAD side'
+rr_subtree() {
+    merge_history && git reset -q --hard root && mkdir dir &&
+    git mv f dir/f && git commit -qm structure
+}
+t merge2.subtree exact 'rr_subtree && $G merge -s subtree side &&
+    git log -1 --format=raw && git ls-files -s && cat dir/f'
+t merge2.subtree-path exact 'rr_subtree && $G merge -X subtree=dir side &&
+    git log -1 --format=raw && git ls-files -s && cat dir/f'

@@ -102,10 +102,13 @@ fn merge(s: *State, args: Args) !void {
     var shortlog = refs.boolean(s.cfg.get("merge", "log"), false);
     var i: usize = 0;
     if (args.len == 1 and (eq(args[0], "--abort") or eq(args[0], "--continue"))) return resumeMerge(s, eq(args[0], "--abort"));
+    const strategies = @import("merge2_strategy.zig");
+    var strategy: strategies.Options = .{};
     var rr_auto: ?bool = null;
     while (i < opts.items.len) : (i += 1) {
         const arg = opts.items[i];
         if (@import("merge2.zig").option(arg, &rr_auto)) continue;
+        if (try strategy.parse(s, opts.items, &i)) continue;
         if (eq(arg, "--ff-only")) {
             ff = .only;
             continue;
@@ -147,11 +150,11 @@ fn merge(s: *State, args: Args) !void {
             unrelated = true;
             continue;
         }
-        if (eq(arg, "--no-edit") or eq(arg, "--strategy=ort") or eq(arg, "--")) continue;
-        if (eq(arg, "-m") or eq(arg, "-s") or eq(arg, "--strategy")) {
+        if (eq(arg, "--no-edit") or eq(arg, "--")) continue;
+        if (eq(arg, "-m")) {
             i += 1;
             if (i >= opts.items.len) return s.usage("merge");
-            if (eq(arg, "-m")) msg = opts.items[i] else if (!eq(opts.items[i], "ort")) return s.fatal("Only the ort strategy is supported", .{});
+            msg = opts.items[i];
         } else if (std.mem.startsWith(u8, arg, "-")) return s.usage("merge") else try names.append(a, arg);
     }
     if (names.items.len == 0) return s.fatal("No remote for the current branch.", .{});
@@ -179,11 +182,14 @@ fn merge(s: *State, args: Args) !void {
         var tips: std.ArrayList(Oid) = .empty;
         try tips.append(a, head);
         for (names.items) |name| try tips.append(a, try base.resolve(s.repo, name));
-        var found = false;
-        for (try base.bases(s.repo, tips.items, .independent)) |tip| {
+        const independent = try base.bases(s.repo, tips.items, .independent);
+        if (independent.len > 1 + @as(usize, @intFromBool(independent[0].eql(head)))) {
+            if (!commit or squash or ff == .only or shortlog) return s.fatal("Unsupported multi-head merge options", .{});
+            const multi = strategies.Multi{ .options = strategy, .msg = msg, .quiet = quiet, .stats = stats, .no_ff = ff == .no };
+            return multi.merge(&b, tips.items, names.items, independent);
+        }
+        for (independent) |tip| {
             if (tip.eql(head)) continue;
-            if (found) return s.fatal("Octopus merges are unsupported", .{});
-            found = true;
             side = tip;
             for (names.items, tips.items[1..]) |name, id| if (id.eql(tip)) {
                 target = name;
@@ -201,7 +207,8 @@ fn merge(s: *State, args: Args) !void {
         if (!quiet) try w.writeAll("Already up to date.\n");
         return;
     }
-    const fast = ff != .no and common.len > 0 and common[0].eql(head);
+    const method = strategy.strategy orelse .ort;
+    const fast = method != .ours and method != .subtree and ff != .no and common.len > 0 and common[0].eql(head);
     if (!fast and ff == .only) {
         try b.finish("", &.{});
         if (refs.boolean(s.cfg.get("advice", "diverging"), true)) try s.ctx.err.writeAll(diverging_hint);
@@ -211,13 +218,13 @@ fn merge(s: *State, args: Args) !void {
     const theirs = try m.tree(s, side);
     if (!fast and !try m.equal(s, s.idx, ours)) return s.fatal("Your index contains uncommitted changes.", .{});
     var id = side;
-    const action: Str = if (fast) "Fast-forward" else "Merge made by the 'ort' strategy.";
+    var action: Str = if (fast) "Fast-forward" else "Merge made by the 'ort' strategy.";
     if (fast) {
         if (!quiet) try w.print("Updating {s}..{s}\n", .{ branch.short(s, head), branch.short(s, side) });
         try m.fastForward(&b, ours, theirs);
         if (!quiet) try w.writeAll("Fast-forward\n");
     } else {
-        const cur = try branch.current(s) orelse "HEAD";
+        const cur = strategy.into orelse try branch.current(s) orelse "HEAD";
         const title = if (msg) |v| v else blk: {
             const ref = store.lookup(target);
             const kind: Str = if (ref == null) "commit" else if (std.mem.startsWith(u8, ref.?.name, "refs/tags/")) "tag" else "branch";
@@ -236,9 +243,9 @@ fn merge(s: *State, args: Args) !void {
             for (try walker.walk(.{ .merges = false, .limit = 20 })) |rec| try out.writer.print("  {s}\n", .{(try log.Message.parse(a, rec.message)).subject});
             message = out.written();
         }
-        const merged = try m.apply(&b, try m.tree(s, if (common.len == 0) null else common[0]), ours, theirs, .{ "HEAD", if (common.len == 0) "empty tree" else branch.short(s, common[0]), target });
+        const merged = try strategies.apply(&b, strategy, try m.tree(s, if (common.len == 0) null else common[0]), ours, theirs, .{ "HEAD", if (common.len == 0) "empty tree" else branch.short(s, common[0]), target }, &action);
         if (merged.paths.len != 0 or !commit or squash) {
-            try b.state("AUTO_MERGE", fmt(s, "{s}\n", .{m.hex(s, merged.auto)}));
+            if (method == .ort) try b.state("AUTO_MERGE", fmt(s, "{s}\n", .{m.hex(s, merged.auto)}));
             if (!squash) {
                 try b.state("MERGE_HEAD", fmt(s, "{s}\n", .{m.hex(s, side)}));
                 try b.state("MERGE_MODE", if (ff == .no) "no-ff" else "");

@@ -21,3 +21,13 @@ pub fn run(ctx: *@import("main.zig").Ctx, args: []const [:0]const u8) !void {
     try rr.run(&s, "", &.{}, auto);
 }
 pub const rangeDiff = @import("merge2_range.zig").run;
+
+// The standalone strategy checks the index only. The caller writes HEAD.
+pub fn ours(ctx: *@import("main.zig").Ctx) !void {
+    var repo = ctx.openRepo();
+    var s = try @import("cmd_index.zig").initState(ctx, &repo, try std.process.currentPathAlloc(ctx.io, ctx.gpa));
+    var b = try @import("merge_store.zig").Batch.begin(&s);
+    defer b.deinit();
+    const m = @import("merge.zig");
+    if (!try m.equal(&s, s.idx, try m.tree(&s, try @import("merge_base.zig").resolve(&repo, "HEAD")))) return error.Dirty;
+}
