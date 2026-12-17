@@ -1,0 +1,8 @@
+.{
+    .name = .zigit,
+    .version = "0.0.1",
+    .fingerprint = 0x9da10f94d690f34e,
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

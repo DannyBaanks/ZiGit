@@ -1,0 +1,485 @@
+const std = @import("std");
+const object = @import("object.zig");
+const repo_mod = @import("repo.zig");
+const tree = @import("tree.zig");
+const commit = @import("commit.zig");
+const config = @import("config.zig");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+const Repo = repo_mod.Repo;
+const Oid = object.Oid;
+
+pub const version = "0.0.1";
+
+const Ctx = struct {
+    io: Io,
+    gpa: Allocator,
+    env: *const std.process.Environ.Map,
+    out: *Io.Writer,
+    err: *Io.Writer,
+
+    fn exit(ctx: *Ctx, code: u8) noreturn {
+        ctx.out.flush() catch {};
+        ctx.err.flush() catch {};
+        std.process.exit(code);
+    }
+
+    fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
+        ctx.out.flush() catch {};
+        ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
+        ctx.exit(128);
+    }
+
+    fn usage(ctx: *Ctx, text: []const u8) noreturn {
+        ctx.out.flush() catch {};
+        ctx.err.print("usage: {s}\n", .{text}) catch {};
+        ctx.exit(129);
+    }
+
+    fn openRepo(ctx: *Ctx) Repo {
+        var failure: repo_mod.OpenFailure = .{};
+        return repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch |err| switch (err) {
+            error.NotARepository => ctx.die("not a git repository (or any of the parent directories): .git", .{}),
+            error.UnsupportedVersion => ctx.die("unsupported repository format version", .{}),
+            error.UnknownExtension => ctx.die("unknown repository extension found:\n\t{s}", .{failure.detail}),
+            error.UnknownObjectFormat => ctx.die("invalid value for 'extensions.objectformat': '{s}'", .{failure.detail}),
+            error.OutOfMemory => ctx.die("out of memory", .{}),
+        };
+    }
+
+    fn readStdin(ctx: *Ctx) []u8 {
+        var buf: [4096]u8 = undefined;
+        var r = Io.File.stdin().readerStreaming(ctx.io, &buf);
+        return r.interface.allocRemaining(ctx.gpa, .unlimited) catch |e| ctx.die("could not read from stdin: {t}", .{e});
+    }
+};
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const arena = init.arena.allocator();
+    var out_buf: [8192]u8 = undefined;
+    var out_w = Io.File.stdout().writerStreaming(io, &out_buf);
+    var err_buf: [1024]u8 = undefined;
+    var err_w = Io.File.stderr().writerStreaming(io, &err_buf);
+    var ctx: Ctx = .{ .io = io, .gpa = arena, .env = init.environ_map, .out = &out_w.interface, .err = &err_w.interface };
+
+    const argv = try init.minimal.args.toSlice(arena);
+    if (argv.len < 2) ctx.usage("zigit <command> [<args>]");
+    const cmd = argv[1];
+    const args = argv[2..];
+
+    if (std.mem.eql(u8, cmd, "init")) {
+        cmdInit(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "hash-object")) {
+        cmdHashObject(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "cat-file")) {
+        cmdCatFile(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "mktree")) {
+        cmdMktree(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "commit-tree")) {
+        cmdCommitTree(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
+        try ctx.out.print("zigit version {s}\n", .{version});
+    } else {
+        ctx.die("'{s}' is not a zigit command", .{cmd});
+    }
+    ctx.exit(0);
+}
+
+// ---------------------------------------------------------------- init
+
+const description = "Unnamed repository; edit this file 'description' to name the repository.\n";
+
+fn cmdInit(ctx: *Ctx, args: []const [:0]const u8) void {
+    var quiet = false;
+    var bare = false;
+    var format: ?object.Algo = null;
+    var branch: []const u8 = "master";
+    var target: ?[]const u8 = null;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (std.mem.eql(u8, a, "-q") or std.mem.eql(u8, a, "--quiet")) {
+            quiet = true;
+        } else if (std.mem.eql(u8, a, "--bare")) {
+            bare = true;
+        } else if (std.mem.startsWith(u8, a, "--object-format=")) {
+            format = parseFormat(ctx, a["--object-format=".len..]);
+        } else if (std.mem.eql(u8, a, "--object-format")) {
+            i += 1;
+            if (i == args.len) ctx.usage("zigit init [--object-format=<format>]");
+            format = parseFormat(ctx, args[i]);
+        } else if (std.mem.startsWith(u8, a, "--initial-branch=")) {
+            branch = a["--initial-branch=".len..];
+        } else if (std.mem.eql(u8, a, "-b") or std.mem.eql(u8, a, "--initial-branch")) {
+            i += 1;
+            if (i == args.len) ctx.usage("zigit init [-b <branch-name>]");
+            branch = args[i];
+        } else if (a.len > 1 and a[0] == '-') {
+            ctx.usage("zigit init [-q | --quiet] [--bare] [--object-format=<format>] [-b <branch-name>] [<directory>]");
+        } else if (target == null) {
+            target = a;
+        } else {
+            ctx.usage("zigit init [<directory>]");
+        }
+    }
+
+    const io = ctx.io;
+    const cwd = Io.Dir.cwd();
+    if (target) |t| cwd.createDirPath(io, t) catch |e| ctx.die("cannot mkdir {s}: {t}", .{ t, e });
+    const work = cwd.realPathFileAlloc(io, target orelse ".", ctx.gpa) catch |e| ctx.die("cannot resolve {s}: {t}", .{ target orelse ".", e });
+    const git_path = if (bare) work else std.fs.path.join(ctx.gpa, &.{ work, ".git" }) catch ctx.die("out of memory", .{});
+    cwd.createDirPath(io, git_path) catch |e| ctx.die("cannot mkdir {s}: {t}", .{ git_path, e });
+    var gd = Io.Dir.openDirAbsolute(io, git_path, .{}) catch |e| ctx.die("cannot open {s}: {t}", .{ git_path, e });
+    defer gd.close(io);
+
+    const reinit = if (gd.access(io, "HEAD", .{})) true else |_| false;
+    if (reinit) {
+        if (format) |want| {
+            var failure: repo_mod.OpenFailure = .{};
+            var env = std.process.Environ.Map.init(ctx.gpa);
+            env.put("GIT_DIR", git_path) catch ctx.die("out of memory", .{});
+            var existing = repo_mod.open(io, ctx.gpa, &env, &failure) catch ctx.die("unable to read existing repository at {s}", .{git_path});
+            defer existing.deinit();
+            if (existing.algo != want) ctx.die("attempt to reinitialize repository with different hash", .{});
+        }
+    } else {
+        const algo = format orelse .sha1;
+        const dirs = [_][]const u8{ "branches", "hooks", "info", "objects/info", "objects/pack", "refs/heads", "refs/tags" };
+        for (dirs) |d| gd.createDirPath(io, d) catch |e| ctx.die("cannot mkdir {s}: {t}", .{ d, e });
+
+        var head_buf: [512]u8 = undefined;
+        const head = std.fmt.bufPrint(&head_buf, "ref: refs/heads/{s}\n", .{branch}) catch ctx.die("invalid initial branch name: '{s}'", .{branch});
+        var cfg: Io.Writer.Allocating = .init(ctx.gpa);
+        const w = &cfg.writer;
+        w.print("[core]\n\trepositoryformatversion = {d}\n\tfilemode = true\n\tbare = {}\n", .{ @intFromBool(algo == .sha256), bare }) catch ctx.die("out of memory", .{});
+        if (!bare) w.writeAll("\tlogallrefupdates = true\n") catch ctx.die("out of memory", .{});
+        if (algo == .sha256) w.writeAll("[extensions]\n\tobjectformat = sha256\n") catch ctx.die("out of memory", .{});
+
+        writeNew(ctx, gd, "description", description);
+        writeNew(ctx, gd, "config", cfg.written());
+        writeNew(ctx, gd, "HEAD", head);
+    }
+
+    if (!quiet) {
+        const verb = if (reinit) "Reinitialized existing" else "Initialized empty";
+        ctx.out.print("{s} Git repository in {s}/\n", .{ verb, git_path }) catch {};
+    }
+}
+
+fn parseFormat(ctx: *Ctx, name: []const u8) object.Algo {
+    return std.meta.stringToEnum(object.Algo, name) orelse ctx.die("unknown hash algorithm '{s}'", .{name});
+}
+
+fn writeNew(ctx: *Ctx, dir: Io.Dir, name: []const u8, data: []const u8) void {
+    var af = dir.createFileAtomic(ctx.io, name, .{ .replace = true }) catch |e| ctx.die("cannot create {s}: {t}", .{ name, e });
+    defer af.deinit(ctx.io);
+    var w = af.file.writer(ctx.io, &.{});
+    w.interface.writeAll(data) catch |e| ctx.die("cannot write {s}: {t}", .{ name, e });
+    af.replace(ctx.io) catch |e| ctx.die("cannot write {s}: {t}", .{ name, e });
+}
+
+// ---------------------------------------------------------------- hash-object
+
+fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
+    var kind: object.Kind = .blob;
+    var write = false;
+    var from_stdin = false;
+    var literally = false;
+    var files: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (std.mem.eql(u8, a, "-w")) {
+            write = true;
+        } else if (std.mem.eql(u8, a, "--stdin")) {
+            from_stdin = true;
+        } else if (std.mem.eql(u8, a, "--literally")) {
+            literally = true;
+        } else if (std.mem.eql(u8, a, "-t")) {
+            i += 1;
+            if (i == args.len) ctx.usage("zigit hash-object [-t <type>] [-w] [--stdin] <file>...");
+            kind = object.Kind.parse(args[i]) orelse ctx.die("invalid object type \"{s}\"", .{args[i]});
+        } else if (std.mem.eql(u8, a, "--")) {
+            for (args[i + 1 ..]) |f| files.append(ctx.gpa, f) catch ctx.die("out of memory", .{});
+            break;
+        } else if (a.len > 1 and a[0] == '-') {
+            ctx.usage("zigit hash-object [-t <type>] [-w] [--stdin] [--literally] [--] <file>...");
+        } else {
+            files.append(ctx.gpa, a) catch ctx.die("out of memory", .{});
+        }
+    }
+
+    var repo: ?Repo = if (write) ctx.openRepo() else blk: {
+        var failure: repo_mod.OpenFailure = .{};
+        break :blk repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch null;
+    };
+    const algo: object.Algo = if (repo) |r| r.algo else .sha1;
+
+    if (from_stdin) hashOne(ctx, if (repo) |*r| r else null, algo, kind, write, literally, ctx.readStdin());
+    for (files.items) |f| {
+        const data = Io.Dir.cwd().readFileAlloc(ctx.io, f, ctx.gpa, .unlimited) catch |e| switch (e) {
+            error.FileNotFound => ctx.die("could not open '{s}' for reading: No such file or directory", .{f}),
+            else => ctx.die("could not open '{s}' for reading: {t}", .{ f, e }),
+        };
+        hashOne(ctx, if (repo) |*r| r else null, algo, kind, write, literally, data);
+    }
+}
+
+fn hashOne(ctx: *Ctx, repo: ?*Repo, algo: object.Algo, kind: object.Kind, write: bool, literally: bool, data: []const u8) void {
+    if (!literally) checkFormat(ctx, algo, kind, data);
+    const oid = if (write)
+        repo.?.writeObject(kind, data) catch |e| ctx.die("unable to write object: {t}", .{e})
+    else
+        object.hash(algo, kind, data);
+    var hex: [64]u8 = undefined;
+    ctx.out.print("{s}\n", .{oid.hex(&hex)}) catch {};
+}
+
+fn checkFormat(ctx: *Ctx, algo: object.Algo, kind: object.Kind, data: []const u8) void {
+    const ok = switch (kind) {
+        .blob => true,
+        .tree => if (tree.validate(algo, data)) true else |_| false,
+        .commit => if (commit.validateCommit(algo, data)) true else |_| false,
+        .tag => if (commit.validateTag(algo, data)) true else |_| false,
+    };
+    if (!ok) {
+        ctx.err.print("error: object fails fsck: malformed {t}\n", .{kind}) catch {};
+        ctx.die("refusing to create malformed object", .{});
+    }
+}
+
+// ---------------------------------------------------------------- cat-file
+
+const cat_usage = "zigit cat-file <type> <object>\n   or: zigit cat-file (-e | -p | -t | -s) <object>";
+
+fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
+    if (args.len != 2) {
+        if (args.len == 1 and args[0].len == 2 and args[0][0] == '-')
+            ctx.err.print("fatal: <object> required with '{s}'\n\n", .{args[0]}) catch {};
+        ctx.usage(cat_usage);
+    }
+    const opt = args[0];
+    const name = args[1];
+    var repo = ctx.openRepo();
+    defer repo.deinit();
+
+    if (opt.len == 2 and opt[0] == '-') switch (opt[1]) {
+        't', 's', 'e', 'p' => {},
+        else => ctx.usage(cat_usage),
+    } else if (object.Kind.parse(opt) == null) {
+        ctx.die("invalid object type \"{s}\"", .{opt});
+    }
+
+    const oid = repo.resolve(name) catch |e| switch (e) {
+        error.Ambiguous => {
+            ctx.err.print("error: short object ID {s} is ambiguous\n", .{name}) catch {};
+            ctx.die("Not a valid object name {s}", .{name});
+        },
+        else => ctx.die("Not a valid object name {s}", .{name}),
+    };
+
+    const obj = repo.readObject(&oid) catch |e| {
+        var hex: [64]u8 = undefined;
+        switch (e) {
+            error.MissingObject => {
+                if (opt[0] != '-') ctx.die("git cat-file {s}: bad file", .{name});
+                switch (opt[1]) {
+                    'e' => ctx.exit(1),
+                    'p' => ctx.die("Not a valid object name {s}", .{name}),
+                    else => ctx.die("git cat-file: could not get object info", .{}),
+                }
+            },
+            error.HashMismatch => ctx.die("hash mismatch {s}", .{oid.hex(&hex)}),
+            else => {
+                ctx.err.print("error: unable to unpack {s} header: {t}\n", .{ oid.hex(&hex), e }) catch {};
+                ctx.die("git cat-file: could not get object info", .{});
+            },
+        }
+    };
+
+    if (opt[0] != '-') {
+        const want = object.Kind.parse(opt).?;
+        const peeled = peel(ctx, &repo, obj, want) orelse ctx.die("git cat-file {s}: bad file", .{name});
+        ctx.out.writeAll(peeled.data) catch {};
+        return;
+    }
+    switch (opt[1]) {
+        't' => ctx.out.print("{t}\n", .{obj.kind}) catch {},
+        's' => ctx.out.print("{d}\n", .{obj.data.len}) catch {},
+        'e' => {},
+        'p' => switch (obj.kind) {
+            .tree => tree.print(ctx.out, repo.algo, obj.data) catch |e| ctx.die("corrupt tree {s}: {t}", .{ name, e }),
+            else => ctx.out.writeAll(obj.data) catch {},
+        },
+        else => unreachable,
+    }
+}
+
+/// Follows tag -> object and commit -> tree until `want` is reached.
+fn peel(ctx: *Ctx, repo: *Repo, start: object.Object, want: object.Kind) ?object.Object {
+    var obj = start;
+    var depth: usize = 0;
+    while (obj.kind != want) : (depth += 1) {
+        if (depth > 64) return null;
+        const key: []const u8 = switch (obj.kind) {
+            .tag => "object ",
+            .commit => if (want == .tree) "tree " else return null,
+            else => return null,
+        };
+        if (!std.mem.startsWith(u8, obj.data, key)) return null;
+        const hex = obj.data[key.len..][0..@min(obj.data.len - key.len, repo.algo.hexLen())];
+        const next = Oid.parseHex(repo.algo, hex) catch return null;
+        obj = repo.readObject(&next) catch |e| ctx.die("unable to read {s}: {t}", .{ hex, e });
+    }
+    return obj;
+}
+
+// ---------------------------------------------------------------- mktree
+
+fn cmdMktree(ctx: *Ctx, args: []const [:0]const u8) void {
+    var allow_missing = false;
+    for (args) |a| {
+        if (std.mem.eql(u8, a, "--missing")) allow_missing = true else ctx.usage("zigit mktree [--missing]");
+    }
+    var repo = ctx.openRepo();
+    defer repo.deinit();
+
+    var entries: std.ArrayList(tree.Entry) = .empty;
+    var lines = std.mem.splitScalar(u8, ctx.readStdin(), '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        const tab = std.mem.indexOfScalar(u8, line, '\t') orelse ctx.die("input format error: {s}", .{line});
+        var fields = std.mem.splitScalar(u8, line[0..tab], ' ');
+        const mode_s = fields.next() orelse ctx.die("input format error: {s}", .{line});
+        const kind_s = fields.next() orelse ctx.die("input format error: {s}", .{line});
+        const oid_s = fields.next() orelse ctx.die("input format error: {s}", .{line});
+        if (fields.next() != null) ctx.die("input format error: {s}", .{line});
+        const path = line[tab + 1 ..];
+        if (std.mem.indexOfScalar(u8, path, '/') != null) ctx.die("path {s} contains slash", .{path});
+
+        const mode = std.fmt.parseInt(u32, mode_s, 8) catch ctx.die("input format error: {s}", .{line});
+        const oid = Oid.parseHex(repo.algo, oid_s) catch ctx.die("input format error: {s}", .{line});
+        const e: tree.Entry = .{ .mode = mode, .name = path, .oid = oid };
+        const mode_kind = e.kindName();
+        const kind = object.Kind.parse(kind_s) orelse ctx.die("invalid object type \"{s}\"", .{kind_s});
+        if (!std.mem.eql(u8, mode_kind, @tagName(kind)))
+            ctx.die("object type ({s}) doesn't match mode type ({s})", .{ kind_s, mode_kind });
+
+        if (kind != .commit and !allow_missing) {
+            const obj = repo.readObject(&oid) catch ctx.die("entry '{s}' object {s} is unavailable", .{ path, oid_s });
+            if (obj.kind != kind)
+                ctx.die("entry '{s}' object {s} is a {t} but specified type was ({s})", .{ path, oid_s, obj.kind, kind_s });
+        }
+        entries.append(ctx.gpa, e) catch ctx.die("out of memory", .{});
+    }
+
+    const data = tree.build(ctx.gpa, entries.items) catch ctx.die("out of memory", .{});
+    const oid = repo.writeObject(.tree, data) catch |e| ctx.die("unable to write tree: {t}", .{e});
+    var hex: [64]u8 = undefined;
+    ctx.out.print("{s}\n", .{oid.hex(&hex)}) catch {};
+}
+
+// ---------------------------------------------------------------- commit-tree
+
+fn cmdCommitTree(ctx: *Ctx, args: []const [:0]const u8) void {
+    var repo = ctx.openRepo();
+    defer repo.deinit();
+
+    var tree_name: ?[]const u8 = null;
+    var parents: std.ArrayList(Oid) = .empty;
+    var message: std.ArrayList(u8) = .empty;
+    var have_message = false;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = args[i];
+        if (std.mem.eql(u8, a, "-p") or std.mem.eql(u8, a, "-m") or std.mem.eql(u8, a, "-F")) {
+            i += 1;
+            if (i == args.len) ctx.die("option '{s}' requires a value", .{a});
+            const v = args[i];
+            switch (a[1]) {
+                'p' => {
+                    const p = resolveKind(ctx, &repo, v, .commit);
+                    const dup = for (parents.items) |q| {
+                        if (q.eql(p)) break true;
+                    } else false;
+                    if (dup) {
+                        ctx.err.print("error: duplicate parent {s} ignored\n", .{v}) catch {};
+                    } else parents.append(ctx.gpa, p) catch ctx.die("out of memory", .{});
+                },
+                'm' => {
+                    if (message.items.len > 0) message.append(ctx.gpa, '\n') catch ctx.die("out of memory", .{});
+                    message.appendSlice(ctx.gpa, v) catch ctx.die("out of memory", .{});
+                    completeLine(ctx, &message);
+                    have_message = true;
+                },
+                'F' => {
+                    if (message.items.len > 0) message.append(ctx.gpa, '\n') catch ctx.die("out of memory", .{});
+                    const text = if (std.mem.eql(u8, v, "-")) ctx.readStdin() else Io.Dir.cwd().readFileAlloc(ctx.io, v, ctx.gpa, .unlimited) catch |e| ctx.die("could not read log file '{s}': {t}", .{ v, e });
+                    message.appendSlice(ctx.gpa, text) catch ctx.die("out of memory", .{});
+                    have_message = true;
+                },
+                else => unreachable,
+            }
+        } else if (a.len > 1 and a[0] == '-') {
+            ctx.usage("zigit commit-tree <tree> [(-p <parent>)...] [(-m <message>)...] [(-F <file>)...]");
+        } else if (tree_name == null) {
+            tree_name = a;
+        } else {
+            ctx.usage("zigit commit-tree <tree> [(-p <parent>)...]");
+        }
+    }
+    const tree_oid = resolveKind(ctx, &repo, tree_name orelse ctx.usage("zigit commit-tree <tree> [(-p <parent>)...]"), .tree);
+    if (!have_message) message.appendSlice(ctx.gpa, ctx.readStdin()) catch ctx.die("out of memory", .{});
+
+    var cfg_text: []const u8 = "";
+    if (repo.dir.readFileAlloc(ctx.io, "config", ctx.gpa, .limited(1 << 20))) |t| cfg_text = t else |_| {}
+    var cfg = config.parse(ctx.gpa, cfg_text) catch ctx.die("out of memory", .{});
+    var author_buf: [64]u8 = undefined;
+    var committer_buf: [64]u8 = undefined;
+    const author = ident(ctx, &cfg, "AUTHOR", &author_buf);
+    const committer = ident(ctx, &cfg, "COMMITTER", &committer_buf);
+
+    const data = commit.build(ctx.gpa, tree_oid, parents.items, author, committer, message.items) catch ctx.die("out of memory", .{});
+    const oid = repo.writeObject(.commit, data) catch |e| ctx.die("unable to write commit: {t}", .{e});
+    var hex: [64]u8 = undefined;
+    ctx.out.print("{s}\n", .{oid.hex(&hex)}) catch {};
+}
+
+fn completeLine(ctx: *Ctx, buf: *std.ArrayList(u8)) void {
+    if (buf.items.len > 0 and buf.items[buf.items.len - 1] != '\n') buf.append(ctx.gpa, '\n') catch ctx.die("out of memory", .{});
+}
+
+/// commit-tree takes its tree and parents as they are: no peeling, as in git.
+fn resolveKind(ctx: *Ctx, repo: *Repo, name: []const u8, want: object.Kind) Oid {
+    const oid = repo.resolve(name) catch ctx.die("not a valid object name {s}", .{name});
+    var hex: [64]u8 = undefined;
+    const obj = repo.readObject(&oid) catch ctx.die("{s} is not a valid '{t}' object", .{ oid.hex(&hex), want });
+    if (obj.kind != want) ctx.die("{s} is not a valid '{t}' object", .{ oid.hex(&hex), want });
+    return oid;
+}
+
+fn ident(ctx: *Ctx, cfg: *const config.Config, comptime who: []const u8, date_buf: []u8) commit.Ident {
+    const name = ctx.env.get("GIT_" ++ who ++ "_NAME") orelse cfg.get("user", "name") orelse
+        ctx.die("unable to auto-detect name (set GIT_" ++ who ++ "_NAME or user.name)", .{});
+    const email = ctx.env.get("GIT_" ++ who ++ "_EMAIL") orelse cfg.get("user", "email") orelse
+        ctx.die("unable to auto-detect email address (set GIT_" ++ who ++ "_EMAIL or user.email)", .{});
+    const date = if (ctx.env.get("GIT_" ++ who ++ "_DATE")) |d|
+        commit.parseRawDate(d, date_buf) catch ctx.die("invalid date format: {s}", .{d})
+    else blk: {
+        const now = Io.Clock.now(.real, ctx.io);
+        const secs = @divFloor(now.nanoseconds, std.time.ns_per_s);
+        break :blk std.fmt.bufPrint(date_buf, "{d} +0000", .{secs}) catch unreachable;
+    };
+    const clean_name = commit.trimCrud(name);
+    if (clean_name.len == 0) ctx.die("empty ident name (for <{s}>) not allowed", .{email});
+    return .{ .name = clean_name, .email = commit.trimCrud(email), .date = date };
+}
+
+test {
+    _ = object;
+    _ = repo_mod;
+    _ = tree;
+    _ = commit;
+    _ = config;
+}

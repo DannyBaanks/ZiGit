@@ -1,0 +1,238 @@
+//! Loose object format: zlib( "<type> <size>\0" ++ payload ), named by the hash of the inflated bytes.
+const std = @import("std");
+const flate = std.compress.flate;
+const Allocator = std.mem.Allocator;
+
+pub const Kind = enum {
+    blob,
+    tree,
+    commit,
+    tag,
+
+    pub fn parse(name: []const u8) ?Kind {
+        return std.meta.stringToEnum(Kind, name);
+    }
+};
+
+pub const Algo = enum {
+    sha1,
+    sha256,
+
+    pub fn len(algo: Algo) usize {
+        return switch (algo) {
+            .sha1 => 20,
+            .sha256 => 32,
+        };
+    }
+
+    pub fn hexLen(algo: Algo) usize {
+        return algo.len() * 2;
+    }
+};
+
+pub const Oid = struct {
+    algo: Algo,
+    raw: [32]u8 = @splat(0),
+
+    pub fn bytes(oid: *const Oid) []const u8 {
+        return oid.raw[0..oid.algo.len()];
+    }
+
+    pub fn fromBytes(algo: Algo, src: []const u8) Oid {
+        var oid: Oid = .{ .algo = algo };
+        @memcpy(oid.raw[0..algo.len()], src[0..algo.len()]);
+        return oid;
+    }
+
+    pub fn parseHex(algo: Algo, text: []const u8) error{InvalidOid}!Oid {
+        if (text.len != algo.hexLen()) return error.InvalidOid;
+        var oid: Oid = .{ .algo = algo };
+        for (text) |c| if (!isLowerHex(c)) return error.InvalidOid;
+        _ = std.fmt.hexToBytes(oid.raw[0..algo.len()], text) catch return error.InvalidOid;
+        return oid;
+    }
+
+    /// Lower-case hex, as git prints and names files.
+    pub fn hex(oid: *const Oid, buf: *[64]u8) []const u8 {
+        const charset = "0123456789abcdef";
+        for (oid.bytes(), 0..) |b, i| {
+            buf[i * 2] = charset[b >> 4];
+            buf[i * 2 + 1] = charset[b & 0xf];
+        }
+        return buf[0..oid.algo.hexLen()];
+    }
+
+    pub fn eql(a: Oid, b: Oid) bool {
+        return a.algo == b.algo and std.mem.eql(u8, a.bytes(), b.bytes());
+    }
+};
+
+pub fn isLowerHex(c: u8) bool {
+    return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f');
+}
+
+pub const max_header_len = 32;
+
+pub fn header(buf: *[max_header_len]u8, kind: Kind, size: usize) []const u8 {
+    return std.fmt.bufPrint(buf, "{s} {d}\x00", .{ @tagName(kind), size }) catch unreachable;
+}
+
+pub fn hash(algo: Algo, kind: Kind, payload: []const u8) Oid {
+    var hdr_buf: [max_header_len]u8 = undefined;
+    const hdr = header(&hdr_buf, kind, payload.len);
+    var oid: Oid = .{ .algo = algo };
+    switch (algo) {
+        .sha1 => {
+            var h = std.crypto.hash.Sha1.init(.{});
+            h.update(hdr);
+            h.update(payload);
+            h.final(oid.raw[0..20]);
+        },
+        .sha256 => {
+            var h = std.crypto.hash.sha2.Sha256.init(.{});
+            h.update(hdr);
+            h.update(payload);
+            h.final(oid.raw[0..32]);
+        },
+    }
+    return oid;
+}
+
+/// Caller owns the returned zlib stream.
+pub fn deflate(gpa: Allocator, kind: Kind, payload: []const u8) ![]u8 {
+    var out = try std.Io.Writer.Allocating.initCapacity(gpa, payload.len / 2 + 64);
+    errdefer out.deinit();
+    const window = try gpa.alloc(u8, flate.max_window_len);
+    defer gpa.free(window);
+
+    var c = try flate.Compress.init(&out.writer, window, .zlib, .default);
+    var hdr_buf: [max_header_len]u8 = undefined;
+    try c.writer.writeAll(header(&hdr_buf, kind, payload.len));
+    try c.writer.writeAll(payload);
+    try c.finish();
+    return out.toOwnedSlice();
+}
+
+pub const Object = struct {
+    kind: Kind,
+    data: []u8,
+
+    pub fn deinit(obj: Object, gpa: Allocator) void {
+        gpa.free(obj.data);
+    }
+};
+
+pub const DecodeError = error{
+    CorruptZlib,
+    BadHeader,
+    SizeMismatch,
+    OutOfMemory,
+};
+
+/// Inflates and checks the header against the payload length. Caller owns `data`.
+pub fn inflate(gpa: Allocator, compressed: []const u8) DecodeError!Object {
+    var src: std.Io.Reader = .fixed(compressed);
+    const window = try gpa.alloc(u8, flate.max_window_len);
+    defer gpa.free(window);
+    var d: flate.Decompress = .init(&src, .zlib, window);
+    const r = &d.reader;
+
+    var hdr_buf: [max_header_len]u8 = undefined;
+    var hdr_len: usize = 0;
+    while (true) {
+        const b = r.takeByte() catch |err| return mapReadError(err, &d);
+        if (b == 0) break;
+        if (hdr_len == hdr_buf.len) return error.BadHeader;
+        hdr_buf[hdr_len] = b;
+        hdr_len += 1;
+    }
+    const hdr = hdr_buf[0..hdr_len];
+    const sp = std.mem.indexOfScalar(u8, hdr, ' ') orelse return error.BadHeader;
+    const kind = Kind.parse(hdr[0..sp]) orelse return error.BadHeader;
+    const size = parseSize(hdr[sp + 1 ..]) orelse return error.BadHeader;
+
+    const data = try gpa.alloc(u8, size);
+    errdefer gpa.free(data);
+    r.readSliceAll(data) catch |err| return switch (mapReadError(err, &d)) {
+        error.BadHeader => error.SizeMismatch,
+        else => |e| e,
+    };
+    var extra: [1]u8 = undefined;
+    const n = r.readSliceShort(&extra) catch return mapReadError(error.ReadFailed, &d);
+    if (n != 0) return error.SizeMismatch;
+    return .{ .kind = kind, .data = data };
+}
+
+fn mapReadError(err: anyerror, d: *flate.Decompress) DecodeError {
+    if (err == error.EndOfStream) return error.BadHeader;
+    _ = d;
+    return error.CorruptZlib;
+}
+
+fn parseSize(s: []const u8) ?usize {
+    if (s.len == 0 or (s.len > 1 and s[0] == '0')) return null;
+    for (s) |c| if (c < '0' or c > '9') return null;
+    return std.fmt.parseInt(usize, s, 10) catch null;
+}
+
+const testing = std.testing;
+
+test "empty blob ids match git" {
+    var buf: [64]u8 = undefined;
+    const sha1 = hash(.sha1, .blob, "");
+    try testing.expectEqualStrings("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", sha1.hex(&buf));
+    const sha256 = hash(.sha256, .blob, "");
+    try testing.expectEqualStrings("473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813", sha256.hex(&buf));
+    const tree = hash(.sha1, .tree, "");
+    try testing.expectEqualStrings("4b825dc642cb6eb9a060e54bf8d69288fbee4904", tree.hex(&buf));
+}
+
+test "deflate then inflate round-trips" {
+    const gpa = testing.allocator;
+    const payload = "hello\x00world\n" ** 1000;
+    const z = try deflate(gpa, .blob, payload);
+    defer gpa.free(z);
+    const obj = try inflate(gpa, z);
+    defer obj.deinit(gpa);
+    try testing.expectEqual(Kind.blob, obj.kind);
+    try testing.expectEqualStrings(payload, obj.data);
+}
+
+test "inflate rejects garbage, truncation and wrong size" {
+    const gpa = testing.allocator;
+    try testing.expectError(error.CorruptZlib, inflate(gpa, "not zlib at all"));
+    const z = try deflate(gpa, .blob, "abc");
+    defer gpa.free(z);
+    try testing.expectError(error.CorruptZlib, inflate(gpa, z[0 .. z.len - 6]));
+
+    const lying = try deflateRaw(gpa, "blob 5\x00abc");
+    defer gpa.free(lying);
+    try testing.expectError(error.SizeMismatch, inflate(gpa, lying));
+    const long = try deflateRaw(gpa, "blob 1\x00abc");
+    defer gpa.free(long);
+    try testing.expectError(error.SizeMismatch, inflate(gpa, long));
+    const bad = try deflateRaw(gpa, "blub 3\x00abc");
+    defer gpa.free(bad);
+    try testing.expectError(error.BadHeader, inflate(gpa, bad));
+    const lead0 = try deflateRaw(gpa, "blob 03\x00abc");
+    defer gpa.free(lead0);
+    try testing.expectError(error.BadHeader, inflate(gpa, lead0));
+}
+
+fn deflateRaw(gpa: Allocator, bytes: []const u8) ![]u8 {
+    var out = try std.Io.Writer.Allocating.initCapacity(gpa, 64);
+    errdefer out.deinit();
+    const window = try gpa.alloc(u8, flate.max_window_len);
+    defer gpa.free(window);
+    var c = try flate.Compress.init(&out.writer, window, .zlib, .default);
+    try c.writer.writeAll(bytes);
+    try c.finish();
+    return out.toOwnedSlice();
+}
+
+test "hex round trip and rejection" {
+    const oid = try Oid.parseHex(.sha1, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    try testing.expect(oid.eql(hash(.sha1, .blob, "")));
+    try testing.expectError(error.InvalidOid, Oid.parseHex(.sha1, "E69DE29BB2D1D6434B8B29AE775AD8C2E48C5391"));
+    try testing.expectError(error.InvalidOid, Oid.parseHex(.sha1, "e69de2"));
+}

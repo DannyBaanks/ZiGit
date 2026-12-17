@@ -1,0 +1,198 @@
+const std = @import("std");
+const object = @import("object.zig");
+const config = @import("config.zig");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const Dir = Io.Dir;
+const Oid = object.Oid;
+
+pub const Repo = struct {
+    io: Io,
+    gpa: Allocator,
+    /// Absolute path of the git directory, without trailing slash.
+    path: []const u8,
+    dir: Dir,
+    algo: object.Algo,
+
+    pub fn deinit(repo: *Repo) void {
+        repo.dir.close(repo.io);
+        repo.gpa.free(repo.path);
+    }
+
+    fn objectPath(_: *const Repo, oid: *const Oid, buf: *[80]u8) []const u8 {
+        var hex_buf: [64]u8 = undefined;
+        const hex = oid.hex(&hex_buf);
+        return std.fmt.bufPrint(buf, "objects/{s}/{s}", .{ hex[0..2], hex[2..] }) catch unreachable;
+    }
+
+    pub fn hasObject(repo: *const Repo, oid: *const Oid) bool {
+        var buf: [80]u8 = undefined;
+        repo.dir.access(repo.io, repo.objectPath(oid, &buf), .{}) catch return false;
+        return true;
+    }
+
+    /// Writes the object unless it already exists; never rewrites an existing file.
+    pub fn writeObject(repo: *const Repo, kind: object.Kind, payload: []const u8) !Oid {
+        const oid = object.hash(repo.algo, kind, payload);
+        if (repo.hasObject(&oid)) return oid;
+        const z = try object.deflate(repo.gpa, kind, payload);
+        defer repo.gpa.free(z);
+
+        var buf: [80]u8 = undefined;
+        var af = try repo.dir.createFileAtomic(repo.io, repo.objectPath(&oid, &buf), .{
+            .permissions = .fromMode(0o444),
+            .make_path = true,
+        });
+        defer af.deinit(repo.io);
+        var w = af.file.writer(repo.io, &.{});
+        try w.interface.writeAll(z);
+        try w.interface.flush();
+        af.link(repo.io) catch |err| switch (err) {
+            error.PathAlreadyExists => {},
+            else => return err,
+        };
+        return oid;
+    }
+
+    pub const ReadError = error{
+        MissingObject,
+        CorruptZlib,
+        BadHeader,
+        SizeMismatch,
+        HashMismatch,
+        OutOfMemory,
+        ReadFailed,
+    };
+
+    /// Reads, inflates and checks the content against the object's name. Caller owns `data`.
+    pub fn readObject(repo: *const Repo, oid: *const Oid) ReadError!object.Object {
+        var buf: [80]u8 = undefined;
+        const z = repo.dir.readFileAlloc(repo.io, repo.objectPath(oid, &buf), repo.gpa, .unlimited) catch |err| return switch (err) {
+            error.FileNotFound => error.MissingObject,
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.ReadFailed,
+        };
+        defer repo.gpa.free(z);
+        const obj = try object.inflate(repo.gpa, z);
+        if (!object.hash(repo.algo, obj.kind, obj.data).eql(oid.*)) {
+            obj.deinit(repo.gpa);
+            return error.HashMismatch;
+        }
+        return obj;
+    }
+
+    pub const ResolveError = error{ NotFound, Ambiguous, OutOfMemory };
+
+    /// Full hex names resolve without checking existence, as in git; shorter
+    /// prefixes of 4+ digits must match exactly one loose object. Hex case is ignored.
+    pub fn resolve(repo: *const Repo, raw_name: []const u8) ResolveError!Oid {
+        if (raw_name.len < 4 or raw_name.len > repo.algo.hexLen()) return error.NotFound;
+        var name_buf: [64]u8 = undefined;
+        const name = std.ascii.lowerString(&name_buf, raw_name);
+        if (Oid.parseHex(repo.algo, name)) |oid| return oid else |_| {}
+        for (name) |c| if (!object.isLowerHex(c)) return error.NotFound;
+
+        var sub_buf: [16]u8 = undefined;
+        const sub = std.fmt.bufPrint(&sub_buf, "objects/{s}", .{name[0..2]}) catch unreachable;
+        var dir = repo.dir.openDir(repo.io, sub, .{ .iterate = true }) catch return error.NotFound;
+        defer dir.close(repo.io);
+
+        var found: ?Oid = null;
+        var it = dir.iterate();
+        while (it.next(repo.io) catch return error.NotFound) |entry| {
+            if (entry.kind != .file) continue;
+            if (entry.name.len != repo.algo.hexLen() - 2) continue;
+            if (!std.mem.startsWith(u8, entry.name, name[2..])) continue;
+            var full: [64]u8 = undefined;
+            @memcpy(full[0..2], name[0..2]);
+            @memcpy(full[2..][0..entry.name.len], entry.name);
+            const oid = Oid.parseHex(repo.algo, full[0..repo.algo.hexLen()]) catch continue;
+            if (found != null) return error.Ambiguous;
+            found = oid;
+        }
+        return found orelse error.NotFound;
+    }
+};
+
+pub const OpenError = error{
+    NotARepository,
+    UnsupportedVersion,
+    UnknownExtension,
+    UnknownObjectFormat,
+    OutOfMemory,
+};
+
+pub const OpenFailure = struct {
+    detail: []const u8 = "",
+};
+
+/// Finds the git directory from $GIT_DIR or by walking up from the cwd.
+pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure: *OpenFailure) OpenError!Repo {
+    const cwd = std.process.currentPathAlloc(io, gpa) catch return error.NotARepository;
+    defer gpa.free(cwd);
+
+    const git_dir = if (env.get("GIT_DIR")) |d|
+        try std.fs.path.resolve(gpa, &.{ cwd, d })
+    else
+        try discover(io, gpa, cwd);
+    errdefer gpa.free(git_dir);
+
+    var dir = Dir.openDirAbsolute(io, git_dir, .{}) catch return error.NotARepository;
+    errdefer dir.close(io);
+    if (!isGitDir(io, dir)) return error.NotARepository;
+
+    const algo = try readFormat(io, gpa, dir, failure);
+    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo };
+}
+
+fn discover(io: Io, gpa: Allocator, cwd: []const u8) OpenError![]const u8 {
+    var cur: []const u8 = cwd;
+    while (true) {
+        const candidate = try std.fs.path.join(gpa, &.{ cur, ".git" });
+        var d = Dir.openDirAbsolute(io, candidate, .{}) catch {
+            gpa.free(candidate);
+            cur = std.fs.path.dirname(cur) orelse return error.NotARepository;
+            continue;
+        };
+        defer d.close(io);
+        if (isGitDir(io, d)) return candidate;
+        gpa.free(candidate);
+        cur = std.fs.path.dirname(cur) orelse return error.NotARepository;
+    }
+}
+
+fn isGitDir(io: Io, dir: Dir) bool {
+    dir.access(io, "HEAD", .{}) catch return false;
+    dir.access(io, "objects", .{}) catch return false;
+    dir.access(io, "refs", .{}) catch return false;
+    return true;
+}
+
+fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure) OpenError!object.Algo {
+    const text = dir.readFileAlloc(io, "config", gpa, .limited(1 << 20)) catch return .sha1;
+    defer gpa.free(text);
+    var cfg = config.parse(gpa, text) catch return error.OutOfMemory;
+    defer cfg.deinit(gpa);
+
+    const version = std.fmt.parseInt(u32, cfg.get("core", "repositoryformatversion") orelse "0", 10) catch return error.UnsupportedVersion;
+    if (version > 1) return error.UnsupportedVersion;
+
+    var algo: object.Algo = .sha1;
+    for (cfg.entries.items) |e| {
+        if (!std.ascii.eqlIgnoreCase(e.section, "extensions")) continue;
+        if (std.ascii.eqlIgnoreCase(e.key, "objectformat")) {
+            if (std.mem.eql(u8, e.value, "sha1")) {
+                algo = .sha1;
+            } else if (std.mem.eql(u8, e.value, "sha256")) {
+                algo = .sha256;
+            } else {
+                failure.detail = e.value;
+                return error.UnknownObjectFormat;
+            }
+        } else if (version == 1) {
+            failure.detail = e.key;
+            return error.UnknownExtension;
+        }
+    }
+    return algo;
+}
