@@ -266,3 +266,43 @@ $G grep --recurse-submodules --untracked first
 t sub-grep-order exact "$sub_fixture"'
 echo first >d/x.txt && git add d/x.txt && $G grep --cached --recurse-submodules first
 '
+# Both receive repositories are disposable fixtures in this sandbox.
+sub_push="$sub_fixture"'
+git clone -q --bare ../u ../child.git && git clone -q --bare . ../parent.git &&
+git -C d/x remote set-url origin "$sandbox/child.git" &&
+git remote add origin "$sandbox/parent.git" &&
+git -C d/x commit --allow-empty -qm second && git add d/x && git commit -qm second
+'
+t sub-push-check exact "$sub_push"'
+$G push --recurse-submodules=check origin master; echo $? &&
+git -C ../parent.git rev-parse master && git -C ../child.git rev-parse master
+'
+t sub-push-demand exact "$sub_push"'
+$G push --recurse-submodules=on-demand origin master &&
+git -C ../child.git rev-parse master && git -C ../parent.git rev-parse master &&
+git -C d/x rev-parse origin/master && git rev-parse origin/master &&
+git -C ../child.git fsck && git -C ../parent.git fsck &&
+git -C ../child.git rev-list --objects --all && git -C ../parent.git rev-list --objects --all &&
+rm -rf ../child.git/objects ../parent.git/objects
+'
+t sub-push-ready exact "$sub_push"'
+git -C d/x push -q origin master &&
+$G push --recurse-submodules=check origin master &&
+git -C ../parent.git rev-parse master && git -C ../parent.git fsck &&
+git -C ../parent.git rev-list --objects --all && rm -rf ../parent.git/objects
+'
+t sub-push-intermediate exact "$sub_push"'
+git -C d/x checkout -q HEAD^ && git add d/x && git commit -qm back &&
+$G push --recurse-submodules=check origin master
+'
+t sub-push-config exact "$sub_push"'
+$G -c push.recurseSubmodules=on-demand push -q origin master &&
+git -C ../child.git rev-parse master && git -C ../parent.git rev-parse master &&
+git -C ../child.git fsck && git -C ../parent.git fsck &&
+rm -rf ../child.git/objects ../parent.git/objects
+'
+t sub-push-unpublished exact "$sub_push"'
+git -C d/x branch extra && git -C d/x checkout -q extra && git -C d/x branch -f master HEAD^ &&
+$G push --recurse-submodules=on-demand origin master; echo $? &&
+git -C ../parent.git rev-parse master && git -C ../child.git rev-parse master
+'

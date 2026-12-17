@@ -22,6 +22,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     if (!eq(cmd, "upload-pack") and !eq(cmd, "receive-pack")) {
         client(c, cmd, args) catch |e| switch (e) {
             error.Rejected => c.exit(1),
+            error.Reported => c.exit(128),
             error.NoMatch => c.exit(2),
             else => c.die("{s}: {t}", .{ cmd, e }),
         };
@@ -301,6 +302,7 @@ const Options = struct {
     single: bool = false,
     all: bool = false,
     fetch_recurse: ?Str = null,
+    push_recurse: ?Str = null,
     no_fetch_head: bool = false,
     recurse: std.ArrayList(Str) = .empty,
     positional: std.ArrayList(Str) = .empty,
@@ -319,6 +321,10 @@ const Options = struct {
                 continue;
             }
             const key_name = std.mem.sliceTo(arg, '=');
+            if (eq(cmd, "push") and (eq(key_name, "--recurse-submodules") or eq(arg, "--no-recurse-submodules"))) {
+                opt.push_recurse = if (eq(arg, "--no-recurse-submodules")) "no" else if (arg.len > key_name.len) arg[key_name.len + 1 ..] else "on-demand";
+                continue;
+            }
             if (eq(cmd, "fetch")) {
                 if (eq(key_name, "--recurse-submodules") or eq(arg, "--no-recurse-submodules")) {
                     opt.fetch_recurse = if (eq(arg, "--no-recurse-submodules")) "false" else if (arg.len > key_name.len) arg[key_name.len + 1 ..] else "true";
@@ -888,6 +894,20 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         };
     }
     for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
+    const push_cfg = try @import("cmd_config.zig").read(c, r);
+    if (opt.push_recurse orelse push_cfg.get("push", "recursesubmodules")) |mode| {
+        const name = if (tracking != null and opt.positional.items.len > 0) opt.positional.items[0] else null;
+        @import("sub_push.zig").check(c, r, mode, name, args, wants.items, haves.items) catch |err| switch (err) {
+            error.Reported => {
+                try flush(w);
+                try remote.finish();
+                // Git's local receiver reports EOF when the sender aborts.
+                try c.err.writeAll("fatal: the remote end hung up unexpectedly\n");
+                return error.Reported;
+            },
+            else => return err,
+        };
+    }
     const ofs = has(remote.caps, "ofs-delta");
     const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
     for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));
