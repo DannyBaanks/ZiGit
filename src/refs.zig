@@ -244,16 +244,75 @@ fn parent(r: *const Repo, start: Oid, index: usize) !Oid {
     return error.NotFound;
 }
 
+pub fn previousBranch(r: *const Repo, name: Str) !Str {
+    if (!mem.startsWith(u8, name, "@{-") or !mem.endsWith(u8, name, "}")) return error.NotFound;
+    var n = try std.fmt.parseInt(usize, name[3 .. name.len - 1], 10);
+    if (n == 0) return error.NotFound;
+    const bytes = try r.dir.readFileAlloc(r.io, "logs/HEAD", r.gpa, .unlimited);
+    var lines = mem.splitBackwardsScalar(u8, bytes, '\n');
+    const prefix = "\tcheckout: moving from ";
+    while (lines.next()) |line| {
+        const at = mem.indexOf(u8, line, prefix) orelse continue;
+        const rest = line[at + prefix.len ..];
+        const end = mem.indexOf(u8, rest, " to ") orelse continue;
+        n -= 1;
+        if (n == 0) return rest[0..end];
+    }
+    return error.NotFound;
+}
+
+fn logRevision(s: *Store, base: Str, at: usize, err: ?*std.Io.Writer) !Oid {
+    const r = s.repo;
+    const which = base[at + 2 .. base.len - 1];
+    const ref = s.lookup(if (at == 0) "HEAD" else base[0..at]) orelse return error.NotFound;
+    const name = if (eq(base[0..at], "HEAD")) "HEAD" else ref.name;
+    const data = try r.dir.readFileAlloc(r.io, s.fmt("logs/{s}", .{name}), r.gpa, .unlimited);
+    var n = try std.fmt.parseInt(usize, which, 10);
+    const index = n;
+    var lines = mem.splitBackwardsScalar(u8, data, '\n');
+    const width = r.algo.hexLen();
+    while (lines.next()) |line| {
+        if (line.len < width * 2 + 1) continue;
+        if (n == 0) return Oid.parseHex(r.algo, line[width + 1 ..][0..width]);
+        n -= 1;
+    }
+    if (err) |w| try w.print("fatal: log for '{s}' only has {d} entries\n", .{ if (at == 0) s.shorten(name) else base[0..at], index - n });
+    return error.LogTooShort;
+}
+
+fn treePath(r: *const Repo, start: Oid, path: Str) !Oid {
+    var oid = try peel(r, start, .tree);
+    if (path.len == 0) return oid;
+    var parts = mem.splitScalar(u8, path, '/');
+    while (parts.next()) |part| {
+        const obj = try r.readObject(&oid);
+        defer obj.deinit(r.gpa);
+        if (obj.kind != .tree) return error.NotFound;
+        var entries = @import("tree.zig").iterate(r.algo, obj.data);
+        oid = while (try entries.next()) |entry| {
+            if (eq(entry.name, part)) break entry.oid;
+        } else return error.NotFound;
+    }
+    return oid;
+}
+
 /// Shared revision parser for plumbing commands. Full hex can name a missing object.
-pub fn resolve(r: *const Repo, name: Str, err: ?*std.Io.Writer) !Oid {
+pub fn resolve(r: *const Repo, input: Str, err: ?*std.Io.Writer) !Oid {
+    const after = if (mem.indexOf(u8, input, "@{")) |at| (mem.indexOfScalarPos(u8, input, at, '}') orelse at) else 0;
+    const colon = mem.indexOfScalarPos(u8, input, after, ':') orelse input.len;
+    const name = input[0..colon];
     var s: Store = .{ .repo = r };
     var pos = mem.indexOfAny(u8, name, "^~") orelse name.len;
-    const base = if (eq(name[0..pos], "@")) "HEAD" else name[0..pos];
-    var oid = r.resolve(base) catch |e| blk: {
-        const match = s.lookup(base) orelse return e;
-        if (match.ambiguous) if (err) |w| try w.print("warning: refname '{s}' is ambiguous.\n", .{base});
-        break :blk match.oid;
-    };
+    const raw = name[0..pos];
+    const base = if (eq(raw, "@")) "HEAD" else if (mem.startsWith(u8, raw, "@{-")) try previousBranch(r, raw) else raw;
+    var oid = if (mem.endsWith(u8, base, "}") and mem.indexOf(u8, base, "@{") != null)
+        try logRevision(&s, base, mem.indexOf(u8, base, "@{").?, err)
+    else
+        r.resolve(base) catch |e| blk: {
+            const match = s.lookup(base) orelse return e;
+            if (match.ambiguous) if (err) |w| try w.print("warning: refname '{s}' is ambiguous.\n", .{base});
+            break :blk match.oid;
+        };
     while (pos < name.len) {
         const op = name[pos];
         if (op != '^' and op != '~') return error.NotFound;
@@ -285,6 +344,7 @@ pub fn resolve(r: *const Repo, name: Str, err: ?*std.Io.Writer) !Oid {
             for (0..n) |_| oid = try parent(r, oid, 1);
         }
     }
+    if (colon < input.len) return treePath(r, oid, input[colon + 1 ..]);
     return oid;
 }
 

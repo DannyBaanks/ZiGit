@@ -216,3 +216,4 @@ t1007.27  --stdin-paths -w in t1007.25 must write the blob first
 t1007.28  --stdin-paths is unsupported
 t1007.29  --stdin-paths -w in t1007.28 must write the blob first
 t1007.30  --stdin-paths -w in t1007.28 must write the blob first
+t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing

@@ -75,3 +75,26 @@ t refs.sym-lock exact 'ref_history && touch .git/HEAD.lock && $G symbolic-ref HE
 t refs.sym-bad exact 'ref_history && $G symbolic-ref HEAD outside'
 t refs.sym-real exact 'ref_history && $G symbolic-ref -d refs/heads/master'
 t refs.sym-dangling exact 'ref_history && $G symbolic-ref TEST refs/heads/missing && $G symbolic-ref --short TEST && $G symbolic-ref -d TEST'
+t refs.show exact 'ref_history && git pack-refs --all &&
+    $G show-ref --head -d && $G show-ref --tags --hash=6 -d &&
+    $G show-ref --heads -s && $G show-ref up/main && $G show-ref --verify refs/tags/v1 HEAD'
+t refs.show-verify exact 'ref_history && $G show-ref --verify -q master; echo $?; $G show-ref --verify master'
+t refs.show-exists exact 'ref_history && git symbolic-ref refs/dangling refs/heads/missing &&
+    for name in refs/heads/master refs/dangling HEAD refs/heads missing; do $G show-ref --exists "$name"; echo $?; done'
+t refs.show-bad exact 'ref_history && printf "%040d\n" 1 >.git/refs/tags/missing && $G show-ref --verify refs/tags/missing'
+t refs.show-loose exact 'ref_history && git pack-refs --all && git update-ref refs/tags/v1 "$b1" && $G show-ref -d'
+t refs.rev exact 'ref_history && git pack-refs --all &&
+    $G rev-parse HEAD @ v1 v1^{} v1^1 v1~ HEAD~0 HEAD^^{tree} up refs/remotes/up/main &&
+    $G rev-parse --short HEAD && $G rev-parse --short=9 v1 &&
+    $G rev-parse --symbolic-full-name HEAD v1 up HEAD^0 && $G rev-parse --abbrev-ref HEAD up v1'
+t refs.rev-verify exact 'ref_history && $G rev-parse --verify HEAD~1 && $G rev-parse -q --verify HEAD~2; echo $?; $G rev-parse --verify HEAD master'
+t refs.rev-unborn exact 'git init -q r && cd r && $G rev-parse HEAD'
+t refs.rev-ambiguous exact 'ref_history && git tag master "$c1" && $G rev-parse master && $G rev-parse --abbrev-ref HEAD master'
+t refs.rev-path exact 'ref_history && mkdir -p a/b &&
+    for d in . a/b .git; do (cd "$d" && $G rev-parse --git-dir --absolute-git-dir --is-bare-repository --is-inside-work-tree --show-prefix --git-path HEAD); done &&
+    cd a/b && $G rev-parse --show-toplevel'
+t refs.rev-bare exact 'git init -q --bare r && cd r && $G rev-parse --git-dir --absolute-git-dir --is-bare-repository --is-inside-work-tree --show-prefix --git-path refs/heads && $G rev-parse --show-toplevel'
+t refs.checkout exact 'ref_history && git checkout -q -f --detach HEAD^ && git checkout -q master && $G check-ref-format --branch @{-1} && $G check-ref-format --branch @{-2}'
+t refs.log-index exact 'ref_history && git update-ref HEAD "$c1" && $G rev-parse HEAD@{1} master@{0} && $G rev-parse --verify -q master@{3}'
+t refs.tree-path exact 'ref_history && $G cat-file blob HEAD:sub/inner.txt && $G rev-parse v1^:hello.txt'
+t refs.checkout-ceiling exact 'ref_history && git checkout -q -f --detach HEAD^ && mkdir outside && cd outside && GIT_CEILING_DIRECTORIES="$(cd .. && pwd)" $G check-ref-format --branch @{-1}'
