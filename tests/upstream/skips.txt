@@ -2199,3 +2199,21 @@ t4150.70  No rerere conflict recordings
 t4150.75  Smudge filter and conflict-marker-size integration differs
 t4151.12  Unborn branch with untracked conflict file is blocked by checkout
 t4151.13  Depends on the unborn branch conflict from t4151.12
+
+# F11 interpret-trailers
+t7513.2  External trailer.cmd execution unavailable
+t7513.3  No positional substitution in trailer.cmd
+t7513.4  No sh -c trailer.cmd execution
+t7513.5  No script execution for trailer.cmd
+t7513.78  External trailer.command execution unavailable
+t7513.79  No trailer.command substitution of committer identity
+t7513.80  No trailer.command substitution of author identity
+t7513.82  No execution or precedence of cmd and command
+t7513.83  External trailer.command with $ARG unavailable
+t7513.84  Failing external trailer.command unavailable
+t7513.85  Empty token fixture expects a configured sign command
+t7513.86  Command without a configured key unavailable
+t7513.87  Fixture expects a separate sign command
+t7513.88  Scissors fixture depends on an external sign command
+t7513.89  --only-trailers with an external sign command unavailable
+t7513.90  Mixed trailer block with external sign command unavailable

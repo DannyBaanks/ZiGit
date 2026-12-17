@@ -15,7 +15,7 @@ const Str = []const u8;
 const Args = []const [:0]const u8;
 const cwd = std.Io.Dir.cwd;
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "am") or eq(cmd, "stripspace") or eq(cmd, "mailinfo") or eq(cmd, "mailsplit") or eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
+    return eq(cmd, "interpret-trailers") or eq(cmd, "am") or eq(cmd, "stripspace") or eq(cmd, "mailinfo") or eq(cmd, "mailsplit") or eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
 }
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     const code = execute(c, cmd, args) catch |e| switch (e) {
@@ -288,6 +288,7 @@ fn execute(c: *Ctx, cmd: Str, args: Args) !u8 {
     var r: ?repo.Repo = repo.open(c.io, c.gpa, c.env, &failure) catch |e| if (e == error.NotARepository) null else return e;
     var s: ci.State = if (r) |*v| try ci.initState(c, v, dir) else .{ .ctx = c, .cfg = .{}, .root = dir, .prefix = "", .repo = undefined };
     if (r) |*v| s.cfg = try @import("cmd_config.zig").effective(c, @import("attr.zig").commonPath(v));
+    if (eq(cmd, "interpret-trailers")) return @import("patch_trailers.zig").run(&s, args);
     if (eq(cmd, "stripspace")) return stripspace(&s, args);
     if (eq(cmd, "mailinfo")) return @import("patch_mail.zig").mailinfo(&s, args);
     if (eq(cmd, "mailsplit")) return @import("patch_mail.zig").mailsplit(c, args);

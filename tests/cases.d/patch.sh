@@ -136,3 +136,12 @@ echo dirty >f; git add f; $G am box; echo $?; $G am --abort && cat f && git ls-f
 t patch.am-empty exact "$patch_base"'git commit --allow-empty -qm empty; git format-patch --stdout -1 >box; git reset -q --hard HEAD~; $G am box; echo $?; $G am --allow-empty && git show -s --format=raw'
 t patch.am-three-clean exact "$patch_am"'
 sed -i "s/^11$/eleven/" f; git commit -qam local; $G am -3 box && cat f && git log -2 --format=raw'
+
+patch_msg='printf "subject\n\nbody\n\nTest: one\n more\nSigned-off-by: Example <a@b>\n\n---\npatch\n" >msg'
+t patch.trailer-parse exact "$patch_msg;"'$G interpret-trailers --parse msg'
+t patch.trailer-replace exact "$patch_msg;"'$G interpret-trailers --if-exists=replace --trailer Test=two msg'
+t patch.trailer-add exact "$patch_msg;"'$G interpret-trailers --where=start --trailer "Acked-by: Alice" --trailer "Test=ab" <msg'
+t patch.trailer-in-place exact "$patch_msg;"'$G interpret-trailers --in-place --trailer "Key: value" msg && cat msg'
+t patch.trailer-trim exact 'echo title | $G interpret-trailers --trim-empty --trailer empty --trailer ok=yes'
+t patch.trailer-cfg exact 'git init -q; echo title | $G -c "trailer.sign.key=Signed-off-by: " interpret-trailers --trailer sign=test'
+t patch.trailer-duplicate exact 'printf "subject\n\nTest: value\n" | $G interpret-trailers --trailer test=value'
