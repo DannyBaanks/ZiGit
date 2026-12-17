@@ -52,6 +52,7 @@ const Options = struct {
     cached: bool = false,
     recursive: bool = false,
     ignore_unmatch: bool = false,
+    warn_embedded: bool = true,
 
     fn parse(s: *State, cmd: Str, args: Args) !Options {
         var o: Options = .{ .ignore_errors = ci.enabled(s.cfg.get("add", "ignoreerrors") orelse s.cfg.get("add", "ignore-errors"), false) };
@@ -85,6 +86,8 @@ const Options = struct {
                     o.dry = true;
                 } else if (!check and eq(arg, "--force")) {
                     o.force = true;
+                } else if (adding and eq(arg, "--no-warn-embedded-repo")) {
+                    o.warn_embedded = false;
                 } else if (adding and eq(arg, "--refresh")) {
                     o.refresh = true;
                 } else if (adding and eq(arg, "--ignore-missing")) {
@@ -408,7 +411,7 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
     }
     for (scan.files.items) |path| {
         const st = try s.stat(path, null) orelse continue;
-        if (st.mode != 0o040000) try stage(s, o, path, st, null, stamp);
+        if (st.mode != 0o040000) try stage(s, o, path, st, null, stamp) else try @import("sub_store.zig").embedded(s, path, o.warn_embedded, o.dry, o.verbose);
     }
     if (o.chmod) |plus| {
         for (s.idx.entries.items) |*e| {

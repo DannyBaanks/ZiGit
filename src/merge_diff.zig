@@ -50,8 +50,11 @@ pub fn show(s: *State, o: Output, path: Str, cached: bool) !void {
         } else if (o.fmt.short or o.fmt.stat) try w.writeAll(" 0 files changed\n");
         if (!o.fmt.patch) return;
     }
-    if (cached or parents[2] == null or parents[3] == null or st == null or st.?.mode == 0o040000) return w.print("* Unmerged path {s}\n", .{path});
-    const data = try s.content(path, st.?.mode);
+    const links = st != null and st.?.mode == 0o040000 and parents[2] != null and parents[3] != null and parents[2].?.stat.mode == 0o160000 and parents[3].?.stat.mode == 0o160000;
+    if (!links and (cached or parents[2] == null or parents[3] == null or st == null or st.?.mode == 0o040000)) return w.print("* Unmerged path {s}\n", .{path});
+    var current = output.File{ .mode = 0o160000, .path = path, .oid = .{ .algo = s.repo.algo } };
+    if (links) current.oid = try @import("scale_gitlink.zig").head(s, path) orelse current.oid;
+    const data = if (links) try current.load(s.repo) else try s.content(path, st.?.mode);
     const left = parents[2].?;
     const right = parents[3].?;
     try w.print("diff --cc {s}\nindex {s},{s}..0000000\n", .{ path, co.short(s, left.oid), co.short(s, right.oid) });
@@ -61,8 +64,8 @@ pub fn show(s: *State, o: Output, path: Str, cached: bool) !void {
     var rows: []Row = &.{};
     var lines: []const Str = &.{};
     for ([2]*Entry{ left, right }, 0..) |p, k| {
-        const parent = try s.repo.readObject(&p.oid);
-        const script = try diff.compare(a, parent.data, data, o.lines);
+        var parent = output.File{ .mode = p.stat.mode, .path = path, .oid = p.oid };
+        const script = try diff.compare(a, try parent.load(s.repo), data, o.lines);
         if (k == 0) {
             lines = script.lines[1];
             rows = try a.alloc(Row, lines.len + 1);

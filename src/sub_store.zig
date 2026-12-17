@@ -242,3 +242,57 @@ pub fn repairMoved(s: *State, m: Module) !void {
     if (!eq(data, try marker(s, work, old))) return;
     try connect(s, m);
 }
+
+pub fn embedded(s: *State, path: Str, warning: bool, dry: bool, verbose: bool) !void {
+    const oid = try head(s, path) orelse return s.fatal("'{s}/' does not have a commit checked out", .{path});
+    if (warning) {
+        try s.ctx.err.print("warning: adding embedded git repository: {s}\n", .{path});
+        if (@import("cmd_index.zig").enabled(s.cfg.get("advice", "addembeddedrepo"), true)) {
+            try s.ctx.err.print("hint: You've added another git repository inside your current repository.\nhint: Clones of the outer repository will not contain the contents of\nhint: the embedded repository and will not know how to obtain it.\nhint: If you meant to add a submodule, use:\nhint: \nhint: \tgit submodule add <url> {s}\nhint: \nhint: If you added this path by mistake, you can remove it from the\nhint: index with:\nhint: \nhint: \tgit rm --cached {s}\nhint: \nhint: See \"git help submodule\" for more information.\n", .{ path, path });
+        }
+    }
+    if (dry or verbose) try s.ctx.out.print("add '{s}'\n", .{path});
+    if (!dry) {
+        try s.idx.put(s.ctx.gpa, .{ .stat = .{ .mode = 0o160000 }, .path = path, .oid = oid });
+        s.dirty = true;
+    }
+}
+
+// Flatten only the in-memory view used by ls-files. Keeping the original
+// entry metadata lets the normal pathspec, quoting and stage printers run.
+pub fn expand(s: *State, depth: usize) anyerror!void {
+    if (depth > 64) return error.ExcessiveRecursion;
+    s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
+    const modules = try sub.Modules.load(s);
+    var out: index.Index = .{};
+    for (s.idx.entries.items) |e| {
+        if (e.stat.mode == 0o160000 and e.stage == 0) {
+            if (modules.find(e.path)) |m| {
+                if (try m.active(s)) {
+                    try sub.checkPath(s, e.path);
+                    const work = try s.workPath(e.path);
+                    const dir = if (try head(s, e.path) != null) fmt(s, "{s}/.git", .{work}) else try m.dir(s);
+                    if (try sub.kind(s, dir) != null) {
+                        var nested = try @import("transport.zig").open(s.ctx, dir);
+                        defer nested.deinit();
+                        var env = try sub.environment(s);
+                        var ctx = s.ctx.*;
+                        ctx.env = &env;
+                        var child = try @import("cmd_index.zig").initState(&ctx, &nested, work);
+                        child.root = work;
+                        try sub.loadIndex(&child);
+                        try expand(&child, depth + 1);
+                        for (child.idx.entries.items) |item| {
+                            var entry = item;
+                            entry.path = fmt(s, "{s}/{s}", .{ e.path, item.path });
+                            try out.entries.append(s.ctx.gpa, entry);
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        try out.entries.append(s.ctx.gpa, e);
+    }
+    s.idx = out;
+}

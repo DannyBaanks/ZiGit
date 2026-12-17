@@ -581,6 +581,7 @@ const Listing = struct {
 
 fn list(s: *State, args: Args) !void {
     var l = Listing{};
+    var recurse = false;
     var error_unmatch = false;
     var paths = false;
     for (args) |arg| {
@@ -588,6 +589,8 @@ fn list(s: *State, args: Args) !void {
             try l.globs.add(s, arg);
         } else if (eq(arg, "--")) {
             paths = true;
+        } else if (eq(arg, "--recurse-submodules")) {
+            recurse = true;
         } else if (eq(arg, "--error-unmatch")) {
             error_unmatch = true;
         } else if (eq(arg, "--cached")) {
@@ -621,6 +624,10 @@ fn list(s: *State, args: Args) !void {
             },
             else => return s.usage("ls-files"),
         };
+    }
+    if (recurse) {
+        if (l.deleted or l.modified or l.others or l.unmerged) return s.fatal("ls-files --recurse-submodules unsupported mode", .{});
+        try @import("sub_store.zig").expand(s, 0);
     }
     try l.globs.prepare(s, error_unmatch);
     l.stage = l.stage or l.unmerged;

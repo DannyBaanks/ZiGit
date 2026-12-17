@@ -157,3 +157,19 @@ t sub-diff-inline exact "$sub_fixture"'
 echo next >>d/x/f && git -C d/x commit -qam second &&
 $G diff --submodule=diff && echo dirty >>d/x/f && $G diff --submodule=diff
 '
+t sub-embedded exact "$sub_source"'
+mv ../u child && $G add child && git ls-files --stage
+'
+t sub-embedded-quiet exact "$sub_source"'
+mv ../u child && $G add --no-warn-embedded-repo child && git ls-files --stage
+'
+t sub-list exact "$sub_fixture"'
+$G ls-files --recurse-submodules --stage && $G ls-files --recurse-submodules -z &&
+git config submodule.lib.active false && $G ls-files --recurse-submodules
+'
+t sub-combined exact "$sub_fixture"'
+a=$(git rev-parse HEAD) &&
+b=$(git -C d/x rev-parse HEAD:f) &&
+printf "0 %040d\td/x\n160000 %s 2\td/x\n160000 %s 3\td/x\n" 0 "$a" "$b" | git update-index --index-info &&
+$G diff
+'

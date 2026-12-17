@@ -85,7 +85,10 @@ pub const Scan = struct {
             }
             const git = try s.workPath(try mem.concat(a, u8, &.{ sub, ".git" }));
             if (Dir.cwd().access(io, git, .{})) |_| {
-                if (self.adding and !skip) return s.fatal("embedded repository '{s}' is unsupported", .{path});
+                if (self.adding and !skip) {
+                    try self.files.append(a, path);
+                    continue;
+                }
                 if (!skip) try self.files.append(a, sub) else if (self.ignored != .no) try self.excluded.append(a, sub);
                 continue;
             } else |_| {}
