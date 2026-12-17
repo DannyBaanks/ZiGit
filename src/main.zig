@@ -11,32 +11,32 @@ const Oid = object.Oid;
 
 pub const version = "0.0.1";
 
-const Ctx = struct {
+pub const Ctx = struct {
     io: Io,
     gpa: Allocator,
     env: *const std.process.Environ.Map,
     out: *Io.Writer,
     err: *Io.Writer,
 
-    fn exit(ctx: *Ctx, code: u8) noreturn {
+    pub fn exit(ctx: *Ctx, code: u8) noreturn {
         ctx.out.flush() catch {};
         ctx.err.flush() catch {};
         std.process.exit(code);
     }
 
-    fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
+    pub fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
         ctx.out.flush() catch {};
         ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
         ctx.exit(128);
     }
 
-    fn usage(ctx: *Ctx, text: []const u8) noreturn {
+    pub fn usage(ctx: *Ctx, text: []const u8) noreturn {
         ctx.out.flush() catch {};
         ctx.err.print("usage: {s}\n", .{text}) catch {};
         ctx.exit(129);
     }
 
-    fn openRepo(ctx: *Ctx) Repo {
+    pub fn openRepo(ctx: *Ctx) Repo {
         var failure: repo_mod.OpenFailure = .{};
         return repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch |err| switch (err) {
             error.NotARepository => ctx.die("not a git repository (or any of the parent directories): .git", .{}),
@@ -78,6 +78,8 @@ pub fn main(init: std.process.Init) !void {
         cmdMktree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit-tree")) {
         cmdCommitTree(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "check-ref-format")) {
+        try @import("cmd_refs.zig").check(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {
@@ -307,7 +309,7 @@ fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
         ctx.die("invalid object type \"{s}\"", .{opt});
     }
 
-    const oid = repo.resolve(name) catch |e| switch (e) {
+    const oid = @import("refs.zig").resolve(&repo, name, ctx.err) catch |e| switch (e) {
         error.Ambiguous => {
             ctx.err.print("error: short object ID {s} is ambiguous\n", .{name}) catch {};
             ctx.die("Not a valid object name {s}", .{name});
@@ -509,7 +511,7 @@ fn completeLine(ctx: *Ctx, buf: *std.ArrayList(u8)) void {
 
 /// commit-tree takes its tree and parents as they are: no peeling, as in git.
 fn resolveKind(ctx: *Ctx, repo: *Repo, name: []const u8, want: object.Kind) Oid {
-    const oid = repo.resolve(name) catch ctx.die("not a valid object name {s}", .{name});
+    const oid = @import("refs.zig").resolve(repo, name, ctx.err) catch ctx.die("not a valid object name {s}", .{name});
     var hex: [64]u8 = undefined;
     const obj = repo.readObject(&oid) catch ctx.die("{s} is not a valid '{t}' object", .{ oid.hex(&hex), want });
     if (obj.kind != want) ctx.die("{s} is not a valid '{t}' object", .{ oid.hex(&hex), want });
