@@ -135,3 +135,22 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
 - Resultado verificado en `1188f3c` (F11 completa): `zig build test` ok; diff pass=1356 fail=0 known=4; faults pass=356 fail=0; selfhost PASS (stress fsck); compila para x86_64-windows, aarch64-macos y aarch64-linux.
 - Resultado verificado en `39fca83` (solo cambia `run.sh`/`skips.txt`): upstream 202 scripts, 9915 passed, 0 failed, 2401 skipped. `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs (stricter 2756/2866/2768).
 - Abierto: sin fecha, ZiGit usa `+0000` en vez de la zona local (ya anotado en `commit-tree`); límites de cada área en `docs/f11/*.md`.
+
+## 2026-12-17 · sesión 8 · noche autónoma: F12 (red, fusiones, submódulos, rendimiento)
+
+- Coordinador: Claude Opus 5.5 en Claude Code. Cuatro workers `codex:gpt-6.3-astra` vía swarm-ext, cada uno en su clon desde `4769e8e`, con tope `systemd-run MemoryHigh=3G MemoryMax=4G`; entregaron bundles (`.git` de solo lectura).
+- Tokens de los workers (del `usage` de su log de swarm-ext, un turno cada uno):
+  - f12-merge2 (maydoni): 13.270.749 de entrada (13.110.492 en caché), 37.557 de salida (3.075 de razonamiento).
+  - f12-net (principal): 19.770.822 de entrada (19.547.876 en caché), 48.685 de salida (5.167 de razonamiento).
+  - f12-sub (business): 32.056.856 de entrada (31.701.084 en caché), 76.627 de salida (9.675 de razonamiento).
+  - f12-perf (principaldanny): 15.638.714 de entrada (15.480.272 en caché), 40.077 de salida (3.790 de razonamiento).
+  - Tokens del coordinador: el agente no los ve; completar con `/cost`.
+- Merges: `47744f8` merge2, `90b7b5c8` net, `ddb8872b` sub, `46d65512` perf.
+- Fallos de integración:
+  - net: `const cwd = std.Io.Dir.cwd()` a nivel de contenedor no compilaba para Windows; pasa a función.
+  - `git push` contra `zigit daemon` colgaba: ZiGit esperaba el cierre de la conexión y git esperaba la respuesta. `receive` detecta el fin del pack leyendo su contenido (`ececb2b6`); 24 combinaciones TCP reales pasan.
+  - Conflictos en `tests/faults.sh`, `tests/upstream/run.sh` y `src/cmd_transport.zig` (cruce net/sub) a mano; `skips.txt` recompuesto por conjuntos contra la base en cada merge.
+  - Las pre-compuertas (diff y faults) no corrieron upstream entero tras net; la corrida completa destapó t5570.4: `git push public` sin upstream fallaba con `NoUpstream`. Determinista (3 de 3). ZiGit no aplicaba `push.default`: ahora `simple` actúa como `current` con remoto triangular y hay `current`, `nothing` y `matching` (`d3344805`, `8afc399f`, caso `transport.push-default`).
+  - Las mediciones de perf se tomaron con presión de IO de ~47 %: no se publican como mejora.
+- Resultado verificado en `8afc399f` (F12 completa): `zig build test` ok; diff pass=1557 fail=0 known=4; faults pass=433 fail=0; selfhost PASS (stress repack + fsck); upstream 235 scripts, 10919 passed, 0 failed, 2448 skipped; compila para x86_64-windows, aarch64-macos y aarch64-linux. `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs (stricter 2756/2866/2768).
+- Sin verificar: TLS real, cliente HTTP contra servidores externos, `credential-cache`, `send-pack`/`fetch-pack` sueltos; hang ocasional de `clone` HTTP v2 con redirección (1 de 6) pendiente para F13.

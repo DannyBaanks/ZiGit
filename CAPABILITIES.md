@@ -76,6 +76,15 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
 - Totales de la última corrida en `LEDGER.md`.
 
+## Gates F12 (integrados 2026-12-17)
+
+- Red: SSH, `git://` (`daemon`), smart HTTP(S) cliente y `http-backend` CGI, `credential` fill/approve/reject con cadenas de helpers y `credential-store` (`docs/f12/net.md`). Abierto: HTTP tonto, proxy, cookies, TLS configurable, `credential-cache`, `fetch-pack`/`send-pack` sueltos.
+- Fusiones: `rerere`, `range-diff`, estrategias `octopus`, `resolve`, `ours` y `subtree` (`docs/f12/merge2.md`). Abierto: REUC en el índice, mailmap, `mergetool`/`difftool`, firma.
+- Submódulos: `submodule` (add, init, update, sync, foreach, summary, absorbgitdirs, set-branch...), recursión en clone/fetch/push locales, status y diff de submódulos (`docs/f12/sub.md`). Abierto: clones superficiales o parciales, trabajos en paralelo.
+- Rendimiento y mantenimiento: cuenta de commits con commit-graph, MIDX con escritura y verificación, `maintenance`, `for-each-repo`, `pack-redundant`, `unpack-file`, caché de objetos por pack (`docs/f12/perf.md`). Las mediciones se hicieron con el disco saturado: no cuentan como mejora hasta repetirlas con la máquina tranquila.
+- `push` respeta `push.default` (`simple` actúa como `current` con un remoto triangular; `current`, `nothing`, `matching`).
+- Totales de la última corrida en `LEDGER.md`.
+
 ## Gates F11 (integrados 2026-12-17)
 
 - Árboles de trabajo: `worktree` (add/list/lock/unlock/move/remove/repair/prune), `mv`, `clean`, `grep` con BRE/ERE propio, `sparse-checkout` (`docs/f11/tree.md`).
