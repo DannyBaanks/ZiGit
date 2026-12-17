@@ -4,3 +4,13 @@ t plumb.tree-paths exact "$plumb_tree"' && cd dir && $G ls-tree HEAD ../other/ .
 t plumb.tree-format exact "$plumb_tree"' && $G ls-tree -tr --format="%%%(objectmode) %(objecttype) %(objectname)%x09%(objectsize):%(objectsize:padded) %(path)" HEAD && $G ls-tree --object-only --abbrev HEAD'
 t plumb.tree-incompatible exit "$plumb_tree"' && $G ls-tree --name-only -l HEAD'
 t plumb.files-globs exact "$plumb_tree"' && $G ls-files --error-unmatch "*.c" && cd dir && $G ls-files --full-name "[a-z].?" "sub/*.c"'
+
+t plumb.batch-check exact "$plumb_tree"' && printf "HEAD\nHEAD:dir\n:top.c\nmissing\n\n" | $G cat-file --batch-check'
+t plumb.batch-contents exact "$plumb_tree"' && printf "HEAD:dir/sub/b b.c\0HEAD:\0bad\0" | $G cat-file -Z --batch'
+t plumb.batch-command exact "$plumb_tree"' && printf "info HEAD\0contents HEAD:top.c\0flush\0info nope\0" | $G cat-file --buffer --batch-command -z'
+t plumb.batch-format exact "$plumb_tree"' && printf "HEAD  extra words\nHEAD:top.c\tone\nbad more\n" | $G cat-file --batch-check="%% %(objectname) %(rest):%(objectsize:disk) %(objectsize) %(deltabase)"'
+t plumb.batch-ambiguous exact 'git init -q && printf 142 | git hash-object -w --stdin && printf 784 | git hash-object -w --stdin && echo 8324 | $G cat-file --batch-check'
+t plumb.batch-command-error exact 'git init -q && echo flush | $G cat-file --batch-command'
+t plumb.batch-packed exact "$plumb_tree"' && seq 2000 >big && git add big && git commit -qm big && echo change >>big && git commit -qam delta && git repack -ad && echo loose | git hash-object -w --stdin && $G cat-file --batch-all-objects --batch-check="%(objectname) %(objecttype) %(objectsize:disk) %(deltabase)" && $G cat-file --unordered --batch-all-objects --batch-check | sort'
+t plumb.batch-links exact "$plumb_tree"' && ln -s ../top.c dir/link && ln -s ../outside escape && ln -s cycle cycle && ln -s absent broken && git add . && git commit -qm links && printf "HEAD:dir/link\nHEAD:escape\nHEAD:cycle\nHEAD:broken\n" | $G cat-file --batch-check --follow-symlinks'
+t plumb.batch-sha256 exact 'git init -q --object-format=sha256 && echo x | git hash-object -w --stdin && $G cat-file --batch-all-objects --batch="%(objectname) %(deltabase)"'

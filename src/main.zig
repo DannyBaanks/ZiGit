@@ -90,7 +90,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, cmd, "ls-tree")) {
         try @import("cmd_plumbing.zig").lsTree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "cat-file")) {
-        cmdCatFile(&ctx, args);
+        if (@import("plumbing_batch.zig").handles(args)) {
+            @import("plumbing_batch.zig").run(&ctx, args) catch |e| ctx.die("cat-file: {t}", .{e});
+        } else cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {
         cmdMktree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit")) {
