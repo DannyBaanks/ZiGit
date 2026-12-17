@@ -1,0 +1,873 @@
+const std = @import("std");
+const t = @import("transport.zig");
+const pkt = @import("pktline.zig");
+const refs = @import("refs.zig");
+const Ctx = @import("main.zig").Ctx;
+const Repo = @import("repo.zig").Repo;
+const Oid = @import("object.zig").Oid;
+const Str = []const u8;
+const Args = []const [:0]const u8;
+const eq = t.eq;
+const starts = t.starts;
+const fmt = t.fmt;
+const hex = t.hex;
+const Ids = std.ArrayList(Oid);
+const Updates = std.ArrayList(refs.Update);
+pub fn handles(cmd: Str) bool {
+    for ([_]Str{ "upload-pack", "receive-pack", "clone", "fetch", "push", "ls-remote" }) |name| if (eq(cmd, name)) return true;
+    return false;
+}
+pub fn run(c: *Ctx, cmd: Str, args: Args) void {
+    if (!eq(cmd, "upload-pack") and !eq(cmd, "receive-pack")) {
+        client(c, cmd, args) catch |e| switch (e) {
+            error.Rejected => c.exit(1),
+            error.NoMatch => c.exit(2),
+            else => c.die("{s}: {t}", .{ cmd, e }),
+        };
+        return;
+    }
+    serve(c, eq(cmd, "receive-pack"), args) catch |e| c.die("{s}: {t}", .{ cmd, e });
+}
+fn flush(w: *std.Io.Writer) !void {
+    try pkt.control(w, .flush);
+    try w.flush();
+}
+fn has(caps: Str, word: Str) bool {
+    var it = std.mem.tokenizeAny(u8, caps, " \n");
+    while (it.next()) |v| if (eq(v, word)) return true;
+    return false;
+}
+fn hidden(cfg: *const Config, name: Str, push: bool) bool {
+    var hide = false;
+    for (cfg.entries.items) |entry| {
+        if (!std.ascii.eqlIgnoreCase(entry.key, "hiderefs")) continue;
+        if (!std.ascii.eqlIgnoreCase(entry.section, "transfer") and !std.ascii.eqlIgnoreCase(entry.section, if (push) "receive" else "uploadpack")) continue;
+        const negative = starts(entry.value, "!");
+        var prefix = std.mem.trimEnd(u8, entry.value[@intFromBool(negative)..], "/");
+        if (starts(prefix, "^")) prefix = prefix[1..];
+        if (starts(name, prefix) and (name.len == prefix.len or name[prefix.len] == '/')) hide = !negative;
+    }
+    return hide;
+}
+fn advertise(c: *Ctx, s: *refs.Store, push: bool, v2: bool, opts: []const Str) !void {
+    const w = c.out;
+    const cfg = try refs.readConfig(s.repo);
+    const head = try s.follow("HEAD");
+    const sym = if (eq(head.name, "HEAD")) "" else fmt(c, " symref=HEAD:{s}", .{head.name});
+    const caps = fmt(c, "\x00{s} object-format={s}", .{ if (push) @as(Str, "report-status atomic delete-refs no-thin ofs-delta") else fmt(c, "multi_ack_detailed side-band-64k ofs-delta no-progress{s}", .{sym}), @tagName(s.repo.algo) });
+    var first = true;
+    var peel = !v2;
+    var symrefs = false;
+    var unborn = false;
+    for (opts) |o| {
+        if (eq(o, "peel")) peel = true;
+        if (eq(o, "symrefs")) symrefs = true;
+        if (eq(o, "unborn")) unborn = true;
+    }
+    var all: std.ArrayList(refs.Ref) = .empty;
+    if (!push) try all.append(c.gpa, .{ .name = "HEAD", .value = .{ .oid = head.value.oid, .target = if (sym.len != 0) head.name else null } });
+    try all.appendSlice(c.gpa, try s.list());
+    for (all.items) |ref| {
+        if (hidden(&cfg, ref.name, push)) continue;
+        var match = true;
+        for (opts) |o| if (starts(o, "ref-prefix ")) {
+            match = starts(ref.name, o[11..]);
+            if (match) break;
+        };
+        if (!match) continue;
+        const id = ref.value.oid;
+        if (id == null and !(unborn and ref.value.target != null)) continue;
+        const name = ref.name;
+        const target = if (symrefs and ref.value.target != null) fmt(c, " symref-target:{s}", .{ref.value.target.?}) else "";
+        var peeled: Str = "";
+        if (peel and id != null and starts(name, "refs/tags/")) {
+            const dest = try refs.peel(s.repo, id.?, null);
+            if (!dest.eql(id.?)) peeled = hex(c, dest);
+        }
+        const attr = if (v2 and peeled.len > 0) fmt(c, " peeled:{s}", .{peeled}) else "";
+        try pkt.write(w, fmt(c, "{s} {s}{s}{s}{s}\n", .{ if (id) |oid| hex(c, oid) else "unborn", name, if (first and !v2) caps else "", target, attr }));
+        first = false;
+        if (!v2 and peeled.len > 0) try pkt.write(w, fmt(c, "{s} {s}^{{}}\n", .{ peeled, name }));
+    }
+    if (first and !v2) try pkt.write(w, fmt(c, "{s} capabilities^{{}}{s}\n", .{ hex(c, .{ .algo = s.repo.algo }), caps }));
+    try flush(w);
+}
+const Input = struct {
+    c: *Ctx,
+    r: *std.Io.Reader,
+    buf: [pkt.max]u8 = undefined,
+    budget: usize = 16 << 20,
+    fn next(in: *Input) !?Str {
+        const p = try pkt.read(in.r, &in.buf);
+        switch (p) {
+            .flush => return null,
+            .delim => return error.Delimiter,
+            .data => |data| {
+                in.budget = std.math.sub(usize, in.budget, data.len + 32) catch return error.TooLarge;
+                return std.mem.trimEnd(u8, try in.c.gpa.dupe(u8, data), "\n");
+            },
+            else => return error.BadPacket,
+        }
+    }
+};
+fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
+    const r = s.repo;
+    const w = c.out;
+    var wants: Ids = .empty;
+    var haves: Ids = .empty;
+    var caps: Str = "";
+    var done = false;
+    var tips = std.AutoHashMapUnmanaged(Oid, void).empty;
+    const cfg = try refs.readConfig(r);
+    for (try s.list()) |ref| if (!hidden(&cfg, ref.name, false)) if (ref.value.oid) |id| try tips.put(c.gpa, id, {});
+    if (!hidden(&cfg, "HEAD", false)) if ((try s.follow("HEAD")).value.oid) |id| try tips.put(c.gpa, id, {});
+    while (try in.next()) |line| {
+        if (starts(line, "want ")) {
+            var it = std.mem.tokenizeScalar(u8, line, ' ');
+            _ = it.next();
+            const id = try Oid.parseHex(r.algo, it.next() orelse return error.InvalidOid);
+            if (!tips.contains(id)) {
+                try pkt.write(w, fmt(c, "ERR upload-pack: not our ref {s}", .{hex(c, id)}));
+                return error.UnknownWant;
+            }
+            if (wants.items.len == 0) caps = it.rest();
+            try wants.append(c.gpa, id);
+        } else if (starts(line, "have ")) {
+            const id = try Oid.parseHex(r.algo, line[5..]);
+            if (r.hasObject(&id)) try haves.append(c.gpa, id);
+        } else if (eq(line, "done")) done = true;
+    }
+    if (wants.items.len == 0) return;
+    if (v2) {
+        if (!done) {
+            try pkt.write(w, "acknowledgments\n");
+            if (haves.items.len == 0) {
+                try pkt.write(w, "NAK\n");
+                return flush(w);
+            }
+            for (haves.items) |id| try pkt.write(w, fmt(c, "ACK {s}\n", .{hex(c, id)}));
+            try pkt.write(w, "ready\n");
+            try pkt.control(w, .delim);
+        }
+        try pkt.write(w, "packfile\n");
+    } else {
+        while (true) {
+            const line = try in.next() orelse {
+                try pkt.write(w, "NAK\n");
+                try w.flush();
+                continue;
+            };
+            if (eq(line, "done")) break;
+            if (!starts(line, "have ")) return error.BadRequest;
+            const id = try Oid.parseHex(r.algo, line[5..]);
+            if (r.hasObject(&id)) {
+                try haves.append(c.gpa, id);
+                if (has(caps, "multi_ack_detailed")) try pkt.write(w, fmt(c, "ACK {s} common\n", .{hex(c, id)}));
+            }
+        }
+        try pkt.write(w, if (haves.getLastOrNull()) |last| fmt(c, "ACK {s}\n", .{hex(c, last)}) else "NAK\n");
+    }
+    var data = try t.encode(r, wants.items, haves.items, v2 or has(caps, "ofs-delta"));
+    if (!v2 and !has(caps, "side-band-64k")) return w.writeAll(data);
+    while (data.len > 0) {
+        const n = @min(pkt.max - 1, data.len);
+        try w.print("{x:0>4}\x01", .{n + 5});
+        try w.writeAll(data[0..n]);
+        data = data[n..];
+    }
+    try flush(w);
+}
+fn receive(c: *Ctx, in: *Input, s: *refs.Store) !void {
+    const r = s.repo;
+    const cfg = try refs.readConfig(r);
+    const head = try s.follow("HEAD");
+    const zero: Oid = .{ .algo = r.algo };
+    var list: Updates = .empty;
+    var report = false;
+    var needs_pack = false;
+    var reason: ?Str = null;
+    while (try in.next()) |line| {
+        var parts = std.mem.splitScalar(u8, line, 0);
+        var words = std.mem.splitScalar(u8, parts.next().?, ' ');
+        if (list.items.len == 0) report = has(parts.next() orelse "", "report-status");
+        const old = try Oid.parseHex(r.algo, words.next().?);
+        const new = try Oid.parseHex(r.algo, words.next() orelse return error.BadRequest);
+        const name = words.rest();
+        if (!starts(name, "refs/") or !refs.valid(name, false, false)) return error.BadRef;
+        if (hidden(&cfg, name, true)) reason = if (new.eql(zero)) "deny deleting a hidden ref" else "deny updating a hidden ref";
+        if (!new.eql(zero)) needs_pack = true;
+        if (!refs.boolean(cfg.get("core", "bare"), false) and eq(name, head.name)) {
+            const mode = cfg.get("receive", if (new.eql(zero)) "denyDeleteCurrent" else "denyCurrentBranch") orelse "refuse";
+            if (!has("ignore warn false no off 0", mode) or mode.len == 0) reason = if (new.eql(zero)) "deletion of the current branch prohibited" else "branch is currently checked out";
+        }
+        if (new.eql(zero) and refs.boolean(cfg.get("receive", "denyDeletes"), false)) reason = "deletion prohibited";
+        try list.append(c.gpa, .{ .name = name, .old = old, .new = new, .no_deref = true });
+    }
+    if (list.items.len == 0) return;
+    const data = if (needs_pack) try in.r.allocRemaining(c.gpa, .limited(@import("pack.zig").limit)) else "";
+    var unpack: Str = "ok";
+    if (reason == null) t.install(c, r, data, list.items, &.{}, refs.boolean(cfg.get("receive", "denyNonFastForwards"), false), "push", null) catch |e| {
+        reason = switch (e) {
+            error.NonFastForward => "non-fast-forward",
+            error.RefFailure => "failed to update ref",
+            else => blk: {
+                unpack = @errorName(e);
+                break :blk "unpacker error";
+            },
+        };
+    };
+    if (report) {
+        try pkt.write(c.out, fmt(c, "unpack {s}\n", .{unpack}));
+        for (list.items) |u| try pkt.write(c.out, if (reason) |why| fmt(c, "ng {s} {s}\n", .{ u.name, why }) else fmt(c, "ok {s}\n", .{u.name}));
+        try flush(c.out);
+    } else if (reason != null) return error.Rejected;
+}
+fn serve(c: *Ctx, push: bool, args: Args) !void {
+    var path: ?Str = null;
+    var only = false;
+    var rpc = false;
+    for (args) |arg| {
+        if (eq(arg, "--advertise-refs") or eq(arg, "--http-backend-info-refs")) only = true else if (eq(arg, "--stateless-rpc")) rpc = true else if (eq(arg, "--strict") or eq(arg, "--")) continue else if (path == null) path = arg else return error.Usage;
+    }
+    const dir = path orelse return error.Usage;
+    var repo = t.open(c, dir) catch try t.open(c, fmt(c, "{s}/.git", .{dir}));
+    var s: refs.Store = .{ .repo = &repo };
+    const protocol = c.env.get("GIT_PROTOCOL") orelse "";
+    const v2 = !push and starts(protocol, "version=2");
+    var buf: [8192]u8 = undefined;
+    var file = std.Io.File.stdin().readerStreaming(c.io, &buf);
+    var in: Input = .{ .c = c, .r = &file.interface };
+    if (!rpc or only) {
+        if (v2) {
+            try pkt.write(c.out, "version 2\n");
+            try pkt.write(c.out, "ls-refs=unborn\n");
+            try pkt.write(c.out, "fetch\n");
+            try pkt.write(c.out, fmt(c, "object-format={s}\n", .{@tagName(repo.algo)}));
+            try flush(c.out);
+        } else {
+            if (starts(protocol, "version=1")) try pkt.write(c.out, "version 1\n");
+            try advertise(c, &s, push, false, &.{});
+        }
+    }
+    if (only) return;
+    if (push) return receive(c, &in, &s);
+    if (!v2) return upload(c, &in, &s, false);
+    while (true) {
+        const command = (in.next() catch |e| if (e == error.EndOfStream) return else return e) orelse return;
+        var delim = false;
+        while (true) {
+            _ = (in.next() catch |e| if (e == error.Delimiter) {
+                delim = true;
+                break;
+            } else return e) orelse break;
+        }
+        if (eq(command, "command=ls-refs")) {
+            var opts: std.ArrayList(Str) = .empty;
+            if (delim) while (try in.next()) |line| {
+                try opts.append(c.gpa, line);
+            };
+            try advertise(c, &s, false, true, opts.items);
+        } else if (eq(command, "command=fetch") and delim) try upload(c, &in, &s, true) else return error.BadCommand;
+        if (rpc) return;
+    }
+}
+
+const object = @import("object.zig");
+const fs_path = std.fs.path;
+const Config = @import("config.zig").Config;
+const Options = struct {
+    program: ?Str = null,
+    branch: ?Str = null,
+    quiet: bool = false,
+    bare: bool = false,
+    no_checkout: bool = false,
+    force: bool = false,
+    delete: bool = false,
+    tags: bool = false,
+    no_tags: bool = false,
+    prune: bool = false,
+    heads: bool = false,
+    refs_only: bool = false,
+    symref: bool = false,
+    exit_code: bool = false,
+    url_only: bool = false,
+    atomic: bool = false,
+    single: bool = false,
+    all: bool = false,
+    positional: std.ArrayList(Str) = .empty,
+    fn parse(c: *Ctx, cmd: Str, args: Args) !Options {
+        var opt: Options = .{};
+        var i: usize = 0;
+        var flags = true;
+        while (i < args.len) : (i += 1) {
+            const arg = args[i];
+            if (!flags or !starts(arg, "-")) {
+                try opt.positional.append(c.gpa, arg);
+                continue;
+            }
+            if (eq(arg, "--")) {
+                flags = false;
+                continue;
+            }
+            const key_name = std.mem.sliceTo(arg, '=');
+            const allowed: Str = if (eq(cmd, "push")) "-f --force -d --delete --tags --all --atomic --receive-pack --exec" else if (eq(cmd, "clone")) "--bare -n --no-checkout --no-tags --single-branch -b --branch -u --upload-pack" else if (eq(cmd, "fetch")) "-f --force -p --prune -t --tags --no-tags --atomic --upload-pack" else "-h --heads -t --tags --symref --refs --exit-code --get-url --upload-pack";
+            if (!has(allowed, key_name) and !eq(arg, "-q") and !eq(arg, "--quiet")) return error.UnsupportedOption;
+            const pairs = [_]struct { Str, Str, *bool }{
+                .{ "-q", "--quiet", &opt.quiet },    .{ "", "--bare", &opt.bare },       .{ "-n", "--no-checkout", &opt.no_checkout },
+                .{ "-f", "--force", &opt.force },    .{ "-d", "--delete", &opt.delete }, .{ "-t", "--tags", &opt.tags },
+                .{ "", "--no-tags", &opt.no_tags },  .{ "-p", "--prune", &opt.prune },   .{ "-h", "--heads", &opt.heads },
+                .{ "", "--refs", &opt.refs_only },   .{ "", "--symref", &opt.symref },   .{ "", "--exit-code", &opt.exit_code },
+                .{ "", "--get-url", &opt.url_only }, .{ "", "--atomic", &opt.atomic },   .{ "", "--single-branch", &opt.single },
+                .{ "", "--all", &opt.all },
+            };
+            for (pairs) |pair| {
+                if (eq(arg, pair[0]) or eq(arg, pair[1])) {
+                    pair[2].* = true;
+                    break;
+                }
+            } else {
+                const key = std.mem.sliceTo(arg, '=');
+                const branch = eq(key, "-b") or eq(key, "--branch");
+                if (!branch and !eq(key, "--upload-pack") and !eq(key, "--receive-pack") and !eq(key, "--exec") and !eq(key, "-u")) return error.UnsupportedOption;
+                const value = if (key.len < arg.len) arg[key.len + 1 ..] else blk: {
+                    i += 1;
+                    if (i >= args.len) return error.MissingArgument;
+                    break :blk args[i];
+                };
+                if (branch) opt.branch = value else opt.program = value;
+            }
+        }
+        return opt;
+    }
+};
+const RemoteRef = struct { name: Str, id: Oid, peeled: ?Oid = null };
+const Remote = struct {
+    c: *Ctx,
+    child: std.process.Child,
+    in: Input,
+    w: *std.Io.Writer,
+    caps: Str = "",
+    head: ?Str = null,
+    algo: object.Algo = .sha1,
+    list: std.ArrayList(RemoteRef) = .empty,
+    fn start(c: *Ctx, url: Str, program: ?Str, push: bool) !Remote {
+        const a = c.gpa;
+        const file = try localPath(c, url);
+        const service = if (push) @as(Str, "receive-pack") else "upload-pack";
+        const argv: []const Str = if (program) |exe| &.{ exe, file } else &.{ try std.process.executablePathAlloc(c.io, a), service, file };
+        var env = try c.env.clone(a);
+        _ = env.swapRemove("GIT_DIR");
+        _ = env.swapRemove("GIT_WORK_TREE");
+        _ = env.swapRemove("GIT_PROTOCOL");
+        var child = try std.process.spawn(c.io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .environ_map = &env });
+        errdefer child.kill(c.io);
+        const reader = try a.create(std.Io.File.Reader);
+        reader.* = child.stdout.?.readerStreaming(c.io, try a.alloc(u8, 8192));
+        const writer = try a.create(std.Io.File.Writer);
+        writer.* = child.stdin.?.writerStreaming(c.io, try a.alloc(u8, 8192));
+        var self: Remote = .{ .c = c, .child = child, .in = .{ .c = c, .r = &reader.interface }, .w = &writer.interface };
+        while (try self.in.next()) |line| {
+            if (eq(line, "version 1")) continue;
+            var split = std.mem.splitScalar(u8, line, 0);
+            var fields = std.mem.splitScalar(u8, split.next().?, ' ');
+            if (split.next()) |caps| {
+                self.caps = caps;
+                if (has(caps, "object-format=sha256")) self.algo = .sha256;
+                var tokens = std.mem.tokenizeScalar(u8, caps, ' ');
+                while (tokens.next()) |cap| if (starts(cap, "symref=HEAD:") and refs.valid(cap[12..], false, false)) {
+                    self.head = cap[12..];
+                };
+            }
+            const id = try Oid.parseHex(self.algo, fields.next().?);
+            const name = fields.rest();
+            if (eq(name, "capabilities^{}") or eq(name, ".have")) continue;
+            if (std.mem.endsWith(u8, name, "^{}")) {
+                if (self.list.items.len == 0 or !eq(self.list.getLast().name, name[0 .. name.len - 3])) return error.BadRef;
+                self.list.items[self.list.items.len - 1].peeled = id;
+            } else {
+                if (!eq(name, "HEAD") and !(starts(name, "refs/") and refs.valid(name, false, false))) return error.BadRef;
+                try self.list.append(a, .{ .name = name, .id = id });
+            }
+        }
+        return self;
+    }
+    fn closeInput(self: *Remote) !void {
+        try self.w.flush();
+        self.child.stdin.?.close(self.c.io);
+        self.child.stdin = null;
+    }
+    fn finish(self: *Remote) !void {
+        if (self.child.stdin != null) try self.closeInput();
+        const term = try self.child.wait(self.c.io);
+        if (term != .exited or term.exited != 0) return error.RemoteFailure;
+    }
+    fn find(self: *Remote, name: Str) ?RemoteRef {
+        for (self.list.items) |ref| if (eq(ref.name, name)) return ref;
+        for (self.list.items) |ref| if (eq(short(ref.name), name)) return ref;
+        return null;
+    }
+    fn download(self: *Remote, r: *const Repo, wants: []const Oid) !Str {
+        const c = self.c;
+        const w = self.w;
+        var sent = std.AutoHashMapUnmanaged(Oid, void).empty;
+        for (wants) |id| {
+            if (r.hasObject(&id) or (try sent.getOrPut(c.gpa, id)).found_existing) continue;
+            if (!has(self.caps, "side-band-64k")) return error.MissingSideband;
+            const caps = if (sent.count() == 1) fmt(c, " side-band-64k{s}{s}", .{ if (has(self.caps, "ofs-delta")) @as(Str, " ofs-delta") else "", if (has(self.caps, "no-progress")) @as(Str, " no-progress") else "" }) else "";
+            try pkt.write(w, fmt(c, "want {s}{s}\n", .{ hex(c, id), caps }));
+        }
+        try flush(w);
+        if (sent.count() == 0) {
+            try self.finish();
+            return "";
+        }
+        var store: refs.Store = .{ .repo = r };
+        var haves = std.AutoHashMapUnmanaged(Oid, void).empty;
+        for (try store.list()) |ref| {
+            if (haves.count() >= 32) break;
+            const id = ref.value.oid orelse continue;
+            if (!(try haves.getOrPut(c.gpa, id)).found_existing and (try r.readHeader(&id)).kind == .commit) try pkt.write(w, fmt(c, "have {s}\n", .{hex(c, id)}));
+        }
+        try pkt.write(w, "done\n");
+        try self.closeInput();
+        const reply = try self.in.next() orelse return error.BadResponse;
+        if (!eq(reply, "NAK") and !starts(reply, "ACK ")) return error.BadResponse;
+        var data: std.ArrayList(u8) = .empty;
+        while (true) {
+            switch (try pkt.read(self.in.r, &self.in.buf)) {
+                .flush => break,
+                .data => |chunk| {
+                    if (chunk.len == 0) return error.BadResponse;
+                    if (chunk[0] == 2 or (data.items.len == 0 and starts(chunk, "ACK "))) continue;
+                    if (chunk[0] != 1 or data.items.len + chunk.len - 1 > @import("pack.zig").limit) return error.BadPack;
+                    try data.appendSlice(c.gpa, chunk[1..]);
+                },
+                else => return error.BadResponse,
+            }
+        }
+        try self.finish();
+        if (data.items.len == 0) return error.NoPack;
+        return data.items;
+    }
+};
+fn localPath(c: *Ctx, url: Str) !Str {
+    if (starts(url, "file://")) {
+        const raw = if (starts(url, "file://localhost/")) url[16..] else url[7..];
+        if (!starts(raw, "/")) return error.UnsupportedHost;
+        const buf = try c.gpa.dupe(u8, raw);
+        const decoded = std.Uri.percentDecodeInPlace(buf);
+        if (std.mem.indexOfScalar(u8, decoded, 0) != null) return error.BadPath;
+        return decoded;
+    }
+    if (std.mem.indexOfScalar(u8, std.mem.sliceTo(url, '/'), ':') != null or url.len == 0 or url[0] == '-') return error.UnsupportedTransport;
+    return url;
+}
+fn short(name: Str) Str {
+    if (starts(name, "refs/heads/")) return name[11..];
+    if (starts(name, "refs/tags/")) return name[10..];
+    return name;
+}
+fn matches(name: Str, patterns: []const Str) bool {
+    if (patterns.len == 0) return true;
+    for (patterns) |p| {
+        var at: usize = 0;
+        while (at < name.len) {
+            const part = name[at..];
+            if (std.mem.indexOfScalar(u8, p, '*')) |i| {
+                if (part.len >= p.len - 1 and starts(part, p[0..i]) and std.mem.endsWith(u8, part, p[i + 1 ..])) return true;
+            } else if (eq(part, p)) return true;
+            at += (std.mem.indexOfScalar(u8, part, '/') orelse break) + 1;
+        }
+    }
+    return false;
+}
+fn ls(c: *Ctx, remote: *Remote, opt: Options, patterns: []const Str) !void {
+    try flush(remote.w);
+    try remote.finish();
+    var found = false;
+    for (remote.list.items) |ref| {
+        const heads = starts(ref.name, "refs/heads/");
+        const tags = starts(ref.name, "refs/tags/");
+        if (opt.refs_only and eq(ref.name, "HEAD")) continue;
+        if ((opt.heads or opt.tags) and !(opt.heads and heads or opt.tags and tags)) continue;
+        if (matches(ref.name, patterns)) {
+            if (opt.symref and eq(ref.name, "HEAD")) if (remote.head) |target| try c.out.print("ref: {s}\tHEAD\n", .{target});
+            try c.out.print("{x}\t{s}\n", .{ ref.id.bytes(), ref.name });
+            found = true;
+        }
+        if (!opt.refs_only) if (ref.peeled) |id| {
+            const name = fmt(c, "{s}^{{}}", .{ref.name});
+            if (matches(name, patterns)) {
+                try c.out.print("{x}\t{s}\n", .{ id.bytes(), name });
+                found = true;
+            }
+        };
+    }
+    if (!found and opt.exit_code) return error.NoMatch;
+}
+fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
+    const opt = try Options.parse(c, cmd, args);
+    const pos = opt.positional.items;
+    var name: Str = if (pos.len > 0) pos[0] else "origin";
+    const rest: []const Str = if (pos.len > 1) pos[1..] else &.{};
+    const clone = eq(cmd, "clone");
+    const push = eq(cmd, "push");
+    if (clone and (pos.len == 0 or pos.len > 2)) return error.Usage;
+    var fail: @import("repo.zig").OpenFailure = .{};
+    var repo = if (clone) null else @import("repo.zig").open(c.io, c.gpa, c.env, &fail) catch null;
+    const cfg = if (repo) |*r| try refs.readConfig(r) else Config{};
+    if (pos.len == 0) if (repo) |*r| {
+        var s: refs.Store = .{ .repo = r };
+        const head = try s.follow("HEAD");
+        if (cfg.get(fmt(c, "branch.{s}", .{short(head.name)}), "remote")) |chosen| name = chosen else if (cfg.get("remote.origin", "url") == null) {
+            var only: ?Str = null;
+            for (cfg.entries.items) |e| if (starts(e.section, "remote.") and eq(e.key, "url")) {
+                if (only != null) return error.NoDefaultRemote;
+                only = e.section[7..];
+            };
+            name = only orelse return error.NoDefaultRemote;
+        }
+    };
+    const section = fmt(c, "remote.{s}", .{name});
+    const configured = cfg.get(section, "url");
+    const url = if (push) cfg.get(section, "pushurl") orelse configured orelse name else configured orelse name;
+    if (opt.url_only) return c.out.print("{s}\n", .{url});
+    var remote = try Remote.start(c, url, opt.program, push);
+    defer remote.child.kill(c.io);
+    if (eq(cmd, "ls-remote") and pos.len == 0 and !opt.quiet) try c.err.print("From {s}\n", .{url});
+    if (eq(cmd, "ls-remote")) return ls(c, &remote, opt, rest);
+    if (clone) return cloneRepo(c, &remote, opt, url, rest);
+    const r = if (repo) |*value| value else return error.NotARepository;
+    if (r.algo != remote.algo) return error.ObjectFormatMismatch;
+    if (push) return send(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"));
+    return fetch(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"), name);
+}
+const setFile = @import("cmd_config.zig").setFile;
+fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str) !void {
+    const a = c.gpa;
+    const cwd = std.Io.Dir.cwd();
+    const original = try std.process.currentPathAlloc(c.io, a);
+    const file = try localPath(c, url);
+    const source = if (starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
+    const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));
+    const stem = if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
+    const dest = if (rest.len != 0) rest[0] else if (opt.bare) fmt(c, "{s}.git", .{stem}) else stem;
+    const head = remote.find("HEAD");
+    var default = remote.head;
+    if (default == null and head != null) for (remote.list.items) |ref| {
+        if (starts(ref.name, "refs/heads/") and ref.id.eql(head.?.id)) {
+            default = ref.name;
+            break;
+        }
+    };
+    const chosen = if (opt.branch) |b| remote.find(fmt(c, "refs/heads/{s}", .{b})) orelse remote.find(fmt(c, "refs/tags/{s}", .{b})) orelse return error.UnknownBranch else if (default) |d| remote.find(d) else head;
+    const branch = if (chosen) |ref| if (starts(ref.name, "refs/heads/")) short(ref.name) else null else null;
+    if (dest.len == 0 or c.env.contains("GIT_DIR") or c.env.contains("GIT_WORK_TREE") or c.env.contains("GIT_INDEX_FILE")) return error.BadDestination;
+    if (!opt.quiet) try c.err.print("Cloning into {s}'{s}'...\n", .{ if (opt.bare) @as(Str, "bare repository ") else "", dest });
+    var made = true;
+    if (fs_path.dirname(dest)) |parent| try cwd.createDirPath(c.io, parent);
+    cwd.createDir(c.io, dest, .default_dir) catch |e| {
+        if (e != error.PathAlreadyExists) return e;
+        made = false;
+        var dir = try cwd.openDir(c.io, dest, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(c.io);
+        var it = dir.iterate();
+        if (try it.next(c.io) != null) return error.NonEmptyDirectory;
+    };
+    errdefer if (made) cwd.deleteTree(c.io, dest) catch {};
+    const root = try cwd.realPathFileAlloc(c.io, dest, a);
+    var init_args: std.ArrayList([:0]const u8) = .empty;
+    try init_args.append(a, "-q");
+    if (opt.bare) try init_args.append(a, "--bare");
+    if (remote.algo == .sha256) try init_args.append(a, "--object-format=sha256");
+    // A detached bare clone sets HEAD explicitly. Avoid implicitly locking it
+    // again when installing the branch named by init.defaultBranch.
+    if (opt.bare and branch == null and chosen != null) {
+        var n: usize = 0;
+        while (remote.find(fmt(c, "refs/heads/unborn-{d}", .{n})) != null) n += 1;
+        try init_args.appendSlice(a, &.{ "-b", try std.fmt.allocPrintSentinel(a, "unborn-{d}", .{n}, 0) });
+    }
+    if (branch) |b| try init_args.appendSlice(a, &.{ "-b", try a.dupeZ(u8, b) });
+    try init_args.append(a, try a.dupeZ(u8, root));
+    try @import("cmd_init.zig").execute(c, init_args.items);
+    var repo = try t.open(c, if (opt.bare) root else fmt(c, "{s}/.git", .{root}));
+    const config = fmt(c, "{s}/config", .{repo.path});
+    try setFile(c, config, "remote.origin.url", source);
+    if (!opt.bare) {
+        const pattern = if (opt.single and branch != null) branch.? else "*";
+        try setFile(c, config, "remote.origin.fetch", fmt(c, "+refs/heads/{s}:refs/remotes/origin/{s}", .{ pattern, pattern }));
+        if (branch) |b| {
+            try setFile(c, config, try std.fmt.allocPrintSentinel(a, "branch.{s}.remote", .{b}, 0), "origin");
+            try setFile(c, config, try std.fmt.allocPrintSentinel(a, "branch.{s}.merge", .{b}, 0), chosen.?.name);
+        }
+    }
+    if (opt.no_tags) try setFile(c, config, "remote.origin.tagOpt", "--no-tags");
+    var wants: Ids = .empty;
+    var updates: Updates = .empty;
+    for (remote.list.items) |ref| {
+        const selected = chosen != null and eq(chosen.?.name, ref.name);
+        if (starts(ref.name, "refs/heads/")) {
+            if (opt.single and !selected) continue;
+            const name = if (opt.bare) ref.name else fmt(c, "refs/remotes/origin/{s}", .{short(ref.name)});
+            try updates.append(a, .{ .name = name, .new = ref.id });
+            if (!opt.bare and selected) try updates.append(a, .{ .name = ref.name, .new = ref.id });
+        } else if (starts(ref.name, "refs/tags/") and (!opt.no_tags or selected)) {
+            try updates.append(a, .{ .name = ref.name, .new = ref.id });
+        } else continue;
+        try wants.append(a, ref.id);
+    }
+    if (chosen) |ref| if (branch == null) {
+        try wants.append(a, ref.id);
+        try updates.append(a, .{ .name = "HEAD", .new = ref.peeled orelse ref.id, .no_deref = true });
+    };
+    if (!opt.bare) if (default) |name| {
+        if (starts(name, "refs/heads/") and (!opt.single or (chosen != null and eq(chosen.?.name, name))) and remote.find(name) != null)
+            try updates.append(a, .{ .name = "refs/remotes/origin/HEAD", .target = fmt(c, "refs/remotes/origin/{s}", .{short(name)}) });
+    };
+    const bytes = try remote.download(&repo, wants.items);
+    try t.install(c, &repo, bytes, updates.items, wants.items, false, fmt(c, "clone: from {s}", .{source}), null);
+    if (remote.list.items.len == 0) try c.err.writeAll("warning: You appear to have cloned an empty repository.\n");
+    if (!opt.bare and !opt.no_checkout and chosen != null) {
+        var state = try @import("cmd_index.zig").initState(c, &repo, root);
+        try @import("cmd_checkout.zig").execute(&state, "reset", &.{ "--hard", "-q", "HEAD" }, root);
+    }
+    if (!opt.quiet and !starts(url, "file://")) try c.err.writeAll("done.\n");
+}
+const RefSpec = struct {
+    src: Str,
+    dst: ?Str,
+    force: bool,
+    fn parse(input: Str) RefSpec {
+        const force = starts(input, "+");
+        var parts = std.mem.splitScalar(u8, input[@intFromBool(force)..], ':');
+        const src = parts.next().?;
+        return .{ .src = src, .dst = parts.next(), .force = force };
+    }
+    fn map(spec: RefSpec, c: *Ctx, name: Str) ?Str {
+        const dst = spec.dst orelse return null;
+        if (std.mem.indexOfScalar(u8, spec.src, '*')) |at| {
+            if (name.len < spec.src.len - 1 or !starts(name, spec.src[0..at]) or !std.mem.endsWith(u8, name, spec.src[at + 1 ..])) return null;
+            const i = std.mem.indexOfScalar(u8, dst, '*') orelse return null;
+            return fmt(c, "{s}{s}{s}", .{ dst[0..i], name[at .. name.len - (spec.src.len - at - 1)], dst[i + 1 ..] });
+        }
+        return if (eq(name, spec.src) or eq(short(name), spec.src)) dst else null;
+    }
+};
+fn full(c: *Ctx, name: Str, tag: bool) !Str {
+    if (name.len == 0) return error.BadRef;
+    const dest = if (starts(name, "refs/")) name else fmt(c, "refs/{s}/{s}", .{ if (tag) @as(Str, "tags") else "heads", name });
+    if (!refs.valid(dest, false, false)) return error.BadRef;
+    return dest;
+}
+const Selection = struct { ref: RemoteRef, dest: ?Str, merge: bool, force: bool, auto: bool = false };
+fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, configured: ?Str, remote_name: Str) !void {
+    const a = c.gpa;
+    const cfg = try refs.readConfig(r);
+    var store: refs.Store = .{ .repo = r };
+    const head = try store.follow("HEAD");
+    const branch = fmt(c, "branch.{s}", .{short(head.name)});
+    const merge = if (eq(cfg.get(branch, "remote") orelse remote_name, remote_name)) cfg.get(branch, "merge") else null;
+    const default = RefSpec.parse(configured orelse "HEAD");
+    const specs = if (args.len > 0) args else &[_]Str{configured orelse "HEAD"};
+    var selected: std.ArrayList(Selection) = .empty;
+    var updates: Updates = .empty;
+    const zero: Oid = .{ .algo = r.algo };
+    for (specs) |raw| {
+        const spec = RefSpec.parse(raw);
+        const wildcard = std.mem.indexOfScalar(u8, spec.src, '*') != null;
+        const single = if (wildcard) null else remote.find(spec.src) orelse return error.NoSuchRemoteRef;
+        for (remote.list.items) |ref| {
+            if (single) |one| {
+                if (!eq(one.name, ref.name)) continue;
+            }
+            const dest = spec.map(c, ref.name);
+            if (wildcard and dest == null) continue;
+            const mapping = default.map(c, ref.name);
+            const integrate = !wildcard or eq(merge orelse "", ref.name);
+            try selected.append(a, .{ .ref = ref, .dest = dest orelse mapping, .merge = integrate, .force = spec.force or opt.force });
+            if (mapping != null and dest != null and !eq(mapping.?, dest.?)) try updates.append(a, .{ .name = mapping.?, .new = ref.id, .no_deref = true });
+        }
+        if (opt.prune and wildcard) {
+            const reverse: RefSpec = .{ .src = spec.dst orelse return error.BadRefspec, .dst = spec.src, .force = false };
+            for (try store.list()) |local| {
+                if (local.value.target != null) continue;
+                const src = reverse.map(c, local.name) orelse continue;
+                if (remote.find(src) == null) {
+                    if (eq(local.name, head.name) and !refs.boolean(cfg.get("core", "bare"), false)) return error.CurrentBranch;
+                    try updates.append(a, .{ .name = local.name, .old = local.value.oid, .new = zero, .no_deref = true });
+                }
+            }
+        }
+    }
+    var wants: Ids = .empty;
+    for (selected.items) |item| try wants.append(a, item.ref.id);
+    const primary = wants.items.len;
+    const follow = opt.tags or (!opt.no_tags and !eq(cfg.get(fmt(c, "remote.{s}", .{remote_name}), "tagOpt") orelse "", "--no-tags") and (for (specs) |spec| {
+        if (RefSpec.parse(spec).dst != null) break true;
+    } else false));
+    if (follow) outer: for (remote.list.items) |ref| {
+        if (!starts(ref.name, "refs/tags/")) continue;
+        for (selected.items) |item| if (eq(item.ref.name, ref.name)) continue :outer;
+        if (!opt.tags and (try store.raw(ref.name)).oid != null) continue;
+        try selected.append(a, .{ .ref = ref, .dest = ref.name, .merge = false, .force = opt.force, .auto = !opt.tags });
+        if (opt.tags or ref.peeled != null) try wants.append(a, ref.id);
+    };
+    const data = try remote.download(r, wants.items);
+    const p = if (data.len > 0) try @import("pack.zig").decode(a, r.algo, data) else null;
+    var graph: t.Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
+    try graph.walk(wants.items[0..primary], false, null);
+    var output: std.Io.Writer.Allocating = .init(a);
+    var clean = std.mem.trimEnd(u8, url, "/");
+    if (std.mem.endsWith(u8, clean, ".git")) clean = clean[0 .. clean.len - 4];
+    var changed = updates.items.len != 0;
+    for ([_]bool{ true, false }) |integrate| {
+        for (selected.items) |item| {
+            if (item.merge != integrate) continue;
+            const ref = item.ref;
+            if (item.auto and !graph.seen.contains(ref.peeled orelse ref.id) and !r.hasObject(&(ref.peeled orelse ref.id))) continue;
+            const tag = starts(ref.name, "refs/tags/");
+            const desc = if (eq(ref.name, "HEAD")) "" else fmt(c, "{s} '{s}' of ", .{ if (tag) @as(Str, "tag") else "branch", short(ref.name) });
+            try output.writer.print("{x}\t{s}\t{s}{s}\n", .{ ref.id.bytes(), if (integrate) @as(Str, "") else "not-for-merge", desc, clean });
+            const target = item.dest orelse continue;
+            if (target.len == 0) continue;
+            const dest = try full(c, target, false);
+            if (eq(dest, head.name) and !refs.boolean(cfg.get("core", "bare"), false)) return error.CurrentBranch;
+            const old = (try store.raw(dest)).oid orelse zero;
+            if (old.eql(ref.id)) continue;
+            if (!item.force and !old.eql(zero)) {
+                if (starts(dest, "refs/tags/") or (starts(dest, "refs/heads/") and !try graph.ancestor(old, ref.id))) return error.NonFastForward;
+            }
+            try updates.append(a, .{ .name = dest, .old = old, .new = ref.id, .no_deref = true });
+            changed = true;
+        }
+    }
+    try t.installDecoded(c, r, data, p, updates.items, wants.items[0..primary], false, "fetch", output.written());
+    if (!opt.quiet and (changed or args.len > 0 or configured == null)) try c.err.print("From {s}\n", .{clean});
+}
+const Change = struct { src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
+fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {
+    try c.err.print("To {s}\n ! [rejected]        {s} -> {s} ({s})\nerror: failed to push some refs to '{s}'\n", .{ url, short(change.src), short(change.dst), reason, url });
+    if (eq(reason, "non-fast-forward")) try c.err.writeAll("hint: Updates were rejected because the tip of your current branch is behind\n" ++
+        "hint: its remote counterpart. If you want to integrate the remote changes,\n" ++
+        "hint: use 'git pull' before pushing again.\n" ++
+        "hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n");
+    return error.Rejected;
+}
+fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, tracking: ?Str) !void {
+    const a = c.gpa;
+    const zero: Oid = .{ .algo = r.algo };
+    const w = remote.w;
+    var store: refs.Store = .{ .repo = r };
+    const head = try store.follow("HEAD");
+    if (!has(remote.caps, "report-status") or (opt.atomic and !has(remote.caps, "atomic"))) return error.MissingCapability;
+    if (opt.delete and (args.len == 0 or opt.tags or opt.all)) return error.Usage;
+    var specs: std.ArrayList(Str) = .empty;
+    for (args) |arg| {
+        const spec = RefSpec.parse(arg);
+        if (std.mem.indexOfScalar(u8, spec.src, '*') != null) {
+            if (opt.delete or spec.dst == null) return error.BadRefspec;
+            for (try store.list()) |ref| if (spec.map(c, ref.name)) |dst| {
+                try specs.append(a, fmt(c, "{s}{s}:{s}", .{ if (spec.force) @as(Str, "+") else "", ref.name, dst }));
+            };
+        } else try specs.append(a, arg);
+    }
+    if (opt.tags or opt.all) {
+        for (try store.list()) |ref| {
+            if ((opt.tags and starts(ref.name, "refs/tags/")) or (opt.all and starts(ref.name, "refs/heads/"))) try specs.append(a, ref.name);
+        }
+    } else if (args.len == 0) {
+        if (!starts(head.name, "refs/heads/")) return error.DetachedHead;
+        const cfg = try refs.readConfig(r);
+        const upstream = cfg.get(fmt(c, "branch.{s}", .{short(head.name)}), "merge");
+        if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+        try specs.append(a, head.name);
+    }
+    var changes: std.ArrayList(Change) = .empty;
+    var wants: Ids = .empty;
+    var haves: Ids = .empty;
+    var local: Updates = .empty;
+    var graph: t.Graph = .{ .repo = r };
+    for (specs.items) |raw| {
+        const spec = RefSpec.parse(raw);
+        if (std.mem.count(u8, raw, ":") > 1) return error.BadRefspec;
+        if (opt.delete and spec.dst != null) return error.BadRefspec;
+        const deleting = opt.delete or spec.src.len == 0;
+        const src = if (deleting) "" else if (eq(spec.src, "HEAD")) head.name else spec.src;
+        const found = if (deleting) null else store.lookup(src);
+        if (found != null and found.?.ambiguous) return error.Ambiguous;
+        const new = if (deleting) zero else if (found) |m| m.oid else try refs.resolve(r, src, null);
+        const target = if (opt.delete) spec.src else spec.dst orelse if (found) |m| m.name else return error.BadRefspec;
+        const dst = if (remote.find(target)) |ref| ref.name else try full(c, target, found != null and starts(found.?.name, "refs/tags/"));
+        if (!starts(dst, "refs/")) return error.BadRef;
+        const old = if (remote.find(dst)) |ref| ref.id else zero;
+        if (deleting and old.eql(zero)) {
+            try c.err.print("error: unable to delete '{s}': remote ref does not exist\nerror: failed to push some refs to '{s}'\n", .{ target, url });
+            return error.Rejected;
+        }
+        if (deleting and !has(remote.caps, "delete-refs")) return error.DeleteUnsupported;
+        if (old.eql(new)) continue;
+        var change: Change = .{ .src = if (eq(spec.src, "HEAD")) "HEAD" else src, .dst = dst, .old = old, .new = new };
+        if (!deleting and !old.eql(zero)) {
+            const reason: ?Str = if (starts(dst, "refs/tags/")) "already exists" else if (!r.hasObject(&old)) "fetch first" else if (!try graph.ancestor(old, new)) "non-fast-forward" else null;
+            if (reason) |why| {
+                if (!spec.force and !opt.force) {
+                    try flush(w);
+                    try remote.finish();
+                    return reject(c, url, change, why);
+                }
+                change.forced = true;
+            }
+        }
+        for (changes.items) |other| if (eq(other.dst, dst)) return error.DuplicateDestination;
+        try changes.append(a, change);
+        if (!deleting) try wants.append(a, new);
+        if (tracking) |pattern| if (RefSpec.parse(pattern).map(c, dst)) |name| {
+            try local.append(a, .{ .name = name, .new = new, .no_deref = true });
+        };
+    }
+    for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
+    const ofs = has(remote.caps, "ofs-delta");
+    const data = if (wants.items.len > 0) try t.encode(r, wants.items, haves.items, ofs) else "";
+    const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
+    for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));
+    try flush(w);
+    if (changes.items.len == 0) {
+        try remote.finish();
+        if (!opt.quiet) try c.err.writeAll("Everything up-to-date\n");
+        return;
+    }
+    try w.writeAll(data);
+    try remote.closeInput();
+    const result = try remote.in.next() orelse return error.NoStatus;
+    if (!eq(result, "unpack ok")) return error.UnpackFailed;
+    var rejected = false;
+    for (changes.items) |change| {
+        const status = try remote.in.next() orelse return error.NoStatus;
+        if (eq(status, fmt(c, "ok {s}", .{change.dst}))) continue;
+        const prefix = fmt(c, "ng {s} ", .{change.dst});
+        if (!starts(status, prefix)) return error.BadStatus;
+        if (!rejected) try c.err.print("To {s}\n", .{url});
+        rejected = true;
+        try c.err.print(" ! [remote rejected] {s} -> {s} ({s})\n", .{ short(change.src), short(change.dst), status[prefix.len..] });
+    }
+    if (try remote.in.next() != null) return error.ExtraStatus;
+    try remote.finish();
+    if (rejected) {
+        try c.err.print("error: failed to push some refs to '{s}'\n", .{url});
+        return error.Rejected;
+    }
+    if (local.items.len > 0) try t.install(c, r, "", local.items, &.{}, false, "update by push", null);
+    if (!opt.quiet) {
+        try c.err.print("To {s}\n", .{url});
+        for (changes.items) |change| {
+            const dst = short(change.dst);
+            if (change.new.eql(zero)) {
+                try c.err.print(" - [deleted]         {s}\n", .{dst});
+                continue;
+            }
+            const kind = if (starts(change.dst, "refs/tags/")) @as(Str, "[new tag]") else "[new branch]";
+            const summary = if (change.old.eql(zero)) kind else fmt(c, "{s}{s}{s}", .{ hex(c, change.old)[0..7], if (change.forced) @as(Str, "...") else "..", hex(c, change.new)[0..7] });
+            try c.err.print(" {c} {s:<17} {s} -> {s}{s}\n", .{ if (change.old.eql(zero)) @as(u8, '*') else if (change.forced) @as(u8, '+') else ' ', summary, short(change.src), dst, if (change.forced) @as(Str, " (forced update)") else "" });
+        }
+    }
+}

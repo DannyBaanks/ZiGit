@@ -33,7 +33,7 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) void {
     };
 }
 
-fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
+pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const a = ctx.gpa;
     const io = ctx.io;
     var quiet = false;

@@ -1,0 +1,142 @@
+//! Shared graph traversal, pack validation and ref publication.
+const std = @import("std");
+const o = @import("object.zig");
+const tree = @import("tree.zig");
+const commit = @import("commit.zig");
+const pack = @import("pack.zig");
+const pw = @import("pack_write.zig");
+const refs = @import("refs.zig");
+const Repo = @import("repo.zig").Repo;
+const Ctx = @import("main.zig").Ctx;
+const Oid = o.Oid;
+const Str = []const u8;
+pub fn eq(a: Str, b: Str) bool {
+    return std.mem.eql(u8, a, b);
+}
+pub fn starts(a: Str, b: Str) bool {
+    return std.mem.startsWith(u8, a, b);
+}
+pub fn fmt(c: *Ctx, comptime f: Str, args: anytype) Str {
+    return std.fmt.allocPrint(c.gpa, f, args) catch c.die("out of memory", .{});
+}
+pub fn hex(c: *Ctx, id: Oid) Str {
+    return fmt(c, "{x}", .{id.bytes()});
+}
+pub fn open(c: *Ctx, path: Str) !Repo {
+    var env = try c.env.clone(c.gpa);
+    try env.put("GIT_DIR", path);
+    var fail: @import("repo.zig").OpenFailure = .{};
+    return @import("repo.zig").open(c.io, c.gpa, &env, &fail);
+}
+pub const Graph = struct {
+    repo: *const Repo,
+    incoming: ?*const pack.Pack = null,
+    seen: std.AutoHashMapUnmanaged(Oid, o.Kind) = .empty,
+    const Edge = struct { id: Oid, kind: ?o.Kind = null };
+    fn get(g: *Graph, id: Oid) !o.Object {
+        if (g.incoming) |p| if (p.by_id.get(id)) |i| return p.entries[i].obj;
+        const obj = try g.repo.readObject(&id);
+        if (!o.hash(id.algo, obj.kind, obj.data).eql(id)) return error.BadHash;
+        return obj;
+    }
+    // Parent-only walks also serve as the fast-forward test.
+    pub fn walk(g: *Graph, roots: []const Oid, parents: bool, output: ?*std.Io.Writer) !void {
+        const a = g.repo.gpa;
+        var pending: std.ArrayList(Edge) = .empty;
+        for (roots) |id| try pending.append(a, .{ .id = id });
+        while (pending.pop()) |edge| {
+            const id = edge.id;
+            const item = try g.seen.getOrPut(a, id);
+            if (item.found_existing) {
+                if (edge.kind != null and edge.kind.? != item.value_ptr.*) return error.BadLink;
+                continue;
+            }
+            const obj = try g.get(id);
+            if (edge.kind != null and edge.kind.? != obj.kind) return error.BadLink;
+            item.value_ptr.* = obj.kind;
+            if (output) |w| try w.print("{x}\n", .{id.bytes()});
+            var lines = std.mem.splitScalar(u8, obj.data, '\n');
+            switch (obj.kind) {
+                .blob => {},
+                .tree => {
+                    try tree.validate(id.algo, obj.data);
+                    var it = tree.iterate(id.algo, obj.data);
+                    while (try it.next()) |e| {
+                        if (e.mode == 0o160000) continue;
+                        try pending.append(a, .{ .id = e.oid, .kind = if (e.isTree()) .tree else .blob });
+                    }
+                },
+                .commit => {
+                    try commit.validateCommit(id.algo, obj.data);
+                    const line = lines.next().?;
+                    if (!parents) try pending.append(a, .{ .id = try Oid.parseHex(id.algo, line[5..]), .kind = .tree });
+                    while (lines.next()) |l| {
+                        if (!starts(l, "parent ")) break;
+                        try pending.append(a, .{ .id = try Oid.parseHex(id.algo, l[7..]), .kind = .commit });
+                    }
+                },
+                .tag => {
+                    try commit.validateTag(id.algo, obj.data);
+                    const target = try Oid.parseHex(id.algo, lines.next().?[7..]);
+                    try pending.append(a, .{ .id = target, .kind = o.Kind.parse(lines.next().?[5..]) });
+                },
+            }
+        }
+    }
+    pub fn ancestor(g: Graph, old: Oid, new: Oid) !bool {
+        var history: Graph = .{ .repo = g.repo, .incoming = g.incoming };
+        try history.walk(&.{new}, true, null);
+        return history.seen.contains(old);
+    }
+};
+pub fn encode(repo: *const Repo, wants: []const Oid, haves: []const Oid, ofs: bool) !Str {
+    var g: Graph = .{ .repo = repo };
+    try g.walk(haves, false, null);
+    var lines: std.Io.Writer.Allocating = .init(repo.gpa);
+    try g.walk(wants, false, &lines.writer);
+    return pw.encode(repo, lines.written(), .{ .ofs = ofs });
+}
+pub fn install(c: *Ctx, r: *const Repo, data: Str, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
+    const a = c.gpa;
+    const p = if (data.len != 0) try pack.decode(a, r.algo, data) else null;
+    return installDecoded(c, r, data, p, updates, extra, deny_ff, msg, fetch_head);
+}
+pub fn installDecoded(c: *Ctx, r: *const Repo, data: Str, p: ?pack.Pack, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
+    const a = c.gpa;
+    var graph: Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
+    try graph.walk(extra, false, null);
+    const zero: Oid = .{ .algo = r.algo };
+    for (updates) |u| {
+        const id = u.new orelse continue;
+        if (id.eql(zero)) continue;
+        try graph.walk(&.{id}, false, null);
+        if (starts(u.name, "refs/heads/")) {
+            if (graph.seen.get(id) != .commit) return error.NotCommit;
+            if (deny_ff) if (u.old) |old| if (!old.eql(zero) and !try graph.ancestor(old, id)) return error.NonFastForward;
+        }
+    }
+    var tx = try @import("cmd_refs.zig").transaction(c, r, msg, false);
+    defer tx.deinit();
+    const dir = r.commonDir();
+    var created: []const pw.Output = &.{};
+    errdefer for (created) |f| dir.deleteFile(c.io, f.path) catch {};
+    if (p) |incoming| {
+        if (incoming.entries.len > 0) {
+            const stem = fmt(c, "objects/pack/pack-{x}", .{incoming.sum.bytes()});
+            const idx = fmt(c, "{s}.idx", .{stem});
+            if (dir.access(c.io, idx, .{})) |_| {} else |e| {
+                if (e != error.FileNotFound) return e;
+                const files = try @import("pack_index.zig").build(a, incoming, .{});
+                const out = try a.alloc(pw.Output, 3);
+                out[0] = .{ .dir = dir, .path = fmt(c, "{s}.pack", .{stem}), .data = data, .exclusive = true };
+                out[1] = .{ .dir = dir, .path = fmt(c, "{s}.rev", .{stem}), .data = files.rev, .exclusive = true };
+                out[2] = .{ .dir = dir, .path = idx, .data = files.idx, .exclusive = true };
+                try pw.publish(a, c.io, out);
+                created = out;
+            }
+        }
+    }
+    try tx.prepare(updates);
+    if (fetch_head) |bytes| try tx.stageFetchHead(bytes);
+    try tx.commitAtomic();
+}

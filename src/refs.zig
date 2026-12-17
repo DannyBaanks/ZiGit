@@ -861,6 +861,44 @@ pub const Transaction = struct {
         complete = true;
     }
 
+    pub fn stageFetchHead(tx: *Transaction, data: Str) !void {
+        const l = try tx.lock("FETCH_HEAD", null);
+        try l.write(tx.store.repo.io, data);
+    }
+
+    /// Keep every lock until the whole transport batch has succeeded.
+    pub fn commitAtomic(tx: *Transaction) !void {
+        const io = tx.store.repo.io;
+        defer for (tx.locks.items) |l| {
+            const base = std.fs.path.basename(l.name);
+            if (l.log_backup) |backup| {
+                if (!tx.committed and l.published) {
+                    l.dir.rename(backup, l.dir, base, io) catch {};
+                } else l.dir.deleteFile(io, backup) catch {};
+            } else if (!tx.committed and l.published) l.dir.deleteFile(io, base) catch {};
+            l.published = false; // The original lock is still present.
+        };
+        for (tx.locks.items) |l| {
+            if (l.action == .hold) continue;
+            const base = std.fs.path.basename(l.name);
+            const backup = tx.store.fmt("{s}.old.lock", .{l.path});
+            if (l.dir.hardLink(base, l.dir, backup, io, .{})) {
+                l.log_backup = backup;
+            } else |err| if (err != error.FileNotFound) return err;
+            if (l.action == .remove) {
+                if (l.log_backup == null) continue;
+                try l.dir.deleteFile(io, base);
+            } else {
+                const tmp = tx.store.fmt("{s}.new.lock", .{l.path});
+                try l.dir.hardLink(l.path, l.dir, tmp, io, .{});
+                errdefer l.dir.deleteFile(io, tmp) catch {};
+                try l.dir.rename(tmp, l.dir, base, io);
+            }
+            l.published = true;
+        }
+        tx.committed = true;
+    }
+
     pub fn commit(tx: *Transaction) !void {
         for (tx.groups.items) |group| try tx.publishGroup(tx.locks.items[group.begin..group.end]);
         if (tx.deletions.items.len != 0) {

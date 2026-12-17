@@ -31,7 +31,7 @@ pub fn run(ctx: *main.Ctx, cmd: Str, args: Args) void {
     ctx.exit(s.code);
 }
 
-fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
+pub fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
     s.cfg = try refs.readConfig(s.repo);
     if (eq(cmd, "branch")) return branch.run(s, args);
     if (refs.boolean(s.cfg.get("core", "bare"), false) and !eq(cmd, "read-tree") and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});

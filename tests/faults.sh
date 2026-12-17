@@ -414,6 +414,58 @@ for call in "${pack_calls[@]}"; do
 	if [[ $published == 3 ]]; then break; fi
 done
 [[ $published == 3 ]] || exit 2
+# Both endpoints inherit the injector. Probe the pack writes and ref
+# renames independently of the number of packets written to the pipes.
+transport_fixture() {
+    git init -qb main --bare "$1" || exit 2
+    if [[ $operation == fetch ]]; then
+        cd "$1" || exit 2
+        args=(fetch -q "$ROOT/transport-src" '+refs/heads/*:refs/remotes/origin/*')
+        printf 'previous\n' >FETCH_HEAD
+    else
+        cd "$ROOT/transport-src" || exit 2
+        args=(push -q --atomic "$1" main topic)
+    fi
+}
+git init -qb main "$ROOT/transport-src" &&
+git -C "$ROOT/transport-src" commit -qm start --allow-empty &&
+git -C "$ROOT/transport-src" branch topic || exit 2
+for operation in fetch push; do
+    transport_fixture "$ROOT/$operation-probe"
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *([0-9]+ +)?([a-z0-9]+) *\(.*/\2/p' "$REF_TRACE")
+    declare -A seen_transport=()
+    published=0
+    for call in "${calls[@]}"; do
+        seen_transport[$call]=$(( ${seen_transport[$call]:-0} + 1 ))
+        case "$call" in
+            pwrite*) errors=(ENOSPC EIO) ;;
+            rename*) ((published+=1)); errors=(EIO) ;;
+            write*) [[ $published == 3 ]] || continue; errors=(ENOSPC EIO) ;;
+            *) continue ;;
+        esac
+        for fault in "${errors[@]}"; do
+            spec="$call:when=${seen_transport[$call]}:error=$fault"
+            target="$ROOT/$operation-$spec"
+            transport_fixture "$target"
+            if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err &&
+               grep -q '(INJECTED)' "$REF_TRACE" &&
+               [[ -z $(find "$target" -name '*.lock' -o -type f \( -path '*/objects/*' -o -path '*/refs/*' -o -path '*/logs/*' \)) ]] &&
+               [[ $operation == push || $(cat "$target/FETCH_HEAD") == previous ]] &&
+               "$ZIGIT" "${args[@]}" &&
+               [[ $(git -C "$target" show-ref | wc -l) == 2 ]] &&
+               git -C "$target" fsck --strict >out 2>err; then
+                echo "ok     $operation/$spec"
+                ((pass+=1))
+            else
+                echo "FAIL   $operation/$spec"
+                failed+=("$operation/$spec")
+                ((fail+=1))
+            fi
+        done
+    done
+    [[ $published -ge 5 ]] || exit 2
+done
 
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
