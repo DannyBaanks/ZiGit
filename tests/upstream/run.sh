@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -44,6 +44,11 @@ case "$SUITE" in
         fi
         case "$1" in
             log|rev-list|rev-parse|show|describe|tag|shortlog|name-rev) exec "$ZIGIT" "$@" ;;
+            *) exec "$BUILT_GIT" "$@" ;;
+        esac ;;
+    t1450-*|t1410-*|t5304-*|t6500-*|t7700-*|t390[345]-*)
+        case "$1" in
+            fsck|gc|repack|prune|prune-packed|count-objects|pack-refs|reflog|stash) exec "$ZIGIT" "$@" ;;
             *) exec "$BUILT_GIT" "$@" ;;
         esac ;;
     t5500-*|t5510-*|t5512-*|t5516-*|t5601-*)
@@ -130,7 +135,7 @@ for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t14
               t4015-diff-whitespace t4017-diff-retval t4033-diff-patience t4050-diff-histogram t4052-stat-output \
               t2000-conflict-when-checking-files-out t2006-checkout-index-basic t2007-checkout-symlink t2008-checkout-subdir t2009-checkout-statinfo \
               t2014-checkout-switch t2060-switch t2070-restore t7102-reset t3200-branch \
-              t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune \
+              t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune t1450-fsck t6500-gc t7700-repack t1410-reflog t3903-stash t3904-stash-patch t3905-stash-include-untracked \
               t5500-fetch-pack t5510-fetch t5512-ls-remote t5516-fetch-push t5601-clone \
               t4200-rerere t6010-merge-base t6403-merge-file t1000-read-tree-m-3way t6400-merge-df t7600-merge t6402-merge-rename t3501-revert-cherry-pick t3505-cherry-pick-empty t3508-cherry-pick-many-commits t3400-rebase t3403-rebase-skip; do
     (

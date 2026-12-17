@@ -124,6 +124,8 @@ pub fn main(init: std.process.Init) !void {
         @import("cmd_diff.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_transport.zig").handles(cmd)) {
         @import("cmd_transport.zig").run(&ctx, cmd, args);
+    } else if (@import("cmd_maint.zig").handles(cmd)) {
+        @import("cmd_maint.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_pack.zig").handles(cmd)) {
         @import("cmd_pack.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {

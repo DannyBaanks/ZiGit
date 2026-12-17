@@ -1354,36 +1354,6 @@ t1050.26 Archive or fsck runs in Git
 t1050.27 Archive or fsck runs in Git
 t1050.28 Archive or fsck runs in Git
 t1050.29 Archive or fsck runs in Git
-t5304.1 Requires Git gc or prune
-t5304.2 Requires Git gc or prune
-t5304.3 Requires Git gc or prune
-t5304.4 Requires Git gc or prune
-t5304.5 Requires Git gc or prune
-t5304.6 Requires Git gc or prune
-t5304.7 Requires Git gc or prune
-t5304.8 Requires Git gc or prune
-t5304.9 Requires Git gc or prune
-t5304.10 Requires Git gc or prune
-t5304.11 Requires Git gc or prune
-t5304.12 Requires Git gc or prune
-t5304.13 Requires Git gc or prune
-t5304.14 Requires Git gc or prune
-t5304.15 Requires Git gc or prune
-t5304.16 Requires Git gc or prune
-t5304.17 Requires Git gc or prune
-t5304.18 Requires Git gc or prune
-t5304.19 Requires Git gc or prune
-t5304.21 Requires Git gc or prune
-t5304.22 Requires Git gc or prune
-t5304.23 Requires Git gc or prune
-t5304.24 Requires Git gc or prune
-t5304.25 Requires Git gc or prune
-t5304.26 Requires Git gc or prune
-t5304.27 Requires Git gc or prune
-t5304.28 Requires Git gc or prune
-t5304.29 Requires Git gc or prune
-t5304.30 Requires Git gc or prune
-t5304.31 Requires Git gc or prune
 # F7 transport
 t5500.8 Requires Trace2 negotiation counters or packet trace
 t5500.9 Requires a shallow repository or depth negotiation
@@ -1959,3 +1929,141 @@ t7004.212 tag --merged and --no-merged unsupported
 t7004.213 tag --merged and --no-merged unsupported
 t7004.217 tag editor and TAG_EDITMSG lifecycle unsupported
 t7004.218 tag editor and TAG_EDITMSG lifecycle unsupported
+# F9 maintenance and stash
+t1410.2 Subcommand help output differs
+t1410.3 Subcommand help output differs
+t1410.4 Reflog path filtering after -- is unsupported
+t1410.7 No --stale-fix traversal of incomplete commits
+t1410.8 No --stale-fix traversal of incomplete commits
+t1410.9 No --stale-fix traversal of incomplete commits
+t1410.10 Recovery depends on stale-fix expiration in case 8
+t1410.11 Recovery depends on stale-fix expiration in case 8
+t1410.12 Date-based delete and recovered fixture from case 11 required
+t1410.13 Counts depend on date-based deletion and rewind in cases 12-13
+t1410.14 Counts depend on date-based deletion and rewind in cases 12-13
+t1410.15 Counts depend on date-based deletion and rewind in cases 12-13
+t1410.16 Counts depend on date-based deletion and rewind in cases 12-13
+t1410.18 Counts depend on date-based deletion and rewind in cases 12-13
+t1410.23 Upstream expected failure for non-commit entries unexpectedly passes because ZiGit displays them all
+t1450.2 Alternate object databases are unsupported
+t1450.77 Alternate object databases are unsupported
+t1450.4 Loose corruption or unknown-type diagnostics differ
+t1450.5 Loose corruption or unknown-type diagnostics differ
+t1450.6 Loose corruption or unknown-type diagnostics differ
+t1450.80 Loose corruption or unknown-type diagnostics differ
+t1450.81 Loose corruption or unknown-type diagnostics differ
+t1450.83 Loose corruption or unknown-type diagnostics differ
+t1450.90 Loose corruption or unknown-type diagnostics differ
+t1450.53 HFS ignorable code points are not normalized
+t1450.54 HFS ignorable code points are not normalized
+t1450.76 Nested merge parent and path names differ
+t1450.79 Pack checksum failure diagnostics differ
+t1450.91 No gitattributes content size checks
+t1450.92 No gitattributes content size checks
+t1450.93 Missing linked-worktree index filename in diagnostic
+t5304.2 Global --git-dir with alternate object database is unsupported
+t5304.3 Stale temporary pack cleanup is outside the loose object sweep
+t5304.6 Invalid config file and line diagnostic differs
+t5304.21 No garbage collection of orphan indexes
+t5304.22 Shallow boundary file rewriting unsupported
+t5304.23 Shallow boundary file rewriting unsupported
+t5304.24 No alternate object database
+t5304.29 Bitmap generation unsupported
+t5304.30 Bitmap generation unsupported
+t5304.31 No recentObjectsHook execution
+t6500.4 Usage and help diagnostics differ
+t6500.5 Usage and help diagnostics differ
+t6500.7 No keep-largest-pack option
+t6500.8 No pre-auto-gc hook
+t6500.11 TTY prerequisite unavailable
+t6500.13 In-process reflog expiry produces no child trace
+t6500.14 In-process reflog expiry produces no child trace
+t6500.15 No filter repack configuration or trace
+t6500.16 No filter repack configuration or trace
+t6500.17 No cruft packs or global -c overrides
+t6500.18 No cruft packs or global -c overrides
+t6500.19 No cruft packs or global -c overrides
+t6500.21 No cruft packs or global -c overrides
+t6500.22 No cruft packs or global -c overrides
+t6500.23 No cruft packs or global -c overrides
+t6500.24 No cruft packs or global -c overrides
+t6500.26 No maximum cruft size or repack child trace
+t6500.27 No maximum cruft size or repack child trace
+t6500.28 No background gc daemon, log or pid lock
+t6500.29 No background gc daemon, log or pid lock
+t7700.2 Bitmap output unsupported
+t7700.3 Bitmap output unsupported
+t7700.4 Alternate object database unsupported
+t7700.5 Alternate object database unsupported
+t7700.6 Alternate object database unsupported
+t7700.7 Alternate object database unsupported
+t7700.8 Alternate object database unsupported
+t7700.9 Alternate object database unsupported
+t7700.10 Alternate object database unsupported
+t7700.11 Alternate object database unsupported
+t7700.12 Graft fixture depends on alternate objects and commits from case 4
+t7700.13 No --keep-pack option
+t7700.14 Missing pack diagnostic differs
+t7700.15 No implicit bare bitmaps or global -c overrides
+t7700.17 No implicit bare bitmaps or global -c overrides
+t7700.18 No implicit bare bitmaps or global -c overrides
+t7700.19 No implicit bare bitmaps or global -c overrides
+t7700.16 Bare repository fixture created by skipped bitmap case 15
+t7700.20 No object filters or filter destinations
+t7700.21 No object filters or filter destinations
+t7700.22 No object filters or filter destinations
+t7700.23 No object filters or filter destinations
+t7700.24 No object filters or filter destinations
+t7700.25 No object filters or filter destinations
+t7700.26 No object filters or filter destinations
+t7700.28 Multi-pack indexes and associated bitmaps unsupported
+t7700.29 Multi-pack indexes and associated bitmaps unsupported
+t7700.30 Multi-pack indexes and associated bitmaps unsupported
+t7700.31 Multi-pack indexes and associated bitmaps unsupported
+t7700.32 Multi-pack indexes and associated bitmaps unsupported
+t7700.33 Multi-pack indexes and associated bitmaps unsupported
+t7700.34 Multi-pack indexes and associated bitmaps unsupported
+t7700.35 Multi-pack indexes and associated bitmaps unsupported
+t7700.36 Multi-pack indexes and associated bitmaps unsupported
+t7700.37 TTY prerequisite unavailable
+t7700.43 Global -c configuration override unsupported
+t7700.44 Global -c configuration override unsupported
+t7700.45 Global -c configuration override unsupported
+t3903.1 Usage and subcommand help differ
+t3903.2 Usage and subcommand help differ
+t3903.3 Usage and subcommand help differ
+t3903.26 No staged-only stash
+t3903.30 No staged-only stash
+t3903.31 Invalid implicit push diagnostic differs
+t3903.35 Staged deletion followed by untracked recreation is refused
+t3903.39 Staged deletion followed by untracked recreation is refused
+t3903.44 Staged deletion followed by untracked recreation is refused
+t3903.45 Depends on symlink recreation in case 44
+t3903.46 Depends on symlink recreation in case 44
+t3903.50 Upstream known directory-file transition failure
+t3903.51 Upstream known directory-file transition failure
+t3903.52 Argument-count diagnostics differ
+t3903.53 Argument-count diagnostics differ
+t3903.54 Argument-count diagnostics differ
+t3903.58 Argument-count diagnostics differ
+t3903.64 No patience option in stash show
+t3903.78 No dated stash selectors
+t3903.80 No patch or combined diff in stash list
+t3903.81 No patch or combined diff in stash list
+t3903.102 No interactive patch selection
+t3903.107 Unborn branch quiet diagnostic differs
+t3903.114 No synthetic ident for stash without user config
+t3903.117 Skip-worktree entries refused
+t3903.119 Directory-file transitions unsupported by merge batch
+t3903.120 Directory-file transitions unsupported by merge batch
+t3903.121 Directory-file transitions unsupported by merge batch
+t3904.2 No interactive patch selection
+t3904.3 No interactive patch selection
+t3904.4 No interactive patch selection
+t3904.5 No interactive patch selection
+t3904.6 No interactive patch selection
+t3904.8 No interactive patch selection
+t3905.3 Empty nested untracked directory remains after cleanup
+t3905.16 No --all capture of ignored files
+t3905.24 No --all capture of ignored files
+t3905.25 No --all capture of ignored files

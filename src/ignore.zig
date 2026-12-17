@@ -170,7 +170,7 @@ pub const Matcher = struct {
 
     // reachable[j] means that the pattern so far consumed j bytes. Stars
     // propagate forward, single-byte tokens backward, without backtracking.
-    fn glob(m: *Matcher, pat: Str, text: Str) !bool {
+    pub fn glob(m: *Matcher, pat: Str, text: Str) !bool {
         if (mem.indexOfAny(u8, pat, "*?[\\") == null)
             return if (m.fold) std.ascii.eqlIgnoreCase(pat, text) else mem.eql(u8, pat, text);
         if (m.scratch.len <= text.len) m.scratch = try m.s.ctx.gpa.alloc(bool, 2 * (text.len + 1));
