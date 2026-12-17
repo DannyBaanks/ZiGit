@@ -164,3 +164,39 @@ git init -q && echo old >f && git add f && git commit -qm base &&
 echo new >f && git config difftool.test.cmd false &&
 $G difftool -y --tool=test --trust-exit-code
 '
+t sign-hook-checkout-file exact '
+git init -q && echo old >f && git add f && git commit -qm first &&
+printf "#!/bin/sh\necho \"\$@\"\n" >.git/hooks/post-checkout &&
+chmod +x .git/hooks/post-checkout && echo changed >f && $G checkout -q -- f
+'
+t sign-hook-worktree exact '
+git init -q && git commit --allow-empty -qm first &&
+printf "#!/bin/sh\necho \"\$@\"\n" >.git/hooks/post-checkout &&
+chmod +x .git/hooks/post-checkout && $G worktree add -q --detach child HEAD
+'
+t sign-hook-clone exact '
+git init -q source && git -C source commit --allow-empty -qm first &&
+mkdir hooks && printf "#!/bin/sh\necho \"\$@\"\n" >hooks/post-checkout &&
+chmod +x hooks/post-checkout &&
+$G -c core.hooksPath="$PWD/hooks" clone -q source dest && rm -rf dest
+'
+if command -v ssh-keygen >/dev/null; then
+t sign-ssh-merge exact '
+test -f "$ROOT/signkey" || ssh-keygen -q -t ed25519 -N "" -f "$ROOT/signkey"
+git init -q && git config gpg.format ssh && git config user.signingKey "$ROOT/signkey" &&
+git config gpg.ssh.allowedSignersFile allowed &&
+echo "user $(cat "$ROOT/signkey.pub")" >allowed &&
+git commit -qm base --allow-empty && git checkout -qb side &&
+echo side >s && git add s && git commit -qm side &&
+git checkout -q master && echo main >m && git add m && git commit -qm main &&
+$G merge -q -S -m merged side && git verify-commit HEAD
+'
+t sign-ssh-config exact '
+test -f "$ROOT/signkey" || ssh-keygen -q -t ed25519 -N "" -f "$ROOT/signkey"
+git init -q && git config gpg.format ssh && git config user.signingKey "$ROOT/signkey" &&
+git config commit.gpgSign true && git config tag.gpgSign true &&
+$G commit -q --allow-empty -m via-config && $G tag -m release v1 &&
+$G commit -q --allow-empty --no-gpg-sign -m unsigned &&
+git cat-file commit HEAD && git cat-file tag v1
+'
+fi

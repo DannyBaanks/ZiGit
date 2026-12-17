@@ -198,3 +198,8 @@ pub const Transaction = struct {
         _ = run(&s, "reference-transaction", &.{if (tx.committed) "committed" else "aborted"}, .{ .data = data }) catch {};
     }
 };
+
+pub fn checkout(s: *State, before: ?@import("object.zig").Oid, after: @import("object.zig").Oid, branch: bool) !void {
+    const old = before orelse @import("object.zig").Oid{ .algo = s.repo.algo };
+    if (try run(s, "post-checkout", &.{ hex(s.ctx, old), hex(s.ctx, after), if (branch) "1" else "0" }, .{}) != 0) s.code = 1;
+}

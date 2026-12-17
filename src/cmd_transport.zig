@@ -775,6 +775,9 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         var state = try @import("cmd_index.zig").initState(c, &repo, root);
         // Like git: fill the index and work tree only; no ORIG_HEAD or reset reflog entry.
         try @import("cmd_checkout.zig").execute(&state, "read-tree", &.{ "--reset", "-u", "HEAD" }, root);
+        made = false;
+        try @import("sign_hooks.zig").checkout(&state, null, chosen.?.peeled orelse chosen.?.id, true);
+        if (state.code != 0) return error.Rejected;
     }
     if (local and !opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
     if (!opt.bare and !opt.no_checkout and opt.recurse.items.len > 0) {

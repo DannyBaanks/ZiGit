@@ -57,10 +57,11 @@ pub fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
     }
     if (action) |pending| {
         try pending.finish(s);
-        if (!pending.reset) {
-            const hex = @import("merge.zig").hex;
-            if (try @import("sign_hooks.zig").run(s, "post-checkout", &.{ hex(s, pending.before orelse .{ .algo = s.repo.algo }), hex(s, pending.id), "1" }, .{}) != 0) s.code = 1;
-        }
+        if (!pending.reset) try @import("sign_hooks.zig").checkout(s, pending.before, pending.id, true);
+    } else if (eq(cmd, "checkout") and try @import("sign_hooks.zig").exists(s, "post-checkout")) {
+        var store = refs.Store{ .repo = s.repo };
+        const id = (try store.follow("HEAD")).value.oid orelse Oid{ .algo = s.repo.algo };
+        try @import("sign_hooks.zig").checkout(s, id, id, false);
     }
 }
 

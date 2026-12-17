@@ -502,6 +502,10 @@ fn add(s: *State, all: []Tree, o: Options) !void {
         }
     }
     if (!o.quiet and o.checkout and !orphan) try s.ctx.out.print("HEAD is now at {s}\n", .{try branch.summary(s, id)});
+    if (o.checkout and !orphan) {
+        try @import("sign_hooks.zig").checkout(&child, null, id, true);
+        s.code = child.code;
+    }
 }
 fn dirty(s: *State, w: Tree) !bool {
     var r = try w.repo(s);
