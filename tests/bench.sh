@@ -38,6 +38,14 @@ with open(f'{root}/.zig-cache/{label}.tsv','w') as log:
             if os.getenv('BENCH_FILTER','') not in repo+' '+cmd:
                 continue
             for tool in ['git', z]:
+                # getrusage reports the largest child so far. Start a fresh
+                # parent per group to isolate that maximum from other commands.
+                if not timer:
+                    pid = os.fork()
+                    if pid:
+                        if os.waitpid(pid, 0)[1]:
+                            sys.exit(1)
+                        continue
                 samples, peaks = [], []
                 for _ in range(int(runs)):
                     start = time.monotonic_ns()
@@ -49,4 +57,6 @@ with open(f'{root}/.zig-cache/{label}.tsv','w') as log:
                     else:
                         peaks.append(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
                 emit(repo,cmd,os.path.basename(tool),statistics.median(samples),max(peaks),*samples)
+                if not timer:
+                    sys.exit(0)
 PY
