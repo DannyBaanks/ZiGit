@@ -25,3 +25,23 @@ $G multi-pack-index expire && git multi-pack-index verify &&
 git fsck --strict && git count-objects -v | grep "^packs:" &&
 rm -rf .git/objects/pack
 '
+t perf.each exact '
+git init -q && git init -q one && git init -q two &&
+git config --add run.repo one && git config --add run.repo two &&
+$G for-each-repo --config=run.repo -- rev-parse --show-toplevel
+'
+t perf.unpack exact '
+git init -q && blob=$(printf "a\0b" | git hash-object -w --stdin) &&
+name=$($G unpack-file "$blob") && [[ $name == .merge_file_?????? ]] &&
+stat -c %a "$name" && cat "$name"
+'
+t perf.unpack-tree exact 'git init -q && git commit -qm base --allow-empty && $G unpack-file HEAD'
+t perf.stage exact 'git init -q && echo a >a && $G stage a && git ls-files -s'
+t perf.init-db exact '$G init-db -q && git rev-parse --git-dir'
+t perf.fsck-objects exact 'git init -q && git commit -qm base --allow-empty && $G fsck-objects'
+t perf.local-time exact '
+git init -q && unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE &&
+TZ=Asia/Kathmandu $G commit -qm local --allow-empty &&
+git cat-file -p HEAD | awk "/^(author|committer)/ {print \$NF}" &&
+rm -rf .git
+'

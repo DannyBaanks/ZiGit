@@ -81,7 +81,7 @@ pub fn main(init: std.process.Init) !void {
 fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
     var ctx = context;
 
-    if (std.mem.eql(u8, cmd, "init")) {
+    if (std.mem.eql(u8, cmd, "init") or std.mem.eql(u8, cmd, "init-db")) {
         @import("cmd_init.zig").run(&ctx, args);
     } else if (@import("cmd_patch.zig").handles(cmd)) {
         @import("cmd_patch.zig").run(&ctx, cmd, args);
@@ -158,7 +158,11 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("cmd_transport.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_export.zig").handles(cmd)) {
         @import("cmd_export.zig").run(&ctx, cmd, args);
-    } else if (std.mem.eql(u8, cmd, "multi-pack-index")) {
+    } else if (std.mem.eql(u8, cmd, "stage")) {
+        @import("cmd_worktree.zig").run(&ctx, "add", args);
+    } else if (std.mem.eql(u8, cmd, "fsck-objects")) {
+        @import("cmd_maint.zig").run(&ctx, "fsck", args);
+    } else if (std.mem.eql(u8, cmd, "multi-pack-index") or std.mem.eql(u8, cmd, "unpack-file") or std.mem.eql(u8, cmd, "for-each-repo")) {
         @import("cmd_perf.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_maint.zig").handles(cmd)) {
         @import("cmd_maint.zig").run(&ctx, cmd, args);
