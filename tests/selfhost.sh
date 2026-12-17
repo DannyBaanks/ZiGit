@@ -27,6 +27,13 @@ exercise() (
     check clone
     branch=$("$z" rev-parse --abbrev-ref HEAD)
     tip=$("$z" rev-parse HEAD)
+    # A detached source (e.g. a gate worktree) clones detached; `checkout HEAD`
+    # could not return to the tip, so give the tip a branch first.
+    if [ "$branch" = HEAD ]; then
+        branch=selfhost-detached-tip
+        "$z" checkout -q -b "$branch"
+        check detached-branch
+    fi
     test "$tip" = "$3"
     compare log -n 30 --format=%H%x09%s
     compare log -n 10 --oneline
