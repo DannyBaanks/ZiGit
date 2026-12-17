@@ -2040,3 +2040,9 @@ t0021.39  Progress for delayed process filters unsupported
 t0021.40  Progress for delayed process filters unsupported
 t0021.41  Progress for delayed process filters unsupported
 t0021.42  Progress for delayed process filters unsupported
+
+# F11 history
+t8001.23 Legacy info/grafts ancestry overrides are not read by the history walker.
+t8001.90 Function ranges use default hunk headers, without a Fortran userdiff driver.
+t8002.23 Legacy info/grafts ancestry overrides are not read by the history walker.
+t8002.90 Function ranges use default hunk headers, without a Fortran userdiff driver.

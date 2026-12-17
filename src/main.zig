@@ -95,6 +95,8 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("merge_file.zig").run(&ctx, args) catch |e| ctx.die("merge-file: {t}", .{e});
     } else if (std.mem.eql(u8, cmd, "merge-base")) {
         try @import("merge_base.zig").run(&ctx, args);
+    } else if (@import("cmd_hist2.zig").handles(cmd)) {
+        @import("cmd_hist2.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "show")) {
         @import("cmd_log.zig").show(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "shortlog") or std.mem.eql(u8, cmd, "tag") or std.mem.eql(u8, cmd, "describe") or std.mem.eql(u8, cmd, "name-rev")) {
