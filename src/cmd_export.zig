@@ -5,7 +5,7 @@ const Args = []const [:0]const u8;
 const eq = @import("worktree.zig").eq;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "replace") or eq(cmd, "fast-import") or eq(cmd, "fast-export") or eq(cmd, "bundle") or eq(cmd, "archive") or eq(cmd, "get-tar-commit-id");
+    return eq(cmd, "var") or eq(cmd, "update-server-info") or eq(cmd, "replace") or eq(cmd, "fast-import") or eq(cmd, "fast-export") or eq(cmd, "bundle") or eq(cmd, "archive") or eq(cmd, "get-tar-commit-id");
 }
 
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
@@ -19,6 +19,17 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
 }
 
 fn execute(c: *Ctx, cmd: Str, args: Args) !void {
+    if (eq(cmd, "var")) return @import("export_var.zig").run(c, args);
+    if (eq(cmd, "update-server-info")) {
+        var force = false;
+        for (args) |arg| {
+            if (eq(arg, "-f") or eq(arg, "--force")) force = true else if (eq(arg, "--no-force")) force = false else c.usage("git update-server-info [-f | --force]");
+        }
+        var r = c.openRepo();
+        defer r.deinit();
+        var g: @import("maint.zig").Graph = .{ .r = &r, .c = c };
+        return @import("cmd_maint.zig").serverInfo(&g, force);
+    }
     if (eq(cmd, "replace")) return @import("export_replace.zig").run(c, args);
     if (eq(cmd, "fast-import") or eq(cmd, "fast-export")) return @import("export_fast.zig").run(c, args, eq(cmd, "fast-import"));
     if (eq(cmd, "bundle")) return @import("export_bundle.zig").run(c, args);

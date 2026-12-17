@@ -153,8 +153,12 @@ pub const Resolved = struct {
 };
 
 pub fn resolve(ctx: *Ctx, cfg: *const Config, comptime who: Str, override: ?Ident, when: ?Str) !Resolved {
+    return resolveMode(ctx, cfg, who, override, when, true);
+}
+
+pub fn resolveMode(ctx: *Ctx, cfg: *const Config, comptime who: Str, override: ?Ident, when: ?Str, require_identity: bool) !Resolved {
     const a = ctx.gpa;
-    const strict = refs.boolean(cfg.get("user", "useConfigOnly"), false);
+    const strict = require_identity and refs.boolean(cfg.get("user", "useConfigOnly"), false);
     const name = if (override) |id| id.name else ctx.env.get("GIT_" ++ who ++ "_NAME") orelse cfg.get(who, "name") orelse cfg.get("user", "name");
     const email = if (override) |id| id.email else ctx.env.get("GIT_" ++ who ++ "_EMAIL") orelse cfg.get(who, "email") orelse cfg.get("user", "email");
     var email_given = email != null;
@@ -176,7 +180,7 @@ pub fn resolve(ctx: *Ctx, cfg: *const Config, comptime who: Str, override: ?Iden
         email_given = !d.implicit;
         email_bogus = d.bogus;
     }
-    if (email_bogus) {
+    if (require_identity and email_bogus) {
         try unknown(ctx, who);
         try ctx.err.print("fatal: unable to auto-detect email address (got '{s}')\n", .{mail.?});
         return error.Reported;
@@ -198,7 +202,7 @@ pub fn resolve(ctx: *Ctx, cfg: *const Config, comptime who: Str, override: ?Iden
     }
     const n = try clean(a, who_name.?);
     // Commits use git's IDENT_STRICT: an empty name is always fatal.
-    if (n.len == 0) {
+    if (require_identity and n.len == 0) {
         try ctx.err.print("fatal: empty ident name (for <{s}>) not allowed\n", .{mail.?});
         return error.Reported;
     }

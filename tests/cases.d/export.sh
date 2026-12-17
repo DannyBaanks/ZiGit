@@ -182,3 +182,12 @@ t export.replace-convert exact "$export_fixture"'git rev-parse HEAD >.git/info/g
 t export.replace-read exact "$export_fixture"'git replace HEAD HEAD~ && $G cat-file -p HEAD && GIT_NO_REPLACE_OBJECTS=1 $G cat-file -p HEAD'
 t export.replace-packed exact "$export_fixture"'git replace HEAD HEAD~ && git pack-refs --all && $G log --format=%s && $G --no-replace-objects log --format=%s'
 t export.replace-config exact "$export_fixture"'git replace HEAD HEAD~ && $G cat-file -p HEAD && $G -c core.useReplaceRefs=false cat-file -p HEAD'
+
+t export.var-author exact '$G var GIT_AUTHOR_IDENT'
+t export.var-committer exact 'git init -q && $G var GIT_COMMITTER_IDENT'
+t export.var-list exact 'git init -q && GIT_EDITOR="emacs -nw" $G -c sequence.editor=vim var -l'
+t export.var-branch exact '$G -c init.defaultBranch=foo var GIT_DEFAULT_BRANCH'
+t export.var-system exact '$G var GIT_CONFIG_SYSTEM'
+t export.var-unknown exact '$G var GIT_NOT_A_VAR'
+t export.server-info exact "$export_fixture"'git tag -am hello tag && $G update-server-info && cat .git/info/refs .git/objects/info/packs'
+t export.server-info-packed exact "$export_fixture"'git repack -adq && echo old >.git/info/refs && $G update-server-info --force && cat .git/info/refs .git/objects/info/packs'
