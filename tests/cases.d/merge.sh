@@ -143,3 +143,26 @@ t merge.pick-root exact '
     $G cherry-pick root && git log -1 --format=raw && git ls-files -s'
 t merge.signoff exact '
     merge_clean && $G cherry-pick -s side && git log -1 --format=raw'
+merge_rebased() {
+    git log -1 --format=raw && git reflog -3 --format=%gs &&
+    git reflog master -1 --format=%gs && cat .git/{HEAD,ORIG_HEAD} && git ls-files -s
+}
+t merge.rebase exact '
+    merge_clean && $G rebase side && merge_rebased'
+t merge.rebase-onto exact '
+    merge_clean && echo more >>g && git commit -qam more &&
+    $G rebase --onto side root && merge_rebased'
+t merge.rebase-ff exact '
+    merge_history && git reset -q --hard root &&
+    $G rebase side && $G rebase side && merge_rebased'
+t merge.rebase-conflict exact '
+    merge_history && $G rebase side; echo $?; git ls-files -u && cat f .git/{HEAD,ORIG_HEAD,REBASE_HEAD,MERGE_MSG} &&
+    cat .git/rebase-merge/{head-name,orig-head,onto,done,git-rebase-todo,stopped-sha,author-script,msgnum,end,patch,message}'
+t merge.rebase-abort exact '
+    merge_history && ($G rebase side || test $? = 1) && $G rebase --abort && merge_rebased'
+t merge.rebase-continue exact '
+    merge_history && ($G rebase side || test $? = 1) && echo solved >f && git add f &&
+    GIT_EDITOR=true $G rebase --continue && merge_rebased'
+t merge.rebase-skip exact '
+    merge_history && echo extra >g && git add g && git commit -qm extra &&
+    ($G rebase side || test $? = 1) && $G rebase --skip && merge_rebased'
