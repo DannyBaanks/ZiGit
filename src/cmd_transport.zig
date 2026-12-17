@@ -349,6 +349,7 @@ const Options = struct {
 const RemoteRef = struct { name: Str, id: Oid, peeled: ?Oid = null };
 const Remote = struct {
     c: *Ctx,
+    bundle: ?@import("export_bundle.zig").Bundle = null,
     child: std.process.Child,
     in: Input,
     w: *std.Io.Writer,
@@ -359,6 +360,21 @@ const Remote = struct {
     fn start(c: *Ctx, url: Str, program: ?Str, push: bool) !Remote {
         const a = c.gpa;
         const file = try localPath(c, url);
+        if (!push and program == null) {
+            if (std.Io.Dir.cwd().statFile(c.io, file, .{})) |st| {
+                if (st.kind == .file) {
+                    const b = try @import("export_bundle.zig").Bundle.open(c, file);
+                    errdefer b.close(c);
+                    var result = Remote{ .c = c, .bundle = b, .algo = b.algo, .child = undefined, .in = undefined, .w = undefined };
+                    // Bundle transport advertises refs in reverse header order.
+                    for (0..b.heads.items.len) |i| {
+                        const ref = b.heads.items[b.heads.items.len - 1 - i];
+                        try result.list.append(a, .{ .name = ref.name, .id = ref.id });
+                    }
+                    return result;
+                }
+            } else |_| {}
+        }
         const service = if (push) @as(Str, "receive-pack") else "upload-pack";
         const argv: []const Str = if (program) |exe| &.{ exe, file } else &.{ try std.process.executablePathAlloc(c.io, a), service, file };
         var env = try c.env.clone(a);
@@ -410,10 +426,14 @@ const Remote = struct {
     fn find(self: *Remote, name: Str) ?RemoteRef {
         for (self.list.items) |ref| if (eq(ref.name, name)) return ref;
         for (self.list.items) |ref| if (eq(short(ref.name), name)) return ref;
+        if (self.bundle != null) if (Oid.parseHex(self.algo, name)) |id| {
+            for (self.list.items) |ref| if (ref.id.eql(id)) return ref;
+        } else |_| {};
         return null;
     }
     fn download(self: *Remote, r: *const Repo, wants: []const Oid) !?stream.Source {
         const c = self.c;
+        if (self.bundle) |b| return try b.download(c, r);
         const w = self.w;
         var sent = std.AutoHashMapUnmanaged(Oid, void).empty;
         for (wants) |id| {
@@ -492,8 +512,10 @@ fn matches(name: Str, patterns: []const Str) bool {
     return false;
 }
 fn ls(c: *Ctx, remote: *Remote, opt: Options, patterns: []const Str) !void {
-    try flush(remote.w);
-    try remote.finish();
+    if (remote.bundle == null) {
+        try flush(remote.w);
+        try remote.finish();
+    }
     var found = false;
     for (remote.list.items) |ref| {
         const heads = starts(ref.name, "refs/heads/");
@@ -543,7 +565,7 @@ fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
     const url = if (push) cfg.get(section, "pushurl") orelse configured orelse name else configured orelse name;
     if (opt.url_only) return c.out.print("{s}\n", .{url});
     var remote = try Remote.start(c, url, opt.program, push);
-    defer remote.child.kill(c.io);
+    defer if (remote.bundle) |b| b.close(c) else remote.child.kill(c.io);
     if (eq(cmd, "ls-remote") and pos.len == 0 and !opt.quiet) try c.err.print("From {s}\n", .{url});
     if (eq(cmd, "ls-remote")) return ls(c, &remote, opt, rest);
     if (clone) return cloneRepo(c, &remote, opt, url, rest);
@@ -560,7 +582,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     const file = try localPath(c, url);
     const source = if (starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
     const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));
-    const stem = if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
+    const stem = if (remote.bundle != null and std.mem.endsWith(u8, base, ".bundle")) base[0 .. base.len - 7] else if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
     const dest = if (rest.len != 0) rest[0] else if (opt.bare) fmt(c, "{s}.git", .{stem}) else stem;
     const head = remote.find("HEAD");
     var default = remote.head;
@@ -643,7 +665,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         // Like git: fill the index and work tree only; no ORIG_HEAD or reset reflog entry.
         try @import("cmd_checkout.zig").execute(&state, "read-tree", &.{ "--reset", "-u", "HEAD" }, root);
     }
-    if (!opt.quiet and !starts(url, "file://")) try c.err.writeAll("done.\n");
+    if (!opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
 }
 const RefSpec = struct {
     src: Str,

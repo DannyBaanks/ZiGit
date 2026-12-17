@@ -382,10 +382,15 @@ echo "refs: $((pass + fail - refs_start)) ZiGit injections, $git_injections Git 
 setup "$ROOT/pack-source"
 echo "$BLOB" | git pack-objects --stdout >"$ROOT/input.pack" || exit 2
 echo "$BLOB" >"$ROOT/pack.ids"
-for pack_op in index-pack pack-objects; do
+git update-ref HEAD "$(git commit-tree "$TREE" -m bundle)" &&
+git bundle create "$ROOT/input.bundle" HEAD || exit 2
+for pack_op in index-pack pack-objects unbundle; do
 if [[ $pack_op == index-pack ]]; then
     pack_args=(index-pack --stdin)
     pack_input=$ROOT/input.pack
+elif [[ $pack_op == unbundle ]]; then
+    pack_args=(bundle unbundle -)
+    pack_input=$ROOT/input.bundle
 else
     pack_args=(pack-objects .git/objects/pack/pack)
     pack_input=$ROOT/pack.ids

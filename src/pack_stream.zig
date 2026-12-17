@@ -207,6 +207,9 @@ pub const Source = struct {
         return hash.finish();
     }
     pub fn scan(s: Source, a: A, limit: usize) !pack.Pack {
+        return s.scanBases(a, limit, null);
+    }
+    pub fn scanBases(s: Source, a: A, limit: usize, missing: ?*std.ArrayList(o.Oid)) !pack.Pack {
         var buf: [65536]u8 = undefined;
         var reader = s.readerAt(&buf);
         const r = reader.input();
@@ -250,7 +253,12 @@ pub const Source = struct {
                 try p.record(a, i, obj.kind, o.hash(s.algo, obj.kind, obj.data));
                 try cache.put(e.offset, obj);
             }
-            if (before == p.by_id.count()) return error.MissingBase;
+            if (before == p.by_id.count()) {
+                if (missing) |ids| for (p.entries) |e| {
+                    if (!e.resolved and e.base_id != null and !p.by_id.contains(e.base_id.?)) try ids.append(a, e.base_id.?);
+                };
+                return error.MissingBase;
+            }
         }
         return p;
     }

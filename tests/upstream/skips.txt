@@ -2040,3 +2040,36 @@ t0021.39  Progress for delayed process filters unsupported
 t0021.40  Progress for delayed process filters unsupported
 t0021.41  Progress for delayed process filters unsupported
 t0021.42  Progress for delayed process filters unsupported
+
+# F11 export
+t5000.57 Custom tar commands are not registered.
+t5000.58 Remote custom tar commands are not registered.
+t5000.59 External tar filter execution is unsupported.
+t5000.60 Custom suffix detection requires external tar filters.
+t5000.63 Remote custom tar filter execution is unsupported.
+t5000.64 Diagnostic for invalid external filters is unsupported.
+t5000.72 External gzip command override is unsupported.
+t5000.73 External gzip command override is unsupported.
+t5000.74 Requires the preceding external gzip archives.
+t5000.79 Fixture for the 64 GiB loose object streaming test.
+t5000.80 Archive conversion buffers a blob and cannot process a 64 GiB object.
+t5000.81 Requires the preceding huge tar stream.
+t5004.12 EXPENSIVE archive over 4 GiB exceeds worker disk budget.
+t5004.13 EXPENSIVE entry over 4 GiB exceeds worker disk budget.
+t5000.10 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.16 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.22 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.27 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.32 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.38 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t6020.14 The existing clone client does not support --mirror.
+t6020.16 No promisor packs for blob:none.
+t6020.17 No promisor packs for tree:0.
+t6020.18 No promisor packs for tree:1.
+t6020.19 No promisor packs for blob:limit.
+t6020.20 Filtered bundle creation requires promisor support.
+t6020.21 Shallow clone fixture requires --depth in the local client.
+t6020.22 Bundle creation has no progress meter.
+t6020.23 Requires a TTY to check progress suppression.
+t6020.24 Bundle creation has no progress meter.
+t6020.8 --since header matches, but non-thin output lacks the four extra delta bases counted after --fix-thin.

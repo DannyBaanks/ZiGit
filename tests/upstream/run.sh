@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t500[0-4]|t6020|t5607|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -39,12 +39,13 @@ cli_target () {
     done
     case "$SUITE:$2" in t0012*:-h|t0012*:--help) return 0 ;; esac
     case "$SUITE:$1" in
+        t500*:archive|t500*:get-tar-commit-id|t5607*:bundle|t6020*:bundle|t5607*:clone|t6020*:clone|t5607*:fetch|t6020*:fetch|t5607*:ls-remote|t6020*:ls-remote) return 0 ;;
         t0001*:init|t0001*:aliasedinit|t0001*:script|t0012*:--list-cmds=builtins|t0012*:help|t0012*:--help|t0012*:|t0014*:nested-*|t0014*:loop-*|t0014*:frotz|t0034*:status|t1305*:config|t150[14]*:rev-parse|t5505*:remote|t552[01]*:pull) return 0 ;;
         *) return 1 ;;
     esac
 }
 case "$SUITE" in
-    t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
+    t500[0-4]-*|t5607-*|t6020-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
         if cli_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
 esac
@@ -171,7 +172,8 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t0003-attributes t0020-crlf t0021-conversion t0027-auto-crlf t0012-help t0014-alias t0034-root-safe-directory t1305-config-include t1501-work-tree t1504-ceiling-dirs t5505-remote t5520-pull t5521-pull-options \
+for script in t5000-tar-tree t5001-archive-attr t5002-archive-attr-pattern t5003-archive-zip t5004-archive-corner-cases t5607-clone-bundle t6020-bundle-misc \
+              t0003-attributes t0020-crlf t0021-conversion t0027-auto-crlf t0012-help t0014-alias t0034-root-safe-directory t1305-config-include t1501-work-tree t1504-ceiling-dirs t5505-remote t5520-pull t5521-pull-options \
               t3101-ls-tree-dirname t3102-ls-tree-wildcards t3103-ls-tree-misc t3104-ls-tree-format \
               t6300-for-each-ref t6301-for-each-ref-errors t6302-for-each-ref-filter t1500-rev-parse t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
               t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
