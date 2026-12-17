@@ -61,6 +61,8 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
 }
 
 pub fn run(ctx: *Ctx, cmd: []const u8, args: Args) void {
+    if (eq(cmd, "shortlog")) return @import("history_short.zig").run(ctx, args) catch |e| ctx.die("shortlog: {t}", .{e});
+    if (eq(cmd, "describe") or eq(cmd, "name-rev")) return @import("history_names.zig").run(ctx, args, eq(cmd, "name-rev")) catch |e| ctx.die("{s}: {t}", .{ cmd, e });
     if (eq(cmd, "tag")) @import("history_tag.zig").run(ctx, args) catch |e| {
         if (e == error.Reported) ctx.exit(128);
         ctx.die("tag: {t}", .{e});

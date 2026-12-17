@@ -79,7 +79,7 @@ pub fn main(init: std.process.Init) !void {
         try @import("merge_base.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "show")) {
         @import("cmd_log.zig").show(&ctx, args);
-    } else if (std.mem.eql(u8, cmd, "tag")) {
+    } else if (std.mem.eql(u8, cmd, "shortlog") or std.mem.eql(u8, cmd, "tag") or std.mem.eql(u8, cmd, "describe") or std.mem.eql(u8, cmd, "name-rev")) {
         @import("cmd_history.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "log") or std.mem.eql(u8, cmd, "rev-list")) {
         @import("cmd_log.zig").run(&ctx, args, std.mem.eql(u8, cmd, "rev-list"));

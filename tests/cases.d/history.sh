@@ -75,3 +75,26 @@ git notes add -m remark
 $G log -z --format="%C(red)%h%C(reset)%n%N"
 $G log --oneline -z
 '
+t history.describe exact "$history_setup"'
+$G describe --tags HEAD
+git tag -am annotated v2 HEAD^
+$G describe --long --abbrev=9
+$G describe --all
+$G describe --tags --match "v*" --exclude v2
+$G describe --exact-match HEAD^
+$G describe --always --match nope
+echo changed >>file
+$G describe --dirty
+'
+t history.names exact "$history_setup"'
+$G name-rev --tags v1
+$G name-rev --name-only HEAD
+git rev-parse v1 | $G name-rev --tags --annotate-stdin
+$G describe --contains v1
+'
+t history.shortlog exact "$history_setup"'
+$G shortlog -sne HEAD
+$G shortlog HEAD
+git log HEAD | $G shortlog -se
+git log --pretty=raw | $G shortlog -n
+'
