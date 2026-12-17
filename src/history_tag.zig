@@ -76,7 +76,8 @@ pub fn run(ctx: *Ctx, args: Args) !void {
     var force = false;
     var reflog = false;
     var lines: usize = 0;
-    var points: ?Oid = null;
+    var points: std.ArrayList(Oid) = .empty;
+    var without: ?Oid = null;
     var contains: ?Oid = null;
     var sort = Sort{};
     var cleanup: Str = "strip";
@@ -117,17 +118,22 @@ pub fn run(ctx: *Ctx, args: Args) !void {
             continue;
         }
         if (starts(v, "-n")) {
+            list = true;
             lines = if (v.len == 2) 1 else try std.fmt.parseInt(usize, v[2..], 10);
             continue;
         }
-        if (starts(v, "--points-at") or starts(v, "--contains")) {
+        if (starts(v, "--points-at") or starts(v, "--contains") or starts(v, "--no-contains") or eq(v, "--with") or eq(v, "--without")) {
             list = true;
             const name: Str = if (mem.indexOfScalar(u8, v, '=')) |at| v[at + 1 ..] else if (i + 1 < args.len and !starts(args[i + 1], "-")) blk: {
                 i += 1;
                 break :blk args[i];
             } else "HEAD";
             const id = refs.resolve(&r, name, null) catch ctx.die("malformed object name {s}", .{name});
-            if (starts(v, "--points-at")) points = id else contains = try refs.peel(&r, id, .commit);
+            if (starts(v, "--points-at")) {
+                try points.append(a, id);
+            } else if (starts(v, "--no-contains") or eq(v, "--without")) {
+                without = try refs.peel(&r, id, .commit);
+            } else contains = try refs.peel(&r, id, .commit);
             continue;
         }
         if (starts(v, "-m") or starts(v, "-F") or eq(v, "-am") or eq(v, "-fm") or eq(v, "-fa") or eq(v, "--message") or starts(v, "--message=") or eq(v, "--file") or starts(v, "--file=")) {
@@ -152,6 +158,7 @@ pub fn run(ctx: *Ctx, args: Args) !void {
         try pos.append(a, v);
     }
     const names = pos.items;
+    if (del and names.len == 0 and !list) return;
     if (list or names.len == 0) {
         if (del or force or annotate) ctx.usage("git tag");
         var items: std.ArrayList(Item) = .empty;
@@ -166,7 +173,17 @@ pub fn run(ctx: *Ctx, args: Args) !void {
                 } else continue;
             }
             const id = ref.value.oid orelse continue;
-            if (points) |p| if (!p.eql(id) and !p.eql(try refs.peel(&r, id, null))) continue;
+            if (points.items.len != 0) {
+                const peeled = try refs.peel(&r, id, null);
+                for (points.items) |p| {
+                    if (p.eql(id) or p.eql(peeled)) break;
+                } else continue;
+            }
+            if (without) |p| {
+                const tip = refs.peel(&r, id, .commit) catch continue;
+                const bases = try @import("merge_base.zig").bases(&r, &.{ p, tip }, .normal);
+                if (bases.len != 0 and bases[0].eql(p)) continue;
+            }
             if (contains) |p| {
                 const tip = refs.peel(&r, id, .commit) catch continue;
                 const bases = try @import("merge_base.zig").bases(&r, &.{ p, tip }, .normal);

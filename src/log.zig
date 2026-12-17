@@ -85,8 +85,9 @@ pub const Message = struct {
     }
 };
 
-pub const Order = enum { normal, date, author, topo };
+pub const Order = enum { normal, date, author, topo, input };
 pub const Options = struct {
+    no_walk: bool = false,
     filter: ?*const @import("history_filter.zig").Filter = null,
     order: Order = .normal,
     first_parent: bool = false,
@@ -112,6 +113,7 @@ const Node = struct {
     }
 
     fn priority(order: Order, l: *Node, r: *Node) std.math.Order {
+        if (order == .input) return std.math.order(l.serial, r.serial);
         if (order == .topo) return std.math.order(r.serial, l.serial);
         if (order == .author) return if (l.authorTime() != r.authorTime()) std.math.order(r.authorTime(), l.authorTime()) else std.math.order(l.serial, r.serial);
         if (l.record.time != r.record.time) return std.math.order(r.record.time, l.record.time);
@@ -180,7 +182,7 @@ pub const Walker = struct {
         // Date and topo order release parents only after the last child.
         // In topo mode use a stack, pushing the latest tip last, so a side
         // branch stays together until it joins the rest of the history.
-        if (opts.order != .normal) {
+        if (opts.order != .normal and !opts.no_walk) {
             var graph: std.ArrayList(*Node) = .empty;
             while (queue.pop()) |n| {
                 try graph.append(a, n);
@@ -215,6 +217,7 @@ pub const Walker = struct {
                 }
                 if (result.items.len == opts.limit) break;
             }
+            if (opts.no_walk) continue;
             for (try w.parents(n, opts)) |id| {
                 const p = try w.node(id);
                 if (p.excluded) continue;

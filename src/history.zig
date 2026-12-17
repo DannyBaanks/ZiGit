@@ -40,6 +40,7 @@ pub const Tip = struct { name: Str, id: Oid, negative: bool, left: bool = false 
 pub const Set = struct {
     store: *refs.Store,
     err: ?*std.Io.Writer,
+    excludes: std.ArrayList(@import("config_regex.zig").Regex) = .empty,
     negate: bool = false,
     tips: std.ArrayList(Tip) = .empty,
 
@@ -51,7 +52,7 @@ pub const Set = struct {
         return eq(v, "--all") or starts(v, "--glob=") or eq(key, "--branches") or eq(key, "--tags") or eq(key, "--remotes");
     }
     pub fn special(v: Str) bool {
-        return selector(v) or eq(v, "--not") or eq(v, "--symbolic") or starts(v, "^") or (!starts(v, ":") and (mem.indexOf(u8, v, "..") != null or mem.endsWith(u8, v, "^@") or mem.endsWith(u8, v, "^!") or mem.indexOf(u8, v, "^-") != null));
+        return starts(v, "--exclude=") or selector(v) or eq(v, "--not") or eq(v, "--symbolic") or starts(v, "^") or (!starts(v, ":") and (mem.indexOf(u8, v, "..") != null or mem.endsWith(u8, v, "^@") or mem.endsWith(u8, v, "^!") or mem.indexOf(u8, v, "^-") != null));
     }
     fn select(s: *Set, v: Str) !void {
         const prefix: Str = if (starts(v, "--branches")) "refs/heads/" else if (starts(v, "--tags")) "refs/tags/" else if (starts(v, "--remotes")) "refs/remotes/" else "";
@@ -59,8 +60,11 @@ pub const Set = struct {
         if (starts(v, "--glob=") and !starts(pat, "refs/")) pat = s.store.fmt("refs/{s}", .{pat});
         if (mem.indexOfAny(u8, pat, "*?[") == null) pat = s.store.fmt("{s}/*", .{mem.trimEnd(u8, pat, "/")});
         const re = try glob(s.store.repo.gpa, pat);
-        for (try s.store.list()) |ref| {
-            if (starts(ref.name, prefix) and re.matches(ref.name[prefix.len..])) try s.add(ref.name, ref.value.oid orelse continue, false, false);
+        defer s.excludes.clearRetainingCapacity();
+        outer: for (try s.store.list()) |ref| {
+            if (!starts(ref.name, prefix)) continue;
+            for (s.excludes.items) |exclude| if (exclude.matches(ref.name[prefix.len..])) continue :outer;
+            if (re.matches(ref.name[prefix.len..])) try s.add(ref.name, ref.value.oid orelse continue, false, false);
         }
     }
     pub fn parse(s: *Set, v: Str) !void {
@@ -69,6 +73,7 @@ pub const Set = struct {
             s.negate = !s.negate;
             return;
         }
+        if (starts(v, "--exclude=")) return s.excludes.append(r.gpa, try glob(r.gpa, v[10..]));
         if (selector(v)) return s.select(v);
         if (!starts(v, ":")) {
             if (mem.indexOf(u8, v, "..")) |i| {

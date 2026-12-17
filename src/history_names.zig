@@ -47,6 +47,8 @@ fn candidates(s: *refs.Store, o: Opt, naming: bool) ![]Name {
     for (try s.list()) |ref| {
         const tag = starts(ref.name, "refs/tags/");
         if (!tag and !o.all and (!naming or o.tags)) continue;
+        if (naming and o.tags and !tag) continue;
+        if (!tag and (o.patterns.items.len != 0 or o.exclude.items.len != 0) and !starts(ref.name, "refs/heads/") and !starts(ref.name, "refs/remotes/")) continue;
         const name = if (tag) ref.name[10..] else if (starts(ref.name, "refs/heads/")) ref.name[11..] else if (starts(ref.name, "refs/remotes/")) ref.name[13..] else ref.name;
         if (!o.matches(name)) continue;
         const raw = ref.value.oid orelse continue;
@@ -242,6 +244,15 @@ pub fn run(ctx: *Ctx, args: Args, naming: bool) !void {
     const reverse = naming or o.contains;
     const names = try candidates(&s, o, reverse);
     const map = if (reverse) try paths(&s, names) else Map{};
+    if (naming and o.all) {
+        var it = map.iterator();
+        while (it.next()) |entry| {
+            var buf: [64]u8 = undefined;
+            if (!o.short) try ctx.out.print("{s} ", .{entry.key_ptr.hex(&buf)});
+            try ctx.out.print("{s}\n", .{entry.value_ptr.render(&s)});
+        }
+        return;
+    }
     if (o.stdin) {
         const text = ctx.readStdin();
         const width = r.algo.hexLen();
@@ -271,6 +282,16 @@ pub fn run(ctx: *Ctx, args: Args, naming: bool) !void {
         }
         if (!o.short) try ctx.out.print("{s} ", .{v});
         var buf: [64]u8 = undefined;
+        if (naming and !raw.eql(id)) {
+            for (try s.list()) |ref| {
+                const oid = ref.value.oid orelse continue;
+                if (oid.eql(raw) and starts(ref.name, "refs/tags/")) {
+                    try ctx.out.print("{s}\n", .{if (o.short and o.tags) ref.name[10..] else ref.name[5..]});
+                    break;
+                }
+            }
+            continue;
+        }
         const label = if (map.get(id)) |path| path.render(&s) else if (o.always) refs.abbrev(&r, id, 7, &buf) else if (o.contains) ctx.die("cannot describe '{s}'", .{id.hex(&buf)}) else "undefined";
         try ctx.out.print("{s}\n", .{label});
     }

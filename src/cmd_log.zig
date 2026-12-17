@@ -98,6 +98,9 @@ const Command = struct {
         c.latin1 = isLatin1(c.cfg.get("i18n", "logOutputEncoding") orelse c.cfg.get("i18n", "commitEncoding") orelse "");
         var explicit = false;
         var end_options = false;
+        var unsorted = c.showing;
+        c.opts.no_walk = c.showing;
+        var ignore_missing = false;
         var set = hist.Set{ .store = &c.store, .err = ctx.err };
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
@@ -117,8 +120,28 @@ const Command = struct {
                 c.format = .raw;
             } else if (eq(v, "-z")) {
                 c.separator = 0;
+            } else if (eq(v, "--no-walk") or starts(v, "--no-walk=")) {
+                c.opts.no_walk = true;
+                unsorted = eq(v, "--no-walk=unsorted");
+            } else if (eq(v, "--ignore-missing")) {
+                ignore_missing = true;
+            } else if (eq(v, "--stdin")) {
+                explicit = true;
+                var it = mem.tokenizeScalar(u8, ctx.readStdin(), '\n');
+                while (it.next()) |line| try c.revision(&set, line);
+            } else if (eq(v, "--grep") or eq(v, "--author") or eq(v, "--committer") or eq(v, "--since") or eq(v, "--until") or eq(v, "--glob")) {
+                i += 1;
+                if (i >= args.len) ctx.die("{s} requires an argument", .{v});
+                const opt = c.store.fmt("{s}={s}", .{ v, args[i] });
+                if (eq(v, "--glob")) {
+                    explicit = true;
+                    try c.revision(&set, opt);
+                } else _ = try c.filter.option(ctx.gpa, opt);
+            } else if (starts(v, "--exclude=")) {
+                try c.revision(&set, v);
             } else if (hist.Set.selector(v) or eq(v, "--not")) {
                 if (!eq(v, "--not")) explicit = true;
+                if (eq(v, "--all") and eq(c.head.name, "HEAD") and c.head.value.oid != null) try c.revision(&set, "HEAD");
                 try c.revision(&set, v);
             } else if (!c.list and try c.diff.option(ctx.gpa, v)) {
                 continue;
@@ -182,21 +205,20 @@ const Command = struct {
                 try c.revision(&set, v);
             }
         }
-        if (c.showing) {
-            c.opts.limit = @min(c.opts.limit, @max(1, set.tips.items.len));
-            for (set.tips.items) |tip| if (tip.negative) {
-                c.opts.limit = std.math.maxInt(usize);
-                break;
-            };
-        }
+        for (set.tips.items) |tip| if (tip.negative) {
+            c.opts.no_walk = false;
+            break;
+        };
+        if (c.opts.no_walk) c.opts.order = if (unsorted) .input else .normal;
         for (set.tips.items) |tip| {
-            if (c.showing and !tip.negative and try display_mod.object(ctx, &c.store, tip, c.date)) continue;
+            if (c.showing and c.opts.no_walk and !tip.negative and try display_mod.object(ctx, &c.store, tip, c.date)) continue;
             const oid = refs.peel(r, tip.id, .commit) catch |e| switch (e) {
                 error.WrongType => continue,
-                else => ctx.die("bad object {s}", .{tip.name}),
+                else => if (ignore_missing) continue else ctx.die("bad object {s}", .{tip.name}),
             };
             if (tip.negative) try c.walker.exclude(oid) else try c.walker.include(oid);
         }
+        if (!explicit and !c.list and c.filter.ancestry and c.head.value.oid != null) try c.revision(&set, "HEAD");
         try c.filter.prepare(r, set.tips.items);
         c.opts.filter = &c.filter;
         if (!explicit) {

@@ -98,3 +98,13 @@ $G shortlog HEAD
 git log HEAD | $G shortlog -se
 git log --pretty=raw | $G shortlog -n
 '
+t history.select exact "$history_setup"'
+$G show -s --format=%s HEAD~2 HEAD
+$G log --format=%s --grep Left
+$G rev-parse --exclude=si* --branches --tags
+$G rev-list --ancestry-path=side v1..HEAD
+$G tag -n v1
+$G tag --no-contains HEAD
+git tag -m hi release HEAD
+$G name-rev --tags --name-only release
+'

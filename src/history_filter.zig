@@ -30,6 +30,7 @@ pub const Filter = struct {
     paths: []const [:0]const u8 = &.{},
     full: bool = false,
     ancestry: bool = false,
+    anchors: std.ArrayList(Str) = .empty,
     ancestors: Marks = .empty,
     left: Marks = .empty,
     children: bool = false,
@@ -45,6 +46,9 @@ pub const Filter = struct {
             f.sides = true;
         } else if (eq(v, "--boundary")) {
             f.boundary = true;
+        } else if (starts(v, "--ancestry-path=")) {
+            f.ancestry = true;
+            try f.anchors.append(a, v[16..]);
         } else if (eq(v, "--ancestry-path")) {
             f.ancestry = true;
         } else if (eq(v, "--full-history")) {
@@ -101,13 +105,21 @@ pub const Filter = struct {
             }
             p.re = try Regex.compile(a, buf.items);
         }
+        var prior = log.Walker{ .repo = r };
+        for (f.anchors.items) |name| {
+            const id = try refs.peel(r, try refs.resolve(r, name, null), .commit);
+            try prior.include(id);
+            try f.ancestors.put(a, id, {});
+        }
         var graph = log.Walker{ .repo = r };
         var lhs = log.Walker{ .repo = r };
         for (tips) |tip| {
             const id = refs.peel(r, tip.id, .commit) catch continue;
             if (tip.left) try lhs.include(id);
             if (f.ancestry) {
-                if (tip.negative) try f.ancestors.put(a, id, {}) else try graph.include(id);
+                if (tip.negative) {
+                    if (f.anchors.items.len == 0) try f.ancestors.put(a, id, {});
+                } else try graph.include(id);
             }
         }
         for (try lhs.walk(.{})) |rec| try f.left.put(a, rec.oid, {});
@@ -118,6 +130,7 @@ pub const Filter = struct {
                     break;
                 };
             }
+            for (try prior.walk(.{})) |rec| try f.ancestors.put(a, rec.oid, {});
         }
     }
 
