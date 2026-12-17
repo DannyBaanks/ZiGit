@@ -162,3 +162,23 @@ t hist2.cherry.invalid exact "$hist2_sides"' && $G cherry bad'
 t hist2.whatchanged.raw exact "$hist2_sides"' &&
 git merge -q --no-edit topic && $G whatchanged && $G whatchanged --oneline -2'
 t hist2.whatchanged.patch exact "$hist2_fixture"' && $G whatchanged -p -1 -- f'
+
+hist2_fetch="$hist2_sides"' &&
+printf "%s\t\tbranch \047topic\047 of .\n%s\tnot-for-merge\tmaster\n" "$(git rev-parse topic)" "$(git rev-parse master)" >input'
+t hist2.fmt-merge-msg.local exact "$hist2_fetch"' &&
+$G fmt-merge-msg <input && $G fmt-merge-msg -F input --log --into-name=next &&
+$G fmt-merge-msg -m custom --log=1 <input'
+t hist2.fmt-merge-msg.remote exact "$hist2_fetch"' &&
+sed "1s/of .$/of upstream/" input | $G fmt-merge-msg --log &&
+printf "%s\t\tbranch \047master\047 of .\n" "$(git rev-parse master)" >>input &&
+$G fmt-merge-msg --log <input'
+t hist2.fmt-merge-msg.invalid exact "$hist2_fixture"' && echo bad | $G fmt-merge-msg'
+hist2_tag="$hist2_fixture"' &&
+printf "object %s\ntype commit\ntag v1\ntagger A <a@example.com> 123 +0000\n\nrelease\n" "$(git rev-parse HEAD)" >tag'
+t hist2.mktag.write exact "$hist2_tag"' &&
+id=$($G mktag <tag) && echo "$id" && git cat-file tag "$id"'
+t hist2.mktag.kind exact "$hist2_tag"' && sed s/commit/blob/ tag | $G mktag'
+t hist2.mktag.tagger exact "$hist2_tag"' && sed "/tagger/d" tag | $G mktag'
+t hist2.mktag.warning exact "$hist2_tag"' && sed "/tagger/d" tag | $G mktag --no-strict'
+t hist2.mktag.name exact "$hist2_tag"' && sed "s/v1/hi bad/" tag | $G mktag'
+t hist2.mktag.malformed exact "$hist2_tag"' && echo bad | $G mktag'
