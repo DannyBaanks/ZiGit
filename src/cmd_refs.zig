@@ -78,6 +78,12 @@ fn ident(ctx: *Ctx, cfg: *const Config) !commit.Ident {
 fn transaction(ctx: *Ctx, r: *const Repo, msg: Str, force: bool) !refs.Transaction {
     const cfg = try ctx.gpa.create(Config);
     cfg.* = try refs.readConfig(r);
+    if (cfg.get("core", "logAllRefUpdates")) |mode| {
+        const values = [_]Str{ "always", "true", "yes", "on", "false", "no", "off", "" };
+        for (values) |v| {
+            if (std.ascii.eqlIgnoreCase(v, mode)) break;
+        } else _ = std.fmt.parseInt(i32, mode, 10) catch ctx.die("bad boolean config value '{s}' for 'core.logallrefupdates'", .{mode});
+    }
     return .{ .store = .{ .repo = r }, .cfg = cfg, .ident = try ident(ctx, cfg), .msg = msg, .force_log = force };
 }
 
@@ -179,7 +185,10 @@ pub fn symbolic(ctx: *Ctx, args: Args) !void {
     if (p.items.len < 1 or p.items.len > 2 or (deleting and p.items.len != 1)) ctx.usage(usage);
     const name = p.items[0];
     if (p.items.len == 1 and !deleting) {
-        const value = s.raw(name) catch refs.Value{};
+        const value = s.raw(name) catch |e| switch (e) {
+            error.IsDir => refs.Value{},
+            else => ctx.die("No such ref: {s}", .{name}),
+        };
         const immediate = value.target orelse {
             if (quiet) ctx.exit(1);
             ctx.die("ref {s} is not a symbolic ref", .{name});
@@ -189,6 +198,7 @@ pub fn symbolic(ctx: *Ctx, args: Args) !void {
     }
     var u: refs.Update = .{ .name = name, .no_deref = true };
     if (deleting) {
+        if (eq(name, "HEAD") and (s.raw(name) catch refs.Value{}).target == null) ctx.die("Cannot delete HEAD, not a symbolic ref", .{});
         if (eq(name, "HEAD")) ctx.die("deleting 'HEAD' is not allowed", .{});
         u.symbolic_only = true;
         u.new = .{ .algo = r.algo };
@@ -569,6 +579,10 @@ pub fn forEach(ctx: *Ctx, args: Args) !void {
     const all = s.list() catch |e| ctx.die("unable to read refs: {t}", .{e});
     if (reverse) mem.reverse(refs.Ref, all);
     for (all) |ref| {
+        if (ref.value.oid.?.eql(.{ .algo = r.algo })) {
+            try ctx.err.print("warning: ignoring broken ref {s}\n", .{ref.name});
+            continue;
+        }
         if (patterns.items.len != 0) {
             for (patterns.items) |pat| {
                 if (try matchesRef(ctx.gpa, ref.name, pat)) break;

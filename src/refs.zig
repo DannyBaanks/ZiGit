@@ -40,6 +40,12 @@ pub fn safe(name: Str) bool {
     return true;
 }
 
+fn deletable(name: Str) bool {
+    if (mem.startsWith(u8, name, "refs/")) return true;
+    for (name) |c| if (c != '_' and !std.ascii.isUpper(c)) return false;
+    return name.len > 0;
+}
+
 pub const Value = struct {
     oid: ?Oid = null,
     target: ?Str = null,
@@ -562,7 +568,13 @@ pub const Transaction = struct {
         try tx.locks.ensureUnusedCapacity(r.gpa, 1);
         const file = dir.createFile(r.io, path, .{ .exclusive = true }) catch |e| {
             const prefix = if (via) |ref| tx.store.fmt("cannot lock ref '{s}': ", .{ref}) else "";
-            const why: Str = if (e == error.PathAlreadyExists) busy else @errorName(e);
+            const denied = e == error.AccessDenied or e == error.PermissionDenied;
+            if (denied and mem.startsWith(u8, name, "logs/")) {
+                const cwd = try std.process.currentPathAlloc(r.io, r.gpa);
+                const dir_path = if (eq(cwd, std.fs.path.dirname(r.path) orelse "")) std.fs.path.basename(r.path) else r.path;
+                return tx.fail("cannot update the ref '{s}': unable to append to '{s}/{s}': Permission denied", .{ name[5..], dir_path, name });
+            }
+            const why: Str = if (e == error.PathAlreadyExists) busy else if (denied) "Permission denied" else @errorName(e);
             return tx.fail("{s}Unable to create '{s}/{s}.lock': {s}", .{ prefix, r.path, name, why });
         };
         l.* = .{ .name = name, .dir = dir, .path = path, .file = file };
@@ -619,6 +631,8 @@ pub const Transaction = struct {
         const st = r.dir.statFile(r.io, name, .{ .follow_symlinks = false }) catch return;
         if (st.kind == .directory) {
             for (try tx.store.list()) |ref| if (mem.startsWith(u8, ref.name, prefix)) return tx.conflict(name, ref.name);
+            // An empty leftover directory can be replaced by a loose ref.
+            if (mem.startsWith(u8, name, "refs/")) r.dir.deleteDir(r.io, name) catch return error.IsDir;
         }
     }
 
@@ -626,7 +640,7 @@ pub const Transaction = struct {
         const r = tx.store.repo;
         const zero: Oid = .{ .algo = r.algo };
         const deleting = if (u.new) |id| id.eql(zero) else false;
-        if (!safe(u.name) or (!valid(u.name, true, false) and !(deleting and mem.startsWith(u8, u.name, "refs/"))))
+        if (!safe(u.name) or (if (deleting) !deletable(u.name) else !valid(u.name, true, false)))
             return tx.fail("refusing to update ref with bad name '{s}'", .{u.name});
         var name = u.name;
         var chain: [5]Str = undefined;
@@ -634,13 +648,14 @@ pub const Transaction = struct {
         var l: *Lock = undefined;
         var value: Value = undefined;
         while (depth < chain.len) : (depth += 1) {
-            if (!deleting) try tx.checkPath(name);
+            if (deleting and !deletable(name)) return tx.fail("refusing to update ref with bad name '{s}'", .{name});
+            try tx.checkPath(name);
             l = try tx.lock(name, if (u.target != null) null else u.name);
             // Read after O_EXCL so a racing writer cannot invalidate the CAS.
             tx.store.records = null;
             value = tx.store.raw(name) catch |e| switch (e) {
                 error.IsDir => .{},
-                error.InvalidOid, error.InvalidRef => if (deleting) .{} else return tx.fail("cannot lock ref '{s}': unable to resolve reference '{s}': reference broken", .{ u.name, name }),
+                error.InvalidOid, error.InvalidRef => return tx.fail("cannot lock ref '{s}': unable to resolve reference '{s}': reference broken", .{ u.name, name }),
                 else => return e,
             };
             if (u.symbolic_only and value.target == null) return tx.fail("Cannot delete {s}, not a symbolic ref", .{name});
@@ -705,6 +720,22 @@ pub const Transaction = struct {
     }
 
     pub fn prepare(tx: *Transaction, updates: []const Update) !void {
+        // Detect conflicting transaction names before publishing anything.
+        // Otherwise a staged child could turn its parent's destination into
+        // a directory and make the parent's later rename fail.
+        var requested: std.StringHashMapUnmanaged(void) = .empty;
+        for (updates) |u| try requested.put(tx.store.repo.gpa, u.name, {});
+        for (updates, 0..) |u, i| {
+            var ancestor = std.fs.path.dirname(u.name);
+            while (ancestor) |p| : (ancestor = std.fs.path.dirname(p)) {
+                if (!requested.contains(p)) continue;
+                const first = for (updates[0..i]) |prev| {
+                    if (eq(prev.name, p)) break p;
+                } else u.name;
+                const second = if (eq(first, p)) u.name else p;
+                return tx.fail("cannot lock ref '{s}': cannot process '{s}' and '{s}' at the same time", .{ first, first, second });
+            }
+        }
         for (updates) |u| {
             const begin = tx.locks.items.len;
             try tx.stage(u);

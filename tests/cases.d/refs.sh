@@ -120,3 +120,12 @@ t refs.each-pattern exact 'ref_history && git update-ref refs/heads/sub/name "$c
     $G for-each-ref --sort=-refname "refs/**/[mn]*"'
 t refs.each-ambiguous exact 'ref_history && git tag master "$c1" && $G for-each-ref --format="%(objectname:short=5) %(refname:short) %(symref:short)"'
 t refs.each-invalid exact 'ref_history && $G for-each-ref --format="%(notanatom)"'
+t refs.safe-delete exact 'ref_history && $G update-ref -d config; echo $?; $G update-ref -d logs/HEAD; echo $?; cat .git/config .git/logs/HEAD'
+t refs.broken exact 'ref_history && echo broken >.git/refs/heads/bad && $G for-each-ref; $G symbolic-ref -q refs/heads/bad; echo $?; $G update-ref -d refs/heads/bad'
+t refs.bad-policy exact 'ref_history && git config core.logAllRefUpdates junk && $G update-ref HEAD "$c1"'
+t refs.batch-df exact 'ref_history && printf "create refs/heads/p/n HEAD\ncreate refs/heads/p HEAD\n" | $G update-ref --stdin'
+t refs.head-lock exact 'ref_history && echo keep >.git/HEAD.lock && $G update-ref refs/heads/master "$c1"; echo $?; cat .git/HEAD.lock .git/refs/heads/master .git/logs/HEAD'
+t refs.log-readonly exact 'ref_history && chmod a-w .git/logs/refs/heads &&
+    { $G update-ref refs/heads/unwritable HEAD; echo $?; chmod u+w .git/logs/refs/heads; git show-ref; }'
+t refs.ref-readonly exact 'ref_history && chmod a-w .git/refs/heads &&
+    { $G update-ref HEAD "$c1"; echo $?; chmod u+w .git/refs/heads; cat .git/logs/HEAD .git/refs/heads/master; }'
