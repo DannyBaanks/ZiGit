@@ -16,7 +16,6 @@ const path = std.fs.path;
 const index = @import("index.zig");
 const Batch = @import("merge_store.zig").Batch;
 const Oid = @import("object.zig").Oid;
-const Config = @import("config.zig").Config;
 
 pub const Tool = struct {
     name: Str,
@@ -24,15 +23,19 @@ pub const Tool = struct {
     trust: bool,
     prompt: bool,
     directory: bool = false,
+    symlinks: bool = true,
+    executable: ?Str = null,
     fn launch(t: Tool, c: *Ctx, root: Str, local: Str, remote: Str, base: Str, merged: Str) !bool {
+        if (t.cmd.len == 0) return error.NoTool;
         var env = try c.env.clone(c.gpa);
         try env.put("LOCAL", local);
         try env.put("REMOTE", remote);
         try env.put("BASE", base);
         try env.put("MERGED", merged);
+        if (t.executable) |exe| try env.put("ZIGIT_TOOL", exe);
         try c.out.flush();
         try c.err.flush();
-        var child = try std.process.spawn(c.io, .{ .argv = &.{ "/bin/sh", "-c", t.cmd, t.name, local, remote }, .environ_map = &env, .cwd = .{ .path = root } });
+        var child = try std.process.spawn(c.io, .{ .argv = &.{ "/bin/sh", "-c", t.cmd, t.name, merged, local, remote }, .environ_map = &env, .cwd = .{ .path = root } });
         defer child.kill(c.io);
         const term = try child.wait(c.io);
         return term == .exited and (term.exited == 0 or (!t.trust and term.exited < 126));
@@ -44,22 +47,25 @@ fn answer(c: *Ctx) !u8 {
     var reader = std.Io.File.stdin().readerStreaming(c.io, &buf);
     var first: u8 = 0;
     while (reader.interface.takeByte()) |b| {
-        if (b == '\n') break;
+        if (b == '\n') return first;
         if (first == 0) first = std.ascii.toLower(b);
     } else |e| if (e != error.EndOfStream) return e;
-    return first;
+    return if (first == 0) 255 else first;
 }
 fn tempDir(c: *Ctx) !Str {
     var nonce: [12]u8 = undefined;
     c.io.random(&nonce);
-    const dir = try fmt(c.gpa, "{s}/zigit-diff-{s}", .{ c.env.get("TMPDIR") orelse "/tmp", std.fmt.bytesToHex(nonce, .lower) });
+    const dir = try fmt(c.gpa, "{s}/zigit-diff-{s}", .{ mem.trimEnd(u8, c.env.get("TMPDIR") orelse "/tmp", "/"), std.fmt.bytesToHex(nonce, .lower) });
     try cwd().createDir(c.io, dir, if (std.Io.File.Permissions.has_executable_bit) .fromMode(0o700) else .default_dir);
     return dir;
 }
 pub fn diff(t: *const Tool, s: *ci.State, changes: []@import("diff_output.zig").Change) !void {
     const c = s.ctx;
     const dir = try tempDir(c);
-    defer cwd().deleteTree(c.io, dir) catch {};
+    var preserve = false;
+    defer if (!preserve) cwd().deleteTree(c.io, dir) catch {};
+    const Copy = struct { src: Str, dest: Str, original: Str };
+    var copies: std.ArrayList(Copy) = .empty;
     const left = try fmt(c.gpa, "{s}/left/", .{dir});
     const right = try fmt(c.gpa, "{s}/right/", .{dir});
     try cwd().createDir(c.io, left, .default_dir);
@@ -75,14 +81,33 @@ pub fn diff(t: *const Tool, s: *ci.State, changes: []@import("diff_output.zig").
             }
             const dest = try path.join(c.gpa, &.{ if (k == 0) left else right, f.path });
             try cwd().createDirPath(c.io, path.dirname(dest).?);
-            try cwd().writeFile(c.io, .{ .sub_path = dest, .data = try f.load(s.repo) });
+            const bytes = try f.load(s.repo);
+            if (t.directory and k == 1 and (f.mode == 0o100644 or f.mode == 0o100755)) {
+                const work = try s.workPath(f.path);
+                const st = try s.stat(f.path, null);
+                if (st != null and (st.?.mode == 0o100644 or st.?.mode == 0o100755)) {
+                    const original = try cwd().readFileAlloc(c.io, work, c.gpa, .unlimited);
+                    if (eq(original, bytes)) {
+                        if (t.symlinks) {
+                            try cwd().symLink(c.io, work, dest, .{});
+                            continue;
+                        }
+                        try copies.append(c.gpa, .{ .src = dest, .dest = work, .original = original });
+                    }
+                }
+            }
+            try cwd().writeFile(c.io, .{ .sub_path = dest, .data = if (f.mode == 0o120000) try fmt(c.gpa, "{s}\n", .{bytes}) else bytes });
             files[k] = dest;
         }
         if (t.directory) continue;
         const name = change.new.path;
         if (t.prompt) {
             try c.out.print("\nViewing ({d}/{d}): '{s}'\nLaunch '{s}' [Y/n]? ", .{ n, changes.len, name, t.name });
-            if (try answer(c) == 'n') continue;
+            switch (try answer(c)) {
+                'n' => continue,
+                255 => return,
+                else => {},
+            }
         }
         if (!try t.launch(c, s.root, files[0], files[1], name, name)) {
             try c.err.print("fatal: external diff died, stopping at {s}\n", .{name});
@@ -90,12 +115,30 @@ pub fn diff(t: *const Tool, s: *ci.State, changes: []@import("diff_output.zig").
         }
     }
     if (t.directory and !try t.launch(c, s.root, left, right, "", "")) return error.ToolFailed;
+    for (copies.items) |copy| {
+        const next = cwd().readFileAlloc(c.io, copy.src, c.gpa, .unlimited) catch continue;
+        if (eq(copy.original, next)) continue;
+        preserve = true;
+        const current = try cwd().readFileAlloc(c.io, copy.dest, c.gpa, .unlimited);
+        if (!eq(copy.original, current)) {
+            try c.err.print("warning: both files changed, keeping {s} and {s}\n", .{ copy.dest, copy.src });
+            return error.ToolFailed;
+        }
+        const st = try cwd().statFile(c.io, copy.dest, .{ .follow_symlinks = false });
+        if (st.kind != .file) return error.ToolFailed;
+        var lock = try index.Lock.acquire(c.io, try fmt(c.gpa, "{s}.lock", .{copy.dest}), copy.dest);
+        defer lock.deinit(c.io);
+        try lock.file.setPermissions(c.io, st.permissions);
+        try lock.commit(c.io, next);
+        preserve = false;
+    }
 }
 pub fn tools(c: *Ctx, args: Args, merge: bool) !void {
     const kind: Str = if (merge) "mergetool" else "difftool";
     for (args) |v| {
         if (eq(v, "--tool-help")) {
             try c.out.print("'git {s} --tool=<tool>' may be set to one of the following:\n", .{kind});
+            try c.out.writeAll("\t\tvimdiff\n\t\tvimdiff3\n\t\tgvimdiff2\n\t\taraxis\n\t\txxdiff\n\t\tmeld\n");
             const config = try @import("cmd_config.zig").read(c, null);
             for (config.entries.items) |e| if (starts(e.section, kind) and e.section.len > kind.len + 1 and eq(e.key, "cmd")) {
                 try c.out.print("\t\t{s}\n", .{e.section[kind.len + 1 ..]});
@@ -116,11 +159,12 @@ pub fn tools(c: *Ctx, args: Args, merge: bool) !void {
     var ext: ?Str = null;
     var trust: ?bool = null;
     var directory = false;
+    var symlinks = true;
     var prompt = refs.boolean(cfg.get(kind, "prompt") orelse cfg.get("mergetool", "prompt"), true);
     if (!merge and c.env.get("GIT_DIFFTOOL_NO_PROMPT") != null) prompt = false;
     if (!merge and c.env.get("GIT_DIFFTOOL_PROMPT") != null) prompt = true;
     const default = cfg.get(kind, "guiDefault") orelse "false";
-    var gui = if (eq(default, "auto")) c.env.get("DISPLAY") != null else refs.boolean(default, false);
+    var gui = if (eq(default, "auto")) (c.env.get("DISPLAY") orelse @as(Str, "")).len != 0 else refs.boolean(default, false);
     var explicit = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
@@ -131,18 +175,24 @@ pub fn tools(c: *Ctx, args: Args, merge: bool) !void {
         } else if (eq(v, "-y") or eq(v, "--no-prompt")) prompt = false else if (eq(v, "--prompt")) prompt = true else if (eq(v, "-g") or eq(v, "--gui") or eq(v, "--no-gui")) {
             gui = !eq(v, "--no-gui");
             explicit = gui;
-        } else if (eq(v, "-d") or eq(v, "--dir-diff")) directory = true else if (eq(v, "--no-dir-diff")) directory = false else if (eq(v, "--symlinks") or eq(v, "--no-symlinks")) continue else if (eq(v, "--trust-exit-code") or eq(v, "--no-trust-exit-code")) trust = eq(v, "--trust-exit-code") else if (starts(v, "--tool=")) name = v[7..] else if (starts(v, "--extcmd=")) ext = v[9..] else if (eq(v, "--tool") or eq(v, "-t") or eq(v, "--extcmd") or eq(v, "-x")) {
+        } else if (eq(v, "-d") or eq(v, "--dir-diff")) directory = true else if (eq(v, "--no-dir-diff")) directory = false else if (eq(v, "--symlinks") or eq(v, "--no-symlinks")) symlinks = eq(v, "--symlinks") else if (eq(v, "--trust-exit-code") or eq(v, "--no-trust-exit-code")) trust = eq(v, "--trust-exit-code") else if (starts(v, "--tool=")) name = v[7..] else if (starts(v, "--extcmd=")) ext = v[9..] else if (eq(v, "--tool") or eq(v, "-t") or eq(v, "--extcmd") or eq(v, "-x")) {
             i += 1;
             if (i == args.len) c.usage(kind);
             if (eq(v, "--tool") or eq(v, "-t")) name = args[i] else ext = args[i];
         } else try pass.append(c.gpa, v);
     }
     if ((explicit and (name != null or ext != null)) or (name != null and ext != null)) c.usage(kind);
-    const selected = name orelse (if (merge) null else c.env.get("GIT_DIFF_TOOL")) orelse (if (gui) cfg.get(group, "guitool") else null) orelse cfg.get(group, "tool") orelse cfg.get("merge", "tool") orelse "";
+    const selected = name orelse (if (merge) null else c.env.get("GIT_DIFF_TOOL")) orelse (if (gui) cfg.get(group, "guitool") orelse cfg.get("merge", "guitool") else null) orelse cfg.get(group, "tool") orelse cfg.get("merge", "tool") orelse "";
     const section = try fmt(c.gpa, "{s}.{s}", .{ kind, selected });
     const fallback = try fmt(c.gpa, "mergetool.{s}", .{selected});
-    const command = if (ext) |cmd| try fmt(c.gpa, "{s} \"$@\" ", .{cmd}) else cfg.get(section, "cmd") orelse cfg.get(fallback, "cmd") orelse c.die("Unknown {s} tool '{s}'", .{ group, selected });
-    const t = Tool{ .name = ext orelse selected, .cmd = command, .directory = directory, .prompt = prompt, .trust = trust orelse refs.boolean(cfg.get(section, "trustExitCode") orelse cfg.get(kind, "trustExitCode"), merge) };
+    const builtins = [_]Str{ "vimdiff", "vimdiff3", "gvimdiff2", "araxis", "xxdiff", "meld", "tkdiff" };
+    const builtin = for (builtins) |key| {
+        if (eq(selected, key)) break true;
+    } else false;
+    const external_file = if (ext) |cmd| if (cwd().statFile(c.io, cmd, .{})) |st| st.kind == .file else |_| false else false;
+    const executable = if (external_file) ext else cfg.get(section, "path") orelse if (builtin) selected else null;
+    const command = if (external_file) @as(Str, "\"$ZIGIT_TOOL\" \"$LOCAL\" \"$REMOTE\"") else if (ext) |cmd| try fmt(c.gpa, "{s} \"$LOCAL\" \"$REMOTE\"", .{cmd}) else cfg.get(section, "cmd") orelse cfg.get(fallback, "cmd") orelse if (executable != null) (if (merge) @as(Str, "\"$ZIGIT_TOOL\" \"$LOCAL\" \"$MERGED\" \"$REMOTE\"") else "\"$ZIGIT_TOOL\" \"$LOCAL\" \"$REMOTE\"") else if (selected.len == 0) @as(Str, "") else c.die("Unknown {s} tool '{s}'", .{ group, selected });
+    const t = Tool{ .executable = executable, .symlinks = symlinks, .name = ext orelse selected, .cmd = command, .directory = directory, .prompt = prompt, .trust = trust orelse refs.boolean(cfg.get(section, "trustExitCode") orelse cfg.get(kind, "trustExitCode"), merge) };
     if (merge) return mergeIndex(c, pass.items, &t, false);
     try @import("cmd_diff.zig").tool(c, pass.items, &t);
 }
@@ -154,7 +204,7 @@ const Conflict = struct {
         const id = f.ids[k] orelse return "";
         const obj = try s.repo.readObject(&id);
         if (obj.kind != .blob) return error.NotBlob;
-        return obj.data;
+        return @import("convert.zig").smudge(s, .{ .path = f.file, .stat = .{ .mode = f.modes[k] }, .oid = id }, obj.data);
     }
     fn external(f: Conflict, c: *Ctx, program: Str) !bool {
         var argv = [_]Str{ program, "", "", "", f.file, "", "", "" };
@@ -171,6 +221,28 @@ const Conflict = struct {
         const c = s.ctx;
         const file = f.file;
         if (!index.validPath(file, 0o100644)) return error.BadPath;
+        if (t != null and (f.modes[1] == 0o160000 or f.modes[2] == 0o160000 or f.ids[1] == null or f.ids[2] == null)) {
+            var batch = try Batch.begin(s);
+            defer batch.deinit();
+            try c.out.print("Conflict for '{s}': choose (l)ocal, (r)emote, (d)elete or (c)reated: ", .{file});
+            const choice = try answer(c);
+            const k: usize = switch (choice) {
+                'l' => 1,
+                'r' => 2,
+                'c', 'm' => if (f.ids[1] != null) 1 else 2,
+                'd' => 0,
+                else => return false,
+            };
+            if (k == 0 or f.ids[k] == null) {
+                _ = s.idx.remove(file);
+                if (try s.stat(file, null)) |st| if (st.mode != 0o040000 and st.mode != 0o160000) try batch.workBytes(file, null, 0, false);
+            } else {
+                try s.idx.put(c.gpa, .{ .path = file, .oid = f.ids[k].?, .stat = .{ .mode = f.modes[k] } });
+                if (f.modes[k] != 0o160000) try batch.workBytes(file, try f.blob(s, k), f.modes[k], true);
+            }
+            try batch.finish("", &.{});
+            return true;
+        }
         for (f.modes) |mode| if (mode != 0 and mode != 0o100644 and mode != 0o100755) return error.UnsupportedMode;
         const st = try s.stat(file, null);
         if (st != null and st.?.mode == 0o120000) return error.UnsupportedMode;
@@ -199,7 +271,7 @@ const Conflict = struct {
             const old = try cwd().readFileAlloc(c.io, dest, c.gpa, .unlimited);
             if (!try tool.launch(c, s.root, l.name, r.name, a.name, try fmt(c.gpa, "./{s}", .{file}))) return false;
             data = try cwd().readFileAlloc(c.io, dest, c.gpa, .unlimited);
-            if (refs.boolean(s.cfg.get("mergetool", "keepBackup"), true)) try cwd().writeFile(c.io, .{ .sub_path = try fmt(c.gpa, "{s}.orig", .{dest}), .data = old });
+            if (refs.boolean(s.cfg.get("mergetool", "keepBackup"), true)) try b.workBytes(try fmt(c.gpa, "{s}.orig", .{file}), old, mode, false);
         } else {
             if (f.ids[1] == null or f.ids[2] == null) {
                 if (f.ids[0] == null) data = if (f.ids[1] == null) remote else local else if (!eq(base, if (f.ids[1] == null) remote else local)) return false;

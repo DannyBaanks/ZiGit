@@ -532,7 +532,13 @@ const State = struct {
             if (e.stage != 0) {
                 if (s.work.idx.find(e.path).? != e) continue;
                 s.different = true;
-                if (!s.quiet) try @import("merge_diff.zig").show(&s.work, s.out, e.path, s.cached);
+                if (s.tool_config != null and !s.cached) {
+                    if (try s.work.stat(e.path, e)) |st| {
+                        const f = File.disk(e.path, st.mode, r.algo, try s.work.content(e.path, st.mode));
+                        var change = Change{ .old = File.missing(e.path, r.algo), .new = f };
+                        try s.display((&change)[0..1]);
+                    }
+                } else if (!s.quiet and s.tool_config == null) try @import("merge_diff.zig").show(&s.work, s.out, e.path, s.cached);
                 if (base != null) for (old.items) |file| {
                     if (eq(file.path, e.path)) try new.append(r.gpa, file);
                 };

@@ -153,3 +153,14 @@ git checkout -q master && sed -i "s/^9$/nine/" f && git commit -qam main &&
 git read-tree -i -m HEAD~ HEAD side &&
 $G merge-index git-merge-one-file -a && cat f && git show :f
 '
+t sign-difftool-copy exact '
+git init -q && echo old >f && git add f && git commit -qm base &&
+echo new >f &&
+printf "#!/bin/sh\necho changed >\"\$2/f\"\n" >"my tool" && chmod +x "my tool" &&
+$G difftool -d --no-symlinks --extcmd "$PWD/my tool" HEAD && cat f
+'
+t sign-difftool-trust exact '
+git init -q && echo old >f && git add f && git commit -qm base &&
+echo new >f && git config difftool.test.cmd false &&
+$G difftool -y --tool=test --trust-exit-code
+'
