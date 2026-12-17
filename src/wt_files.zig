@@ -122,6 +122,7 @@ fn move(s: *State, o: *Options, lock: *index.Lock) !void {
         if (entry != null and entry.?.flags & index.skip != 0 and ci.enabled(s.cfg.get("core", "sparsecheckout"), false)) return sparse(s, src);
         if (rules) |*r| if (!folder and !try r.includes(to)) return sparse(s, to);
         const target = try s.stat(mem.trimEnd(u8, to, "/"), null);
+        if (folder and target == null and o.paths.items.len == 1 and entry != null and entry.?.stat.mode == 0o160000) return @import("sub_files.zig").move(s, lock, entry.?.*, to, o.dry, o.verbose);
         const samecase = current != null and target != null and current.?.ino == target.?.ino and std.ascii.eqlIgnoreCase(src, to);
         const why: ?Str = if (current == null) "bad source" else if (eq(src, to) or wt.below(to, src)) "can not move directory into itself" else if (!folder and to.len != dest.len and !dir) "destination directory does not exist" else if (!index.validPath(to, 0o100644)) "invalid path" else if (folder and target != null and !samecase) "destination already exists" else if (folder and !try wt.trackedBelow(s, src)) "source directory is empty" else if (!folder and entry == null) "not under version control" else if (entry != null and entry.?.stage != 0) "conflicted" else if (target != null and !samecase and (o.force == 0 or target.?.mode == 0o040000)) "destination exists" else if (seen.contains(to)) "multiple sources for the same target" else null;
         if (why) |reason| {

@@ -90,7 +90,11 @@ pub const Batch = struct {
         for (b.files.items) |item| item.lock.deinit(b.s.ctx.io);
     }
     pub fn commit(b: *Batch) !void {
+        return b.commitIndex(null);
+    }
+    pub fn commitIndex(b: *Batch, idx: ?*index.Lock) !void {
         const io = b.s.ctx.io;
+        if (idx) |lock| try lock.file.writeStreamingAll(io, try b.s.idx.encode(b.s.ctx.gpa, b.s.repo.algo));
         for (b.files.items) |item| try item.lock.file.writeStreamingAll(io, item.data);
         errdefer for (b.files.items) |item| {
             if (!item.lock.committed) break;
@@ -101,6 +105,7 @@ pub const Batch = struct {
             } else cwd().deleteFile(io, item.lock.dest) catch {};
         };
         for (b.files.items) |item| try item.lock.commit(io, "");
+        if (idx) |lock| try lock.commit(io, "");
     }
 };
 

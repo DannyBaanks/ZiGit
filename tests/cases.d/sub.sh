@@ -211,3 +211,32 @@ done
 t sub-missing-modules exact "$sub_fixture"'
 rm .gitmodules && $G submodule status
 '
+t sub-move exact "$sub_fixture"'
+$G mv -v d/x moved && cat moved/.git .gitmodules && git -C moved status -sb && git ls-files --stage
+'
+t sub-rm exact "$sub_fixture"'
+$G rm d/x && cat .gitmodules && git ls-files --stage && test ! -d d/x
+'
+t sub-rm-cached exact "$sub_fixture"'
+$G rm --cached d/x && cat .gitmodules && git ls-files --stage && git -C d/x status --short
+'
+t sub-rm-dirty exact "$sub_fixture"'
+touch d/x/untracked && $G rm d/x
+'
+t sub-update-continue exact "$sub_versions"'
+git -c protocol.file.allow=always submodule add -q ../u other &&
+git -C other commit --allow-empty -qm extra && git update-index --cacheinfo 160000,$(git rev-parse old:d/x),d/x &&
+echo dirty >>d/x/f &&
+$G submodule update; echo $?; git -C other rev-parse HEAD; cat d/x/f
+'
+for sub_method in merge rebase; do
+    t "sub-update-$sub_method" exact "$sub_versions"'
+    git -C d/x branch tip && git -C d/x reset --hard -q HEAD^ &&
+    $G submodule update -q --'"$sub_method"' && git -C d/x status -sb && cat d/x/f
+    '
+done
+t sub-nested exact "$sub_fixture"'
+git -c protocol.file.allow=always -C d/x submodule add -q ../u inner &&
+git -C d/x commit -qm nested && $G submodule foreach --recursive "echo \$sm_path \$displaypath" &&
+$G ls-files --recurse-submodules
+'

@@ -207,7 +207,14 @@ fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize)
         } else if (eq(o.op, "deinit")) {
             try store.deinit(s, m, e, display, o);
         } else if (eq(o.op, "update")) {
-            if (!try update(s, m, e, display, o)) continue;
+            const done = update(s, m, e, display, o) catch |err| switch (err) {
+                error.CheckoutFailed => {
+                    s.code = 1;
+                    continue;
+                },
+                else => return err,
+            };
+            if (!done) continue;
         } else if (each) {
             if (try head(s, e.path) == null) continue;
             try foreach(s, m, e, display, o);
@@ -228,6 +235,7 @@ fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize)
         var next = o;
         if (!each) next.args = &.{};
         try visit(&child, try sub.Modules.load(&child), next, fmt(s, "{s}/", .{display}), depth + 1);
+        if (child.code != 0) s.code = child.code;
     }
 }
 
@@ -326,7 +334,10 @@ fn update(s: *State, m: Module, e: index.Entry, display: Str, o: Options) !bool 
     const result = try sub.child(s, work, args);
     try s.ctx.out.writeAll(result.stdout);
     try s.ctx.err.writeAll(result.stderr);
-    if (!sub.ok(result)) return s.fatal("Unable to {s} '{s}' in submodule path '{s}'", .{ method, id, display });
+    if (!sub.ok(result)) {
+        const err = s.fatal("Unable to {s} '{s}' in submodule path '{s}'", .{ method, id, display });
+        return if (checkout) error.CheckoutFailed else err;
+    }
     const action: Str = if (checkout) "checked out" else if (eq(method, "merge")) "merged in" else "rebased into";
     if (!o.quiet) try s.ctx.out.print("Submodule path '{s}': {s} '{s}'\n", .{ display, action, id });
     return true;
@@ -349,4 +360,5 @@ pub fn afterClone(c: *Ctx, r: *@import("repo.zig").Repo, root: Str, patterns: []
     s.cfg = try @import("cmd_config.zig").read(c, r);
     try sub.loadIndex(&s);
     try visit(&s, try sub.Modules.load(&s), .{ .op = "update", .init = true, .recursive = true, .quiet = quiet }, "", 0);
+    if (s.code != 0) return error.Refused;
 }

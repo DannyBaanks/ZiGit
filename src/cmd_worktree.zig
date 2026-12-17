@@ -202,6 +202,14 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
         p.* = mem.trimEnd(u8, path, "/");
         if (removing and path.len != p.len and !try wt.trackedBelow(&s, p.*)) p.* = path;
     }
+    if (eq(cmd, "rm") and paths.len == 1) {
+        if (s.idx.find(mem.trimEnd(u8, paths[0], "/"))) |entry| {
+            if (entry.stat.mode == 0o160000 and entry.flags & index.skip == 0) {
+                try @import("sub_files.zig").remove(&s, &lock.?, entry.*, o.force, o.dry, o.quiet, o.cached);
+                return s.code;
+            }
+        }
+    }
     if (status) |opts| try opts.run(&s, paths, stamp) else if (eq(cmd, "rm")) try remove(&s, o, paths, stamp) else try add(&s, o, paths, stamp);
     if (s.dirty and !o.dry and lock != null) {
         // Moving the index timestamp forward must not make an unchecked
