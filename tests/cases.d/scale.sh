@@ -25,3 +25,20 @@ chmod u+w "$pack" &&
 printf X | dd of="$pack" bs=1 seek=13 conv=notrunc status=none &&
 $G cat-file -p "$b"
 '
+
+t scale.big-file exact '
+git init -q &&
+git config core.bigFileThreshold 1k &&
+for i in a b c; do printf "%04096d%s" 0 "$i" | git hash-object -w --stdin; done >ids &&
+$G pack-objects --stdout <ids >p.pack &&
+git index-pack p.pack >/dev/null &&
+git verify-pack -v p.idx | grep "^non delta:"
+'
+
+t scale.log-width exact '
+git init -q &&
+git commit -qm first --allow-empty &&
+python3 -c "for i in range(17000): print(f\"blob\\ndata 5\\n{i:05}\")" | git fast-import --quiet &&
+$G log -1 --oneline &&
+$G log --abbrev=7 -1 --oneline
+'

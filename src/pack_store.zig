@@ -51,3 +51,22 @@ pub fn read(repo: *const Repo, oid: *const o.Oid) Repo.ReadError!o.Object {
     var ignored: ?o.Oid = null;
     return (lookup(repo, oid.*, "", &ignored) catch return error.ReadFailed) orelse error.MissingObject;
 }
+
+/// Git grows the default abbreviation with the approximate packed count.
+/// Only read the last fanout bucket, including in a multi-pack store.
+pub fn autoWidth(repo: *const Repo) usize {
+    var dir = repo.commonDir().openDir(repo.io, "objects/pack", .{ .iterate = true }) catch return 7;
+    defer dir.close(repo.io);
+    var it = dir.iterate();
+    var count: usize = 0;
+    while (it.next(repo.io) catch null) |file| {
+        if (!std.mem.endsWith(u8, file.name, ".idx")) continue;
+        const idx = dir.openFile(repo.io, file.name, .{}) catch continue;
+        defer idx.close(repo.io);
+        var buf: [1032]u8 = undefined;
+        if ((idx.readPositionalAll(repo.io, &buf, 0) catch continue) != buf.len) continue;
+        const pos: usize = if (std.mem.startsWith(u8, &buf, "\xfftOc")) 1028 else 1020;
+        count +|= std.mem.readInt(u32, buf[pos..][0..4], .big);
+    }
+    return @max(7, (@as(usize, @bitSizeOf(usize)) - @clz(count) + 1) / 2);
+}
