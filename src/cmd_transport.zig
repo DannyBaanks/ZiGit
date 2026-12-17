@@ -300,6 +300,8 @@ const Options = struct {
     atomic: bool = false,
     single: bool = false,
     all: bool = false,
+    fetch_recurse: ?Str = null,
+    no_fetch_head: bool = false,
     recurse: std.ArrayList(Str) = .empty,
     positional: std.ArrayList(Str) = .empty,
     fn parse(c: *Ctx, cmd: Str, args: Args) !Options {
@@ -317,6 +319,17 @@ const Options = struct {
                 continue;
             }
             const key_name = std.mem.sliceTo(arg, '=');
+            if (eq(cmd, "fetch")) {
+                if (eq(key_name, "--recurse-submodules") or eq(arg, "--no-recurse-submodules")) {
+                    opt.fetch_recurse = if (eq(arg, "--no-recurse-submodules")) "false" else if (arg.len > key_name.len) arg[key_name.len + 1 ..] else "true";
+                    if (!eq(opt.fetch_recurse.?, "on-demand") and @import("config.zig").boolWord(opt.fetch_recurse.?) == null) return error.UnsupportedOption;
+                    continue;
+                }
+                if (eq(arg, "--no-write-fetch-head")) {
+                    opt.no_fetch_head = true;
+                    continue;
+                }
+            }
             if (eq(cmd, "clone") and (eq(key_name, "--recurse-submodules") or eq(key_name, "--recursive"))) {
                 try opt.recurse.append(c.gpa, if (arg.len > key_name.len) arg[key_name.len + 1 ..] else ".");
                 continue;
@@ -788,8 +801,10 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
             changed = true;
         }
     }
-    try t.installDecoded(c, r, p, updates.items, wants.items[0..primary], false, "fetch", output.written());
+    try t.installDecoded(c, r, p, updates.items, wants.items[0..primary], false, "fetch", if (opt.no_fetch_head) null else output.written());
     if (!opt.quiet and (changed or args.len > 0 or configured == null)) try c.err.print("From {s}\n", .{clean});
+    if (!opt.quiet) try @import("sub_recurse.zig").tracking(c, r, updates.items);
+    try @import("sub_recurse.zig").fetch(c, r, updates.items, opt.fetch_recurse, opt.quiet, opt.no_fetch_head);
 }
 const Change = struct { src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
 fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {

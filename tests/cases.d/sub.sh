@@ -173,3 +173,23 @@ b=$(git -C d/x rev-parse HEAD:f) &&
 printf "0 %040d\td/x\n160000 %s 2\td/x\n160000 %s 3\td/x\n" 0 "$a" "$b" | git update-index --index-info &&
 $G diff
 '
+sub_fetch="$sub_fixture"'
+cd .. && git -c protocol.file.allow=always clone -q --recurse-submodules p copy &&
+git -C u commit --allow-empty -qm newer && cd copy
+'
+t sub-fetch exact "$sub_fetch"'
+$G fetch --recurse-submodules &&
+git -C d/x rev-parse origin/master && git -C d/x fsck &&
+rm -rf .git/modules
+'
+t sub-fetch-config exact "$sub_fetch"'
+git config fetch.recurseSubmodules true &&
+$G fetch -q && git -C d/x rev-parse origin/master && rm -rf .git/modules
+'
+t sub-fetch-demand exact "$sub_fetch"'
+git -C ../p/d/x fetch -q && git -C ../p/d/x checkout -q origin/master &&
+git -C ../p add d/x && git -C ../p commit -qm next &&
+$G fetch --recurse-submodules=on-demand &&
+git -C d/x rev-parse origin/master && git rev-parse origin/master &&
+git fsck && git -C d/x fsck && cd .. && rm -rf copy
+'
