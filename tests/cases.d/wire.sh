@@ -176,3 +176,16 @@ exec "$PEER" daemon --inetd --export-all --enable=upload-archive --base-path="$P
 END
 chmod +x proxy && export GIT_PROXY_COMMAND="$PWD/proxy" PEER=$G &&
 $G archive --remote=git://fake/source HEAD'
+
+t wire.shell-deny exact '$G shell -c "git config foo.bar injection"'
+t wire.shell-trailing exact '$G shell -c "git-upload-pack \x27.\x27; echo unexpected"'
+t wire.shell-interactive exact '
+mkdir git-shell-commands &&
+printf "#!/bin/sh\necho \"\$#|\$1|\$2\"\n" >git-shell-commands/ping &&
+chmod +x git-shell-commands/ping &&
+export HOME="$PWD" &&
+$G shell -c "ping one \"two three\"" &&
+printf "ping hi\nexit\n" | $G shell'
+t wire.shell-archive exact "$net_setup"'
+printf "0012argument HEAD\n0000" | $G shell -c "git-upload-archive $(printf "\\047source\\047")" >wire &&
+python3 -c "import sys; b=open(\"wire\",\"rb\").read(); assert b[:12]==b\"0008ACK\\n0000\"; b=b[12:]; exec(\"while b[:4] != b\\x270000\\x27:\\n n=int(b[:4],16); sys.stdout.buffer.write(b[5:n]); b=b[n:]\")"'

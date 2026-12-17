@@ -4,10 +4,11 @@ const eq = @import("transport.zig").eq;
 const Str = []const u8;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "upload-archive") or eq(cmd, "upload-archive--writer") or eq(cmd, "send-pack") or eq(cmd, "fetch-pack") or eq(cmd, "credential-cache") or eq(cmd, "credential-cache--daemon");
+    return eq(cmd, "shell") or eq(cmd, "git-shell") or eq(cmd, "upload-archive") or eq(cmd, "upload-archive--writer") or eq(cmd, "send-pack") or eq(cmd, "fetch-pack") or eq(cmd, "credential-cache") or eq(cmd, "credential-cache--daemon");
 }
 
 pub fn run(c: *Ctx, cmd: Str, args: []const [:0]const u8) !void {
+    if (eq(cmd, "shell") or eq(cmd, "git-shell")) return @import("wire_shell.zig").run(c, args);
     if (eq(cmd, "upload-archive") or eq(cmd, "upload-archive--writer")) {
         if (args.len != 1) return error.Usage;
         var buf: [8192]u8 = undefined;
