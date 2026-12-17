@@ -1,6 +1,8 @@
 //! Loose object format: zlib( "<type> <size>\0" ++ payload ), named by the hash of the inflated bytes.
 const std = @import("std");
 const flate = std.compress.flate;
+/// Patched copy of std's inflater: see the header of src/vendor/flate/Decompress.zig.
+const Decompress = @import("vendor/flate/Decompress.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Kind = enum {
@@ -126,44 +128,115 @@ pub const DecodeError = error{
     CorruptZlib,
     BadHeader,
     SizeMismatch,
+    /// Bytes after the end of the zlib stream (git: "garbage at end of loose object").
+    TrailingGarbage,
     OutOfMemory,
 };
 
-/// Inflates and checks the header against the payload length. Caller owns `data`.
-pub fn inflate(gpa: Allocator, compressed: []const u8) DecodeError!Object {
-    var src: std.Io.Reader = .fixed(compressed);
-    const window = try gpa.alloc(u8, flate.max_window_len);
-    defer gpa.free(window);
-    var d: flate.Decompress = .init(&src, .zlib, window);
-    const r = &d.reader;
+pub const Header = struct {
+    kind: Kind,
+    size: usize,
+};
 
+/// Inflates only as far as the header, like git's `cat-file -t/-s/-e`: corruption past the
+/// header is not seen, and the content is not checked against the object's name.
+///
+/// git (unpack_loose_header) asks zlib for at most 32 bytes of output and fails on any zlib
+/// error met while producing them; the header must end (NUL) within those bytes. The inflater
+/// runs in direct mode so that it stops at the same point instead of filling a whole window.
+pub fn inflateHeader(gpa: Allocator, compressed: []const u8) DecodeError!Header {
+    var src: std.Io.Reader = .fixed(compressed);
+    const out_buf = try gpa.alloc(u8, flate.max_window_len);
+    defer gpa.free(out_buf);
+    var out: std.Io.Writer = .fixed(out_buf);
+    var d: Decompress = .init(&src, .zlib, &.{});
+    // Each round either writes a byte, consumes input or ends: the guard only stops a
+    // stream that would make no progress (none is known, the fuzzer checks for hangs).
+    var rounds: usize = 0;
+    while (out.end < max_header_len) : (rounds += 1) {
+        if (rounds > compressed.len + 64) return error.CorruptZlib;
+        // The inflater never splits a back-reference: when one is longer than the space
+        // asked for it returns 0. zlib would copy part of it; letting the match finish
+        // (at most 258 bytes) decodes no more input than zlib does.
+        const want = max_header_len - out.end;
+        const n = d.reader.stream(&out, .limited(want)) catch |err| switch (err) {
+            error.EndOfStream => break,
+            error.ReadFailed => if (truncated(&d)) break else return error.CorruptZlib,
+            error.WriteFailed => unreachable, // the buffer is a full window, far above 32 + 258
+        };
+        if (n == 0) _ = d.reader.stream(&out, .limited(258)) catch |err| switch (err) {
+            error.EndOfStream => break,
+            error.ReadFailed => if (truncated(&d)) break else return error.CorruptZlib,
+            error.WriteFailed => unreachable,
+        };
+    }
+    const got = out.buffered();
+    // zlib verifies the checksum when it reaches the end of the stream within the bytes asked for.
+    if (d.state == .end and std.hash.Adler32.hash(got) != d.container_metadata.zlib.adler) return error.CorruptZlib;
+    const nul = std.mem.indexOfScalar(u8, got, 0) orelse return error.BadHeader;
+    return parseHeader(got[0..nul]);
+}
+
+/// The input ran out mid-stream. git makes one inflate call for the header: running out of
+/// input after some output is Z_OK there, so only a missing NUL (checked next) fails it.
+fn truncated(d: *const Decompress) bool {
+    return d.err != null and d.err.? == error.EndOfStream;
+}
+
+fn parseHeader(hdr: []const u8) DecodeError!Header {
+    const sp = std.mem.indexOfScalar(u8, hdr, ' ') orelse return error.BadHeader;
+    const kind = Kind.parse(hdr[0..sp]) orelse return error.BadHeader;
+    const size = parseSize(hdr[sp + 1 ..]) orelse return error.BadHeader;
+    return .{ .kind = kind, .size = size };
+}
+
+fn readHeader(d: *Decompress) DecodeError!Header {
     var hdr_buf: [max_header_len]u8 = undefined;
     var hdr_len: usize = 0;
     while (true) {
-        const b = r.takeByte() catch |err| return mapReadError(err, &d);
+        const b = d.reader.takeByte() catch |err| return mapReadError(err, d);
         if (b == 0) break;
         if (hdr_len == hdr_buf.len) return error.BadHeader;
         hdr_buf[hdr_len] = b;
         hdr_len += 1;
     }
-    const hdr = hdr_buf[0..hdr_len];
-    const sp = std.mem.indexOfScalar(u8, hdr, ' ') orelse return error.BadHeader;
-    const kind = Kind.parse(hdr[0..sp]) orelse return error.BadHeader;
-    const size = parseSize(hdr[sp + 1 ..]) orelse return error.BadHeader;
-
-    const data = try gpa.alloc(u8, size);
-    errdefer gpa.free(data);
-    r.readSliceAll(data) catch |err| return switch (mapReadError(err, &d)) {
-        error.BadHeader => error.SizeMismatch,
-        else => |e| e,
-    };
-    var extra: [1]u8 = undefined;
-    const n = r.readSliceShort(&extra) catch return mapReadError(error.ReadFailed, &d);
-    if (n != 0) return error.SizeMismatch;
-    return .{ .kind = kind, .data = data };
+    return parseHeader(hdr_buf[0..hdr_len]);
 }
 
-fn mapReadError(err: anyerror, d: *flate.Decompress) DecodeError {
+/// Inflates and checks the header against the payload length, and that nothing follows the
+/// zlib stream. Caller owns `data`.
+pub fn inflate(gpa: Allocator, compressed: []const u8) DecodeError!Object {
+    var src: std.Io.Reader = .fixed(compressed);
+    const window = try gpa.alloc(u8, flate.max_window_len);
+    defer gpa.free(window);
+    var d: Decompress = .init(&src, .zlib, window);
+    const hdr = try readHeader(&d);
+
+    // The header is untrusted: never allocate what it claims up front (a 30-byte
+    // file declaring a huge size must not reserve that much). Grow while inflating
+    // and stop one byte past the declared size.
+    const limit: std.Io.Limit = if (std.math.add(usize, hdr.size, 1)) |l| .limited(l) else |_| .unlimited;
+    var list: std.ArrayList(u8) = .empty;
+    errdefer list.deinit(gpa);
+    d.reader.appendRemaining(gpa, &list, limit) catch |err| return switch (err) {
+        error.StreamTooLong => error.SizeMismatch,
+        error.OutOfMemory => error.OutOfMemory,
+        error.ReadFailed => error.CorruptZlib,
+    };
+    if (list.items.len != hdr.size) return error.SizeMismatch;
+    // std's inflater reads the zlib trailer but does not check it. The header is canonical once
+    // parsed (no leading zeros, one space), so it can be rebuilt for the checksum.
+    var hdr_buf: [max_header_len]u8 = undefined;
+    var adler: std.hash.Adler32 = .{};
+    adler.update(header(&hdr_buf, hdr.kind, hdr.size));
+    adler.update(list.items);
+    if (adler.adler != d.container_metadata.zlib.adler) return error.CorruptZlib;
+    // The inflater stops at the zlib trailer; anything left in the file is garbage.
+    if (src.bufferedLen() != 0) return error.TrailingGarbage;
+    return .{ .kind = hdr.kind, .data = try list.toOwnedSlice(gpa) };
+}
+
+fn mapReadError(err: anyerror, d: *Decompress) DecodeError {
     if (err == error.EndOfStream) return error.BadHeader;
     _ = d;
     return error.CorruptZlib;
@@ -208,6 +281,28 @@ test "inflate rejects garbage, truncation and wrong size" {
     const lying = try deflateRaw(gpa, "blob 5\x00abc");
     defer gpa.free(lying);
     try testing.expectError(error.SizeMismatch, inflate(gpa, lying));
+    var trailing: std.ArrayList(u8) = .empty;
+    defer trailing.deinit(gpa);
+    try trailing.appendSlice(gpa, z);
+    try trailing.append(gpa, 0);
+    try testing.expectError(error.TrailingGarbage, inflate(gpa, trailing.items));
+    // A wrong adler32 trailer: std's inflater does not check it, inflate must.
+    trailing.items[z.len - 1] ^= 1;
+    try testing.expectError(error.CorruptZlib, inflate(gpa, trailing.items[0..z.len]));
+    try testing.expectError(error.CorruptZlib, inflateHeader(gpa, trailing.items[0..z.len]));
+    // A zlib header that fails FCHECK (patched in the vendored inflater).
+    trailing.items[z.len - 1] ^= 1;
+    trailing.items[1] ^= 1;
+    try testing.expectError(error.CorruptZlib, inflateHeader(gpa, trailing.items[0..z.len]));
+    trailing.items[1] ^= 1;
+    // A stream cut well past the header still yields the header, as in git.
+    var noise: [4000]u8 = undefined;
+    var prng: std.Random.DefaultPrng = .init(1);
+    prng.random().bytes(&noise);
+    const big = try deflate(gpa, .blob, &noise);
+    defer gpa.free(big);
+    try testing.expectEqual(Header{ .kind = .blob, .size = noise.len }, try inflateHeader(gpa, big[0 .. big.len / 2]));
+    try testing.expectError(error.CorruptZlib, inflate(gpa, big[0 .. big.len / 2]));
     const long = try deflateRaw(gpa, "blob 1\x00abc");
     defer gpa.free(long);
     try testing.expectError(error.SizeMismatch, inflate(gpa, long));

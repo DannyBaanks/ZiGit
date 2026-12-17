@@ -6,6 +6,8 @@ bytes() { python3 -I -c 'import random,sys; sys.stdout.buffer.write(random.Rando
 allbytes() { python3 -I -c 'import sys; sys.stdout.buffer.write(bytes(range(256)) * 3)'; }
 # Writes a loose object file with arbitrary inflated content: rawobj PATH CONTENT-PRINTF-FORMAT
 rawobj() { mkdir -p "$(dirname "$1")"; python3 -I -c 'import sys,zlib; open(sys.argv[1],"wb").write(zlib.compress(sys.argv[2].encode("latin-1").decode("unicode_escape").encode("latin-1")))' "$1" "$2"; }
+# Flips the low bit of one byte of a file (negative offsets count from the end): flip PATH OFFSET
+flip() { chmod u+w "$1"; python3 -I -c 'import sys; p,o=sys.argv[1],int(sys.argv[2]); b=bytearray(open(p,"rb").read()); b[o]^=1; open(p,"wb").write(b)' "$1" "$2"; }
 objpath() { local o; o=$(cd "$1" && git rev-parse --git-path objects); echo "$o/${2:0:2}/${2:2}"; }
 
 # A small history built by git: blob, nested tree, two commits, annotated tag.
@@ -130,6 +132,18 @@ t corrupt.size-too-big known "git init -q r && cd r && rawobj .git/objects/c1/${
 	'git prints the bytes it has and exits 0; zigit rejects a header that claims more bytes than the object holds'
 t corrupt.trailing-garbage known "git init -q r && cd r && rawobj .git/objects/c1/${c:2} 'blob 1\\x00xyz' && \$G cat-file -p $c" \
 	'git prints every inflated byte and exits 0; zigit rejects content longer than the header says'
+# Found by tests/fuzz_git.py: -t/-s/-e inflate only the header (git asks zlib for 32 bytes),
+# zlib's header check and adler32 trailer are verified, nothing may follow the zlib stream.
+t corrupt.header-only-truncated exact 'git init -q r && cd r && bytes 5 4000 >f && b=$(git hash-object -w f) && p=$(objpath . $b) && chmod u+w $p && head -c 2000 $p >t && cp t $p && $G cat-file -t $b && $G cat-file -s $b && $G cat-file -e $b'
+t corrupt.header-only-size-lie exact "git init -q r && cd r && rawobj .git/objects/c1/${c:2} 'blob 5\\x00x' && \$G cat-file -t $c && \$G cat-file -s $c"
+t corrupt.zlib-fcheck exit 'git init -q r && cd r && b=$(printf "hello\n" | git hash-object -w --stdin) && flip $(objpath . $b) 1 && $G cat-file -t $b'
+t corrupt.adler32-small exit 'git init -q r && cd r && b=$(printf "hello\n" | git hash-object -w --stdin) && flip $(objpath . $b) -1 && $G cat-file -t $b'
+t corrupt.adler32-full exit 'git init -q r && cd r && bytes 6 3000 >f && b=$(git hash-object -w f) && flip $(objpath . $b) -1 && $G cat-file -p $b >/dev/null'
+t corrupt.adler32-header-ok exact 'git init -q r && cd r && bytes 6 3000 >f && b=$(git hash-object -w f) && flip $(objpath . $b) -1 && $G cat-file -s $b'
+t corrupt.zlib-trailing-tree exit 'history r && cd r && p=$(objpath . $tr1) && chmod u+w $p && printf X >>$p && $G cat-file -p $tr1'
+t corrupt.zlib-trailing-commit exit 'history r && cd r && p=$(objpath . $c1) && chmod u+w $p && printf X >>$p && $G cat-file -p $c1'
+t corrupt.zlib-trailing-blob known 'git init -q r && cd r && b=$(printf "hello\n" | git hash-object -w --stdin) && p=$(objpath . $b) && chmod u+w $p && printf X >>$p && $G cat-file -p $b' \
+	'git streams blobs and never reads past the zlib end; zigit rejects bytes after the stream for every type'
 t corrupt.hash-mismatch known "git init -q r && cd r && y=\$(printf y | git hash-object -w --stdin) && mkdir -p .git/objects/c1 && cp .git/objects/\${y:0:2}/\${y:2} .git/objects/c1/${c:2} && \$G cat-file -p $c" \
 	'git cat-file does not verify the object name; zigit checks every read'
 

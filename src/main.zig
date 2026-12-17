@@ -279,40 +279,52 @@ fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
         else => ctx.die("Not a valid object name {s}", .{name}),
     };
 
-    const obj = repo.readObject(&oid) catch |e| {
-        var hex: [64]u8 = undefined;
-        switch (e) {
-            error.MissingObject => {
-                if (opt[0] != '-') ctx.die("git cat-file {s}: bad file", .{name});
-                switch (opt[1]) {
-                    'e' => ctx.exit(1),
-                    'p' => ctx.die("Not a valid object name {s}", .{name}),
-                    else => ctx.die("git cat-file: could not get object info", .{}),
-                }
-            },
-            error.HashMismatch => ctx.die("hash mismatch {s}", .{oid.hex(&hex)}),
-            else => {
-                ctx.err.print("error: unable to unpack {s} header: {t}\n", .{ oid.hex(&hex), e }) catch {};
-                ctx.die("git cat-file: could not get object info", .{});
-            },
+    // -t, -s and -e only inflate the header, as git does: corruption past it goes unseen.
+    if (opt[0] == '-' and opt[1] != 'p') {
+        const hdr = repo.readHeader(&oid) catch |e| readFailed(ctx, &repo, &oid, name, opt, e);
+        switch (opt[1]) {
+            't' => ctx.out.print("{t}\n", .{hdr.kind}) catch {},
+            's' => ctx.out.print("{d}\n", .{hdr.size}) catch {},
+            'e' => {},
+            else => unreachable,
         }
-    };
+        return;
+    }
 
+    const obj = repo.readObject(&oid) catch |e| readFailed(ctx, &repo, &oid, name, opt, e);
     if (opt[0] != '-') {
         const want = object.Kind.parse(opt).?;
         const peeled = peel(ctx, &repo, obj, want) orelse ctx.die("git cat-file {s}: bad file", .{name});
         ctx.out.writeAll(peeled.data) catch {};
         return;
     }
-    switch (opt[1]) {
-        't' => ctx.out.print("{t}\n", .{obj.kind}) catch {},
-        's' => ctx.out.print("{d}\n", .{obj.data.len}) catch {},
-        'e' => {},
-        'p' => switch (obj.kind) {
-            .tree => tree.print(ctx.out, repo.algo, obj.data) catch |e| ctx.die("corrupt tree {s}: {t}", .{ name, e }),
-            else => ctx.out.writeAll(obj.data) catch {},
+    switch (obj.kind) {
+        .tree => tree.print(ctx.out, repo.algo, obj.data) catch |e| ctx.die("corrupt tree {s}: {t}", .{ name, e }),
+        else => ctx.out.writeAll(obj.data) catch {},
+    }
+}
+
+fn readFailed(ctx: *Ctx, repo: *const Repo, oid: *const Oid, name: []const u8, opt: []const u8, e: Repo.ReadError) noreturn {
+    var hex: [64]u8 = undefined;
+    switch (e) {
+        error.MissingObject => {
+            if (opt[0] != '-') ctx.die("git cat-file {s}: bad file", .{name});
+            switch (opt[1]) {
+                'e' => ctx.exit(1),
+                'p' => ctx.die("Not a valid object name {s}", .{name}),
+                else => ctx.die("git cat-file: could not get object info", .{}),
+            }
         },
-        else => unreachable,
+        error.HashMismatch => ctx.die("hash mismatch {s}", .{oid.hex(&hex)}),
+        error.TrailingGarbage => {
+            const h = oid.hex(&hex);
+            ctx.err.print("error: garbage at end of loose object '{s}'\n", .{h}) catch {};
+            ctx.die("loose object {s} (stored in {s}/objects/{s}/{s}) is corrupt", .{ h, repo.path, h[0..2], h[2..] });
+        },
+        else => {
+            ctx.err.print("error: unable to unpack {s} header: {t}\n", .{ oid.hex(&hex), e }) catch {};
+            ctx.die("git cat-file: could not get object info", .{});
+        },
     }
 }
 
@@ -482,4 +494,5 @@ test {
     _ = tree;
     _ = commit;
     _ = config;
+    _ = @import("fuzz.zig");
 }

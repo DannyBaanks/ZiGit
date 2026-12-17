@@ -59,19 +59,31 @@ pub const Repo = struct {
         CorruptZlib,
         BadHeader,
         SizeMismatch,
+        TrailingGarbage,
         HashMismatch,
         OutOfMemory,
         ReadFailed,
     };
 
-    /// Reads, inflates and checks the content against the object's name. Caller owns `data`.
-    pub fn readObject(repo: *const Repo, oid: *const Oid) ReadError!object.Object {
+    fn readCompressed(repo: *const Repo, oid: *const Oid) ReadError![]u8 {
         var buf: [80]u8 = undefined;
-        const z = repo.dir.readFileAlloc(repo.io, repo.objectPath(oid, &buf), repo.gpa, .unlimited) catch |err| return switch (err) {
+        return repo.dir.readFileAlloc(repo.io, repo.objectPath(oid, &buf), repo.gpa, .unlimited) catch |err| switch (err) {
             error.FileNotFound => error.MissingObject,
             error.OutOfMemory => error.OutOfMemory,
             else => error.ReadFailed,
         };
+    }
+
+    /// Type and size only, inflating just the header (git's `cat-file -t/-s/-e`).
+    pub fn readHeader(repo: *const Repo, oid: *const Oid) ReadError!object.Header {
+        const z = try repo.readCompressed(oid);
+        defer repo.gpa.free(z);
+        return object.inflateHeader(repo.gpa, z);
+    }
+
+    /// Reads, inflates and checks the content against the object's name. Caller owns `data`.
+    pub fn readObject(repo: *const Repo, oid: *const Oid) ReadError!object.Object {
+        const z = try repo.readCompressed(oid);
         defer repo.gpa.free(z);
         const obj = try object.inflate(repo.gpa, z);
         if (!object.hash(repo.algo, obj.kind, obj.data).eql(oid.*)) {

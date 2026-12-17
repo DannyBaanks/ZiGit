@@ -20,6 +20,19 @@ pub fn build(b: *std.Build) void {
     const unit = b.addTest(.{ .root_module = mod });
     b.step("test", "Unit tests").dependOn(&b.addRunArtifact(unit).step);
 
+    // Long deterministic fuzz pass of the object reader: zig build fuzz -Dfuzz-iters=N -Dfuzz-seed=S
+    const opts = b.addOptions();
+    opts.addOption(u64, "iters", b.option(u64, "fuzz-iters", "Fuzz iterations per hash algorithm") orelse 200_000);
+    opts.addOption(u64, "seed", b.option(u64, "fuzz-seed", "Fuzz PRNG seed") orelse 0x5eed_2a17);
+    const fuzz_mod = b.createModule(.{
+        .root_source_file = b.path("src/fuzz_main.zig"),
+        .target = target,
+        .optimize = if (optimize == .Debug) .ReleaseSafe else optimize,
+    });
+    fuzz_mod.addOptions("fuzz_options", opts);
+    const fuzz_exe = b.addExecutable(.{ .name = "zigit-fuzz", .root_module = fuzz_mod });
+    b.step("fuzz", "Long deterministic fuzz of the object reader").dependOn(&b.addRunArtifact(fuzz_exe).step);
+
     const diff = b.addSystemCommand(&.{ "bash", "tests/diff.sh" });
     diff.addArtifactArg(exe);
     diff.has_side_effects = true;
