@@ -154,7 +154,7 @@ pub const Connection = struct {
     r: *std.Io.Reader,
     w: *std.Io.Writer,
 
-    pub fn open(c: *Ctx, cfg: *const Config, ep: Endpoint, program: ?Str, push: bool, family: ?Str, verbose: bool) !Connection {
+    pub fn open(c: *Ctx, cfg: *const Config, ep: Endpoint, program: ?Str, push: bool, family: ?Str, verbose: bool, cmd: Str) !Connection {
         const a = c.gpa;
         const service: Str = if (push) "receive-pack" else "upload-pack";
         if (eq(ep.scheme, "http") or eq(ep.scheme, "https")) {
@@ -165,25 +165,44 @@ pub const Connection = struct {
             if (std.mem.indexOfAny(u8, ep.path, "\n\r") != null) c.die("newline is forbidden in git:// repositories", .{});
             const proto = version(c, cfg, push);
             const port = if (ep.port) |p| try std.fmt.parseInt(u16, p, 10) else 9418;
-            if (verbose) try c.err.print("Looking up {s} ... done.\nConnecting to {s} (port {d}) ... ", .{ ep.host, ep.host, port });
-            const opts: std.Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
-            const socket = if (std.Io.net.IpAddress.parse(ep.host, port)) |addr| try addr.connect(c.io, opts) else |_| try (try std.Io.net.HostName.init(ep.host)).connect(c.io, port, opts);
-            errdefer socket.close(c.io);
-            if (verbose) try c.err.writeAll("done.\n");
-            const reader = try a.create(std.Io.net.Stream.Reader);
-            reader.* = socket.reader(c.io, try a.alloc(u8, 8192));
-            const writer = try a.create(std.Io.net.Stream.Writer);
-            writer.* = socket.writer(c.io, try a.alloc(u8, 8192));
+            var conn = if (c.env.get("GIT_PROXY_COMMAND")) |proxy|
+                try pipes(c, &.{ proxy, ep.host, fmt(c, "{d}", .{port}) }, c.env)
+            else
+                try tcp(c, ep, port, verbose);
+            errdefer conn.close();
             const host = c.env.get("GIT_OVERRIDE_VIRTUAL_HOST") orelse if (ep.port) |p| fmt(c, "{s}:{s}", .{ ep.host, p }) else ep.host;
             const extra = if (proto.len == 0) "" else fmt(c, "\x00{s}\x00", .{proto});
-            try @import("pktline.zig").write(&writer.interface, fmt(c, "git-{s} {s}\x00host={s}\x00{s}", .{ service, ep.path, host, extra }));
-            try writer.interface.flush();
-            return .{ .c = c, .socket = socket, .r = &reader.interface, .w = &writer.interface };
+            const handshake = fmt(c, "git-{s} {s}\x00host={s}\x00{s}", .{ service, ep.path, host, extra });
+            try @import("pktline.zig").write(conn.w, handshake);
+            trace(c, cmd, '>', handshake);
+            try conn.w.flush();
+            return conn;
         }
         var env = try c.env.clone(a);
         for ([_]Str{ "GIT_DIR", "GIT_WORK_TREE", "GIT_PROTOCOL" }) |key| _ = env.swapRemove(key);
+        if (eq(ep.scheme, "file") and cfg.get("protocol", "version") != null) {
+            const protocol = version(c, cfg, push);
+            if (protocol.len > 0) try env.put("GIT_PROTOCOL", protocol);
+        }
         const argv: []const Str = if (eq(ep.scheme, "ssh")) try ssh(c, cfg, ep, program orelse fmt(c, "git-{s}", .{service}), &env, version(c, cfg, push), family) else if (program) |exe| &.{ exe, ep.path } else &.{ try std.process.executablePathAlloc(c.io, a), service, ep.path };
-        var child = try std.process.spawn(c.io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .environ_map = &env });
+        return pipes(c, argv, &env);
+    }
+    fn tcp(c: *Ctx, ep: Endpoint, port: u16, verbose: bool) !Connection {
+        const a = c.gpa;
+        if (verbose) try c.err.print("Looking up {s} ... done.\nConnecting to {s} (port {d}) ... ", .{ ep.host, ep.host, port });
+        const opts: std.Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
+        const socket = if (std.Io.net.IpAddress.parse(ep.host, port)) |addr| try addr.connect(c.io, opts) else |_| try (try std.Io.net.HostName.init(ep.host)).connect(c.io, port, opts);
+        errdefer socket.close(c.io);
+        if (verbose) try c.err.writeAll("done.\n");
+        const reader = try a.create(std.Io.net.Stream.Reader);
+        reader.* = socket.reader(c.io, try a.alloc(u8, 8192));
+        const writer = try a.create(std.Io.net.Stream.Writer);
+        writer.* = socket.writer(c.io, try a.alloc(u8, 8192));
+        return .{ .c = c, .socket = socket, .r = &reader.interface, .w = &writer.interface };
+    }
+    fn pipes(c: *Ctx, argv: []const Str, env: *const Env) !Connection {
+        const a = c.gpa;
+        var child = try std.process.spawn(c.io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .environ_map = env });
         errdefer child.kill(c.io);
         const reader = try a.create(std.Io.File.Reader);
         reader.* = child.stdout.?.readerStreaming(c.io, try a.alloc(u8, 8192));
@@ -210,3 +229,19 @@ pub const Connection = struct {
         if (term != .exited or term.exited != 0) return error.RemoteFailure;
     }
 };
+
+// Only trace the connection handshake, never a pack or HTTP credentials.
+pub fn trace(c: *Ctx, cmd: Str, direction: u8, packet: Str) void {
+    const dest = c.env.get("GIT_TRACE_PACKET") orelse return;
+    if (dest.len == 0 or eq(dest, "0")) return;
+    const data = std.mem.replaceOwned(u8, c.gpa, packet, "\x00", "\\0") catch return;
+    const line = fmt(c, "packet: {s}{c} {s}\n", .{ cmd, direction, data });
+    if (dest[0] != '/') {
+        c.err.writeAll(line) catch {};
+        c.err.flush() catch {};
+        return;
+    }
+    const file = std.Io.Dir.cwd().createFile(c.io, dest, .{ .truncate = false }) catch return;
+    defer file.close(c.io);
+    file.writePositionalAll(c.io, line, file.length(c.io) catch return) catch {};
+}

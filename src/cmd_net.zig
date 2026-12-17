@@ -42,12 +42,18 @@ pub fn repository(c: *Ctx, base: Str, path: Str, roots: []const Str) !Repo {
     for ([_]Str{ "", "/.git", ".git" }) |suffix| {
         const real = cwd.realPathFileAlloc(c.io, fmt(c, "{s}{s}", .{ name, suffix }), c.gpa) catch continue;
         if (!inside(real, root)) continue;
+        if ((cwd.statFile(c.io, real, .{}) catch continue).kind != .directory) continue;
         if (roots.len > 0) {
             for (roots) |dir| {
                 if (inside(real, try cwd.realPathFileAlloc(c.io, dir, c.gpa))) break;
             } else continue;
         }
-        return t.open(c, real) catch continue;
+        var repo = t.open(c, real) catch continue;
+        if (repo.common != null) {
+            repo.deinit();
+            continue;
+        }
+        return repo;
     }
     return error.NoRepo;
 }

@@ -255,7 +255,8 @@ pub fn serveRepo(c: *Ctx, repo: *Repo, reader: *std.Io.Reader, push: bool, proto
     if (!rpc or only) {
         if (v2) {
             try pkt.write(c.out, "version 2\n");
-            try pkt.write(c.out, "ls-refs=unborn\n");
+            const cfg = try refs.readConfig(repo);
+            try pkt.write(c.out, if (eq(cfg.get("lsrefs", "unborn") orelse "advertise", "advertise")) "ls-refs=unborn\n" else "ls-refs\n");
             try pkt.write(c.out, "fetch\n");
             try pkt.write(c.out, fmt(c, "object-format={s}\n", .{@tagName(repo.algo)}));
             try flush(c.out);
@@ -330,6 +331,7 @@ const Options = struct {
                 opt.family = if (arg[arg.len - 1] == '4') "-4" else "-6";
                 continue;
             }
+            if (eq(cmd, "clone") and eq(arg, "--no-local")) continue;
             if (eq(arg, "-v") or eq(arg, "--verbose")) {
                 opt.verbose = true;
                 continue;
@@ -377,8 +379,9 @@ const Remote = struct {
     head: ?Str = null,
     algo: object.Algo = .sha1,
     list: std.ArrayList(RemoteRef) = .empty,
-    fn start(c: *Ctx, cfg: *const Config, endpoint: net.Endpoint, opt: Options, push: bool) !Remote {
+    fn start(c: *Ctx, cfg: *const Config, endpoint: net.Endpoint, opt: Options, cmd: Str) !Remote {
         const a = c.gpa;
+        const push = eq(cmd, "push");
         var ep = endpoint;
         ep.check(c, cfg);
         const local = eq(ep.scheme, "file");
@@ -399,13 +402,14 @@ const Remote = struct {
                 }
             } else |_| {}
         }
-        var conn = try net.Connection.open(c, cfg, ep, opt.program, push, opt.family, opt.verbose);
+        var conn = try net.Connection.open(c, cfg, ep, opt.program, push, opt.family, opt.verbose, cmd);
         errdefer conn.close();
         var self: Remote = .{ .c = c, .conn = conn, .in = .{ .c = c, .r = conn.r }, .w = conn.w };
         while (try self.in.next()) |line| {
+            if (starts(line, "version ")) net.trace(c, cmd, '<', line);
             if (eq(line, "version 1")) continue;
             if (eq(line, "version 2") and !push) {
-                try self.lsV2();
+                try self.lsV2(cmd);
                 break;
             }
             var split = std.mem.splitScalar(u8, line, 0);
@@ -436,7 +440,7 @@ const Remote = struct {
         if (self.algo == .sha256) try pkt.write(self.w, "object-format=sha256\n");
         try pkt.control(self.w, .delim);
     }
-    fn lsV2(self: *Remote) !void {
+    fn lsV2(self: *Remote, cmd: Str) !void {
         self.v2 = true;
         var unborn = false;
         while (try self.in.next()) |cap| {
@@ -447,6 +451,13 @@ const Remote = struct {
         try pkt.write(self.w, "peel\n");
         try pkt.write(self.w, "symrefs\n");
         if (unborn) try pkt.write(self.w, "unborn\n");
+        if (eq(cmd, "clone")) {
+            for ([_]Str{ "HEAD", "refs/heads/", "refs/tags/" }) |prefix| {
+                const request = fmt(self.c, "ref-prefix {s}", .{prefix});
+                net.trace(self.c, cmd, '>', request);
+                try pkt.write(self.w, fmt(self.c, "{s}\n", .{request}));
+            }
+        }
         try flush(self.w);
         if (self.conn.http) |session| try session.post();
         while (try self.in.next()) |line| {
@@ -620,7 +631,7 @@ fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
     const url = if (push) cfg.get(section, "pushurl") orelse configured orelse name else configured orelse name;
     if (opt.url_only) return c.out.print("{s}\n", .{url});
     const ep = try net.Endpoint.parse(c, url);
-    var remote = try Remote.start(c, &cfg, ep, opt, push);
+    var remote = try Remote.start(c, &cfg, ep, opt, cmd);
     defer if (remote.bundle) |b| b.close(c) else remote.conn.close();
     if (eq(cmd, "ls-remote") and pos.len == 0 and !opt.quiet) try c.err.print("From {s}\n", .{url});
     if (eq(cmd, "ls-remote")) return ls(c, &remote, opt, rest);
@@ -650,6 +661,13 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
             break;
         }
     };
+    if (remote.v2 and default == null and head == null) {
+        const cfg = try @import("cmd_config.zig").read(c, null);
+        if (cfg.get("init", "defaultBranch")) |name| {
+            const candidate = fmt(c, "refs/heads/{s}", .{name});
+            if (remote.find(candidate) != null) default = candidate;
+        }
+    }
     const chosen = if (opt.branch) |b| remote.find(fmt(c, "refs/heads/{s}", .{b})) orelse remote.find(fmt(c, "refs/tags/{s}", .{b})) orelse return error.UnknownBranch else if (default) |d| remote.find(d) else head;
     const branch = if (chosen) |ref| if (starts(ref.name, "refs/heads/")) short(ref.name) else null else null;
     if (dest.len == 0 or c.env.contains("GIT_DIR") or c.env.contains("GIT_WORK_TREE") or c.env.contains("GIT_INDEX_FILE")) return error.BadDestination;
@@ -676,6 +694,10 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         var n: usize = 0;
         while (remote.find(fmt(c, "refs/heads/unborn-{d}", .{n})) != null) n += 1;
         try init_args.appendSlice(a, &.{ "-b", try std.fmt.allocPrintSentinel(a, "unborn-{d}", .{n}, 0) });
+    }
+    if (remote.v2 and chosen == null and default != null and starts(default.?, "refs/heads/")) {
+        try init_args.appendSlice(a, &.{ "-b", try a.dupeZ(u8, short(default.?)) });
+        if (!opt.bare and !opt.no_checkout and remote.list.items.len > 0) try c.err.writeAll("warning: remote HEAD refers to nonexistent ref, unable to checkout\n");
     }
     if (branch) |b| try init_args.appendSlice(a, &.{ "-b", try a.dupeZ(u8, b) });
     try init_args.append(a, try a.dupeZ(u8, root));
