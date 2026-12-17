@@ -8,7 +8,7 @@ const quoted = @import("cmd_index.zig").quoted;
 const Repo = @import("repo.zig").Repo;
 const Bytes = []const u8;
 const Writer = std.Io.Writer;
-const eq = std.mem.eql;
+const stat_mod = @import("diff_stat.zig");
 
 pub const File = struct {
     path: Bytes,
@@ -77,6 +77,7 @@ pub const Output = struct {
     repo: ?*const Repo = null,
     lines: diff.Options = .{},
     fmt: Formats = .{},
+    stat: stat_mod.Options = .{},
     src: Bytes = "a/",
     dst: Bytes = "b/",
     zero: bool = false,
@@ -85,6 +86,7 @@ pub const Output = struct {
     full: bool = false,
     abbrev: usize = 7,
     raw_len: usize = 7,
+    ellipsis: bool = false,
 
     pub fn term(o: Output) u8 {
         return if (o.zero) 0 else '\n';
@@ -96,8 +98,13 @@ pub const Output = struct {
     fn hex(o: Output, f: File, raw: bool, buf: *[64]u8) Bytes {
         const id = if (raw and f.working) obj.Oid{ .algo = f.oid.algo } else f.oid;
         const count = if (raw) o.raw_len else if (o.full) 64 else o.abbrev;
-        if (o.repo) |repo| return refs.abbrev(repo, id, count, buf);
-        return id.hex(buf)[0..@min(id.algo.hexLen(), count)];
+        const part = if (o.repo) |repo| refs.abbrev(repo, id, count, buf) else id.hex(buf)[0..@min(id.algo.hexLen(), count)];
+        if (raw and o.ellipsis) {
+            if (part.len + 3 >= id.algo.hexLen()) return id.hex(buf);
+            @memcpy(buf[part.len..][0..3], "...");
+            return buf[0 .. part.len + 3];
+        }
+        return part;
     }
     fn record(o: Output, c: Change) !void {
         const w = o.w;
@@ -116,7 +123,7 @@ pub const Output = struct {
         try w.writeByte(o.term());
     }
 
-    fn label(o: Output, prefix: Bytes, path: Bytes) !Bytes {
+    pub fn label(o: Output, prefix: Bytes, path: Bytes) !Bytes {
         var out: Writer.Allocating = .init(o.a);
         try quoted(&out.writer, try std.mem.concat(o.a, u8, &.{ prefix, path }), o.high);
         return out.written();
@@ -163,8 +170,11 @@ pub const Output = struct {
             for (changes) |c| try o.record(c);
             if (fmt.names or fmt.status) return;
         }
+        var emitted = fmt.raw;
+        if (fmt.stats() and try stat_mod.show(o, changes)) emitted = true;
+        if (fmt.summary and try stat_mod.summary(o, changes)) emitted = true;
         if (!fmt.patch) return;
-        if (fmt.raw) try o.w.writeByte(o.term());
+        if (emitted) try o.w.writeByte(o.term());
         for (changes) |*c| {
             if (c.same() or c.old.mode == 0o40000 or c.new.mode == 0o40000) continue;
             if (c.status() == 'T') {

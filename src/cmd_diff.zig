@@ -57,7 +57,13 @@ const State = struct {
 
     fn parse(s: *State, args: Args) !void {
         const o = &s.out;
-        if (!eq(s.cmd, "diff")) o.raw_len = 64;
+        if (!eq(s.cmd, "diff")) {
+            o.raw_len = 64;
+        } else if (s.ctx.env.get("COLUMNS")) |cols| {
+            const n = number(cols) catch 0;
+            if (n != 0) o.stat.width = n;
+        }
+        o.ellipsis = refs.boolean(s.ctx.env.get("GIT_PRINT_SHA1_ELLIPSIS"), false);
         var literal = false;
         for (args) |arg| {
             if (literal) {
@@ -112,6 +118,8 @@ const State = struct {
                 o.lines.inter = try number(v);
             } else if (eq(arg, "--full-index")) {
                 o.full = true;
+            } else if (eq(arg, "--no-abbrev")) {
+                o.raw_len = 64;
             } else if (eq(arg, "--abbrev")) {
                 o.raw_len = o.abbrev;
             } else if (value(arg, "--abbrev=")) |v| {
@@ -145,6 +153,43 @@ const State = struct {
                     },
                     else => return error.Usage,
                 };
+            } else if (eq(arg, "--stat")) {
+                o.fmt.stat = true;
+            } else if (eq(arg, "--shortstat")) {
+                o.fmt.short = true;
+            } else if (eq(arg, "--numstat")) {
+                o.fmt.num = true;
+            } else if (eq(arg, "--summary")) {
+                o.fmt.summary = true;
+            } else if (eq(arg, "--compact-summary")) {
+                o.stat.compact = true;
+                o.fmt.stat = true;
+            } else if (eq(arg, "--patch-with-stat")) {
+                o.fmt.patch = true;
+                o.fmt.stat = true;
+            } else if (value(arg, "--stat=")) |v| {
+                var fields = std.mem.splitScalar(u8, v, ',');
+                if (fields.next()) |w| {
+                    if (w.len > 0) o.stat.width = try number(w);
+                }
+                if (fields.next()) |w| {
+                    if (w.len > 0) o.stat.names = try number(w);
+                }
+                if (fields.next()) |w| o.stat.count = try number(w);
+                if (fields.next() != null) return error.Usage;
+                o.fmt.stat = true;
+            } else if (value(arg, "--stat-width=")) |v| {
+                o.stat.width = try number(v);
+                o.fmt.stat = true;
+            } else if (value(arg, "--stat-name-width=")) |v| {
+                o.stat.names = try number(v);
+                o.fmt.stat = true;
+            } else if (value(arg, "--stat-graph-width=")) |v| {
+                o.stat.graph = try number(v);
+                o.fmt.stat = true;
+            } else if (value(arg, "--stat-count=")) |v| {
+                o.stat.count = try number(v);
+                o.fmt.stat = true;
             } else if (eq(arg, "--raw")) {
                 o.fmt.raw = true;
             } else if (eq(arg, "--name-only")) {
@@ -164,6 +209,8 @@ const State = struct {
                 o.fmt.patch = true;
             } else return error.Usage;
         }
+        if (o.fmt.names and o.fmt.status) s.ctx.die("options '--name-only', '--name-status', '--check', and '-s' cannot be used together", .{});
+        if (o.stat.width == 0) o.stat.width = 80;
         if (!s.explicit and std.meta.eql(o.fmt, output.Formats{})) {
             if (eq(s.cmd, "diff")) o.fmt.patch = true else o.fmt.raw = true;
         }
