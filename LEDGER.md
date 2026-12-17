@@ -82,5 +82,6 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
   - Fallo de integración 1: `78e744b` no compilaba. F5 partió de antes de `ebf36e5`, que cambió `commit_ident.resolve()` para devolver `Resolved`; `merge.zig` y `sequencer.zig` usaban el `Ident` directo. Arreglado en `5bbbea7` (`.ident`).
   - Fallo de integración 2: en el host, `zig build faults` daba 8 fallos (`fetch/writev:when=6,7`, `push/writev:when=4,5`). El worker usaba el inyector seccomp; con strace, `when=` se cuenta por proceso traceado y el harness numeraba sumando cliente y servidor, así que la inyección no llegaba al cliente. Arreglado en `14d7dda` numerando por pid. Control: sin el arreglo, 152/8; con él, 221/0.
 - Resultado verificado en `14d7dda`: `zig build test` ok; `zig build diff` pass=849 fail=0 known=4; `zig build faults` pass=221 fail=0; `zig build upstream` 74 scripts, 2655 passed, 0 failed, 1843 skipped.
+- `tests/fuzz_git.py` en `14d7dda`: semillas 1-3 x 10000 entradas, 0 bugs (solo clases más estrictas que git: bytes tras el stream zlib, contenido que no casa con su nombre, longitud distinta del encabezado).
 - Regresiones: ninguna en la suite tras `14d7dda`.
 - En curso: F8 (historia: rangos, formatos, show, tag, describe; cuenta maydoni) y F9 (fsck, gc, repack, prune, reflog, stash; cuenta principaldanny), desde `14d7dda`.
