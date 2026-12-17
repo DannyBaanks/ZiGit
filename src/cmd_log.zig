@@ -1,0 +1,256 @@
+const std = @import("std");
+const mem = std.mem;
+const Ctx = @import("main.zig").Ctx;
+const Oid = @import("object.zig").Oid;
+const refs = @import("refs.zig");
+const log = @import("log.zig");
+const dates = @import("log_date.zig");
+const Str = []const u8;
+const Format = enum { ids, medium, oneline, short, full, fuller, raw, custom };
+const Decorate = enum { no, short, full };
+
+fn eq(x: Str, y: Str) bool {
+    return mem.eql(u8, x, y);
+}
+fn starts(x: Str, p: Str) bool {
+    return mem.startsWith(u8, x, p);
+}
+fn strip(name: Str) Str {
+    for ([_]Str{ "refs/heads/", "refs/remotes/", "refs/tags/", "refs/" }) |prefix| if (starts(name, prefix)) return name[prefix.len..];
+    return name;
+}
+
+pub fn run(ctx: *Ctx, args: []const [:0]const u8, list: bool) void {
+    var repo = ctx.openRepo();
+    var c = Command{ .ctx = ctx, .store = .{ .repo = &repo }, .walker = .{ .repo = &repo }, .list = list, .format = if (list) .ids else .medium };
+    c.execute(args) catch |e| ctx.die("revision walk: {t}", .{e});
+}
+
+const Command = struct {
+    ctx: *Ctx,
+    store: refs.Store,
+    walker: log.Walker,
+    list: bool,
+    opts: log.Options = .{},
+    format: Format,
+    template: Str = "",
+    terminator: bool = true,
+    count: bool = false,
+    abbrev: bool = false,
+    width: usize = 7,
+    date: dates.Mode = .default,
+    decorate: Decorate = .no,
+    head: refs.Ref = undefined,
+    labels: std.ArrayList(refs.Ref) = .empty,
+
+    fn number(c: *Command, v: Str) usize {
+        return std.fmt.parseInt(usize, v, 10) catch c.ctx.die("invalid number: {s}", .{v});
+    }
+    fn pretty(c: *Command, v: Str) void {
+        c.terminator = true;
+        if (std.meta.stringToEnum(Format, v)) |f| {
+            if (f == .custom or f == .ids) c.ctx.die("invalid --pretty format: {s}", .{v});
+            c.format = f;
+            return;
+        }
+        c.format = .custom;
+        c.terminator = !starts(v, "format:") and v.len != 0;
+        c.template = if (starts(v, "tformat:")) v[8..] else if (starts(v, "format:")) v[7..] else if (v.len == 0 or mem.indexOfScalar(u8, v, '%') != null) v else c.ctx.die("invalid --pretty format: {s}", .{v});
+    }
+    fn revision(c: *Command, name: Str, arg: Str, exclude: bool) !void {
+        const r = c.store.repo;
+        const raw = refs.resolve(r, if (name.len == 0) "HEAD" else name, c.ctx.err) catch {
+            if (starts(arg, "^")) c.ctx.die("bad revision '{s}'", .{arg});
+            c.ctx.die("ambiguous argument '{s}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", .{arg});
+        };
+        const oid = refs.peel(r, raw, .commit) catch |e| switch (e) {
+            error.WrongType => return,
+            else => c.ctx.die("bad object {s}", .{name}),
+        };
+        if (exclude) try c.walker.exclude(oid) else try c.walker.include(oid);
+    }
+    fn execute(c: *Command, args: []const [:0]const u8) !void {
+        const ctx = c.ctx;
+        const r = c.store.repo;
+        c.head = try c.store.follow("HEAD");
+        var explicit = false;
+        var all = false;
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const v = args[i];
+            if (eq(v, "--")) {
+                if (i + 1 < args.len) ctx.die("pathspec limiting is not supported", .{});
+                break;
+            } else if (eq(v, "--all")) {
+                all = true;
+                explicit = true;
+            } else if (eq(v, "--reverse")) c.opts.reverse = true else if (eq(v, "--count") and c.list) c.count = true else if (eq(v, "--merges")) c.opts.merges = true else if (eq(v, "--no-merges")) c.opts.merges = false else if (eq(v, "--first-parent")) c.opts.first_parent = true else if (eq(v, "--topo-order")) c.opts.order = .topo else if (eq(v, "--date-order")) c.opts.order = .date else if (starts(v, "--skip=")) c.opts.skip = c.number(v[7..]) else if (starts(v, "--max-count=")) c.opts.limit = c.number(v[12..]) else if (eq(v, "-n") or eq(v, "--max-count") or eq(v, "--skip")) {
+                i += 1;
+                if (i >= args.len) ctx.die("{s} requires an argument", .{v});
+                if (eq(v, "--skip")) c.opts.skip = c.number(args[i]) else c.opts.limit = c.number(args[i]);
+            } else if (v.len > 1 and v[0] == '-' and std.ascii.isDigit(v[1])) c.opts.limit = c.number(v[1..]) else if (starts(v, "-n")) c.opts.limit = c.number(v[2..]) else if (eq(v, "--oneline")) {
+                c.format = .oneline;
+                c.abbrev = true;
+            } else if (eq(v, "--abbrev-commit")) c.abbrev = true else if (eq(v, "--no-abbrev-commit")) c.abbrev = false else if (starts(v, "--abbrev=")) c.width = c.number(v[9..]) else if (eq(v, "--no-abbrev")) c.width = r.algo.hexLen() else if (eq(v, "--decorate") or eq(v, "--decorate=short")) c.decorate = .short else if (eq(v, "--decorate=full")) c.decorate = .full else if (eq(v, "--no-decorate") or eq(v, "--decorate=no") or eq(v, "--decorate=auto")) c.decorate = .no else if (eq(v, "--pretty")) c.format = .medium else if (starts(v, "--pretty=") or starts(v, "--format=")) c.pretty(v[9..]) else if (starts(v, "--date=")) {
+                const d = v[7..];
+                c.date = if (eq(d, "iso8601")) .iso else if (eq(d, "iso8601-strict")) .@"iso-strict" else if (eq(d, "rfc2822")) .rfc else std.meta.stringToEnum(dates.Mode, d) orelse ctx.die("unknown date format {s}", .{d});
+            } else if (starts(v, "-")) ctx.die("unrecognized argument: {s}", .{v}) else {
+                explicit = true;
+                if (mem.indexOf(u8, v, "..")) |at| {
+                    try c.revision(v[0..at], v, true);
+                    try c.revision(v[at + 2 ..], v, false);
+                } else if (starts(v, "^")) try c.revision(v[1..], v, true) else try c.revision(v, v, false);
+            }
+        }
+        if (!explicit) {
+            if (c.list) ctx.usage("git rev-list [<options>] <commit>... [--] [<path>...]");
+            const head = c.head.value.oid orelse ctx.die("your current branch '{s}' does not have any commits yet", .{strip(c.head.name)});
+            try c.walker.include(head);
+        }
+        const decorations = c.decorate != .no or mem.indexOf(u8, c.template, "%d") != null or mem.indexOf(u8, c.template, "%D") != null;
+        if (all or decorations) {
+            for (try c.store.list()) |ref| {
+                const raw = ref.value.oid orelse continue;
+                const oid = refs.peel(r, raw, .commit) catch |e| switch (e) {
+                    error.WrongType => continue,
+                    else => return e,
+                };
+                if (all) try c.walker.include(oid);
+                if (decorations and (starts(ref.name, "refs/heads/") or starts(ref.name, "refs/tags/") or starts(ref.name, "refs/remotes/") or eq(ref.name, "refs/stash")))
+                    try c.labels.append(ctx.gpa, .{ .name = ref.name, .value = .{ .oid = oid } });
+            }
+            if (all) if (c.head.value.oid) |oid| try c.walker.include(oid);
+        }
+        const records = try c.walker.walk(c.opts);
+        if (c.count) return ctx.out.print("{d}\n", .{records.len});
+        for (records, 0..) |rec, j| {
+            if (c.format == .custom) {
+                if (!c.terminator and j > 0) try ctx.out.writeByte('\n');
+                if (c.list) try ctx.out.print("commit {s}\n", .{try c.hex(rec.oid, c.abbrev)});
+                const text = try c.expand(rec);
+                try ctx.out.writeAll(text);
+                if (c.terminator and (!c.list or (text.len > 0 and text[text.len - 1] != '\n'))) try ctx.out.writeByte('\n');
+            } else {
+                const long = c.format != .ids and c.format != .oneline;
+                if (!c.list and long and j > 0) try ctx.out.writeByte('\n');
+                try c.builtin(rec);
+                if (c.list and long) try ctx.out.writeByte('\n');
+            }
+        }
+    }
+    fn hex(c: *Command, oid: Oid, short: bool) !Str {
+        const buf = try c.ctx.gpa.create([64]u8);
+        return if (short) refs.abbrev(c.store.repo, oid, c.width, buf) else oid.hex(buf);
+    }
+    fn parents(c: *Command, out: *std.Io.Writer, rec: *const log.Record, short: bool) !void {
+        for (rec.parents, 0..) |oid, j| {
+            if (j != 0) try out.writeByte(' ');
+            try out.writeAll(try c.hex(oid, short));
+        }
+    }
+    fn label(c: *Command, name: Str) Str {
+        return if (c.decorate == .full) name else strip(name);
+    }
+    fn labelsFor(c: *Command, out: *std.Io.Writer, oid: Oid, wrap: bool) !void {
+        var sep: Str = if (wrap) " (" else "";
+        const head = c.head.value.oid != null and oid.eql(c.head.value.oid.?);
+        if (head) {
+            try out.print("{s}HEAD", .{sep});
+            if (starts(c.head.name, "refs/heads/")) try out.print(" -> {s}", .{c.label(c.head.name)});
+            sep = ", ";
+        }
+        var it = mem.reverseIterator(c.labels.items);
+        while (it.next()) |ref| {
+            if (!oid.eql(ref.value.oid.?) or (head and eq(ref.name, c.head.name))) continue;
+            try out.writeAll(sep);
+            if (starts(ref.name, "refs/tags/")) try out.writeAll("tag: ");
+            try out.writeAll(c.label(ref.name));
+            sep = ", ";
+        }
+        if (wrap and eq(sep, ", ")) try out.writeByte(')');
+    }
+    fn builtin(c: *Command, rec: *const log.Record) !void {
+        const w = c.ctx.out;
+        const f = c.format;
+        const hash = try c.hex(rec.oid, c.abbrev);
+        if (f == .ids) return w.print("{s}\n", .{hash});
+        if (f != .oneline) try w.writeAll("commit ");
+        try w.writeAll(hash);
+        if (c.decorate != .no) try c.labelsFor(w, rec.oid, true);
+        const msg = try log.Message.parse(c.ctx.gpa, rec.message);
+        if (f == .oneline) return w.print(" {s}\n", .{msg.subject});
+        try w.writeByte('\n');
+        if (f == .raw) try w.print("{s}\n", .{rec.headers}) else {
+            if (rec.parents.len > 1) {
+                try w.writeAll("Merge: ");
+                try c.parents(w, rec, true);
+                try w.writeByte('\n');
+            }
+            try w.print("Author: {s}{s} <{s}>\n", .{ if (f == .fuller) @as(Str, "    ") else "", rec.author.name, rec.author.email });
+            if (f == .medium or f == .fuller) try w.print("{s}{s}\n", .{ if (f == .fuller) @as(Str, "AuthorDate: ") else "Date:   ", try dates.format(c.ctx, rec.author.date, c.date) });
+            if (f == .full or f == .fuller) try w.print("Commit: {s}{s} <{s}>\n", .{ if (f == .fuller) @as(Str, "    ") else "", rec.committer.name, rec.committer.email });
+            if (f == .fuller) try w.print("CommitDate: {s}\n", .{try dates.format(c.ctx, rec.committer.date, c.date)});
+        }
+        const text = if (f == .short) msg.title else mem.trimEnd(u8, rec.message, "\n");
+        if (text.len != 0) {
+            try w.writeByte('\n');
+            var lines = mem.splitScalar(u8, text, '\n');
+            while (lines.next()) |line| try w.print("    {s}\n", .{line});
+        }
+    }
+    fn expand(c: *Command, rec: *const log.Record) !Str {
+        var out: std.Io.Writer.Allocating = .init(c.ctx.gpa);
+        const w = &out.writer;
+        const msg = try log.Message.parse(c.ctx.gpa, rec.message);
+        const t = c.template;
+        var i: usize = 0;
+        while (i < t.len) : (i += 1) {
+            if (t[i] != '%' or i + 1 == t.len) {
+                try w.writeByte(t[i]);
+                continue;
+            }
+            i += 1;
+            const ch = t[i];
+            switch (ch) {
+                '%' => try w.writeByte('%'),
+                'n' => try w.writeByte('\n'),
+                'H', 'h' => try w.writeAll(try c.hex(rec.oid, ch == 'h')),
+                'T', 't' => try w.writeAll(try c.hex(rec.tree, ch == 't')),
+                'P', 'p' => try c.parents(w, rec, ch == 'p'),
+                's' => try w.writeAll(msg.subject),
+                'b' => try w.writeAll(msg.body),
+                'B' => try w.writeAll(rec.message),
+                'd', 'D' => try c.labelsFor(w, rec.oid, ch == 'd'),
+                'x' => {
+                    if (i + 2 < t.len) if (std.fmt.parseInt(u8, t[i + 1 .. i + 3], 16)) |b| {
+                        try w.writeByte(b);
+                        i += 2;
+                        continue;
+                    } else |_| {};
+                    try w.writeAll("%x");
+                },
+                'a', 'c' => {
+                    const who = if (ch == 'a') rec.author else rec.committer;
+                    const code = if (i + 1 < t.len) t[i + 1] else 0;
+                    const mode: ?dates.Mode = switch (code) {
+                        'd' => c.date,
+                        'D' => .rfc,
+                        'r' => .relative,
+                        'i' => .iso,
+                        'I' => .@"iso-strict",
+                        's' => .short,
+                        't' => .unix,
+                        else => null,
+                    };
+                    if (mode) |m| try w.writeAll(try dates.format(c.ctx, who.date, m)) else if (code == 'n') try w.writeAll(who.name) else if (code == 'e') try w.writeAll(who.email) else {
+                        try w.print("%{c}", .{ch});
+                        continue;
+                    }
+                    i += 1;
+                },
+                else => try w.print("%{c}", .{ch}),
+            }
+        }
+        return out.written();
+    }
+};
