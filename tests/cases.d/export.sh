@@ -191,3 +191,25 @@ t export.var-system exact '$G var GIT_CONFIG_SYSTEM'
 t export.var-unknown exact '$G var GIT_NOT_A_VAR'
 t export.server-info exact "$export_fixture"'git tag -am hello tag && $G update-server-info && cat .git/info/refs .git/objects/info/packs'
 t export.server-info-packed exact "$export_fixture"'git repack -adq && echo old >.git/info/refs && $G update-server-info --force && cat .git/info/refs .git/objects/info/packs'
+
+export_graph='.git/objects/info/commit-graph'
+t export.graph-reachable exact "$export_fixture"'$G commit-graph write --reachable && git commit-graph verify && cat '"$export_graph"
+t export.graph-sha256 exact 'git init --object-format=sha256 -q && git commit --allow-empty -qm root &&
+git commit --allow-empty -qm child && $G commit-graph write --reachable && cat '"$export_graph"
+t export.graph-packed exact "$export_fixture"'git repack -adq && $G commit-graph write && cat '"$export_graph"
+t export.graph-stdin-packs exact "$export_fixture"'git repack -adq && ls .git/objects/pack/*.idx | sed "s|.*/||" | $G commit-graph write --stdin-packs && cat '"$export_graph"
+t export.graph-stdin-commits exact "$export_fixture"'git rev-parse HEAD~ | $G -c commitGraph.generationVersion=1 commit-graph write --stdin-commits && cat '"$export_graph"
+t export.graph-append exact "$export_fixture"'git rev-parse HEAD~ | git commit-graph write --stdin-commits &&
+git rev-parse HEAD | $G commit-graph write --append --stdin-commits && cat '"$export_graph"
+t export.graph-octopus exact "$export_fixture"'a=$(git commit-tree -m left -p HEAD~ HEAD^{tree}) &&
+b=$(git commit-tree -m right -p HEAD~ HEAD^{tree}) &&
+git commit-tree -m octopus -p HEAD -p "$a" -p "$b" HEAD^{tree} | $G commit-graph write --stdin-commits && cat '"$export_graph"
+t export.graph-overflow exact "$export_fixture"'GIT_COMMITTER_DATE="@4147483646 +0000" git commit --allow-empty -qm future &&
+GIT_COMMITTER_DATE="@0 +0000" git commit --allow-empty -qm past && $G commit-graph write --reachable && cat '"$export_graph"
+t export.graph-zero exact 'git init -q && GIT_COMMITTER_DATE="@0 +0000" git commit --allow-empty -qm zero &&
+$G commit-graph write --reachable && cat '"$export_graph"
+t export.graph-verify exact "$export_fixture"'git commit-graph write --reachable && $G commit-graph verify'
+t export.graph-small exact "$export_fixture"'echo bad >.git/objects/info/commit-graph && $G commit-graph verify'
+t export.graph-bad-input exact "$export_fixture"'echo HEAD | $G commit-graph write --stdin-commits'
+t export.graph-checksum exact "$export_fixture"'git commit-graph write --reachable && chmod u+w .git/objects/info/commit-graph &&
+printf x >>.git/objects/info/commit-graph && $G commit-graph verify'

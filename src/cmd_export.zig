@@ -5,7 +5,7 @@ const Args = []const [:0]const u8;
 const eq = @import("worktree.zig").eq;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "var") or eq(cmd, "update-server-info") or eq(cmd, "replace") or eq(cmd, "fast-import") or eq(cmd, "fast-export") or eq(cmd, "bundle") or eq(cmd, "archive") or eq(cmd, "get-tar-commit-id");
+    return eq(cmd, "commit-graph") or eq(cmd, "var") or eq(cmd, "update-server-info") or eq(cmd, "replace") or eq(cmd, "fast-import") or eq(cmd, "fast-export") or eq(cmd, "bundle") or eq(cmd, "archive") or eq(cmd, "get-tar-commit-id");
 }
 
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
@@ -19,6 +19,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
 }
 
 fn execute(c: *Ctx, cmd: Str, args: Args) !void {
+    if (eq(cmd, "commit-graph")) return @import("export_graph.zig").run(c, args);
     if (eq(cmd, "var")) return @import("export_var.zig").run(c, args);
     if (eq(cmd, "update-server-info")) {
         var force = false;

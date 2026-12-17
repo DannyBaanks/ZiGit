@@ -2127,3 +2127,5 @@ t6050.34 Missing GPG for signed graft.
 t6050.35 Missing GPG for mergetag fixture.
 t6050.36 Missing GPG for mergetag graft.
 t0007.17 MINGW shell paths are unavailable on Linux.
+t5318.62 Split commit graphs and merging their generation overflow tables are not implemented.
+t5318.100 Writing changed-path Bloom filters is not implemented.
