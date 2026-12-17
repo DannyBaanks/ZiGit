@@ -143,6 +143,7 @@ pub const Repo = struct {
 pub const OpenError = error{
     NotARepository,
     UnsupportedVersion,
+    BadConfig,
     UnknownExtension,
     UnknownObjectFormat,
     OutOfMemory,
@@ -160,7 +161,7 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     const git_dir = if (env.get("GIT_DIR")) |d|
         try std.fs.path.resolve(gpa, &.{ cwd, d })
     else
-        try discover(io, gpa, cwd);
+        try discover(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"));
     errdefer gpa.free(git_dir);
 
     var dir = Dir.openDirAbsolute(io, git_dir, .{}) catch return error.NotARepository;
@@ -171,7 +172,7 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo };
 }
 
-fn discover(io: Io, gpa: Allocator, cwd: []const u8) OpenError![]const u8 {
+pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {
     var cur: []const u8 = cwd;
     while (true) {
         const candidate = try std.fs.path.join(gpa, &.{ cur, ".git" });
@@ -186,6 +187,10 @@ fn discover(io: Io, gpa: Allocator, cwd: []const u8) OpenError![]const u8 {
             if (isGitDir(io, d)) return gpa.dupe(u8, cur);
         } else |_| {}
         cur = std.fs.path.dirname(cur) orelse return error.NotARepository;
+        if (ceilings) |list| {
+            var it = std.mem.splitScalar(u8, list, std.fs.path.delimiter);
+            while (it.next()) |path| if (std.mem.eql(u8, path, cur)) return error.NotARepository;
+        }
     }
 }
 
@@ -199,8 +204,12 @@ fn isGitDir(io: Io, dir: Dir) bool {
 fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure) OpenError!object.Algo {
     const text = dir.readFileAlloc(io, "config", gpa, .limited(1 << 20)) catch return .sha1;
     defer gpa.free(text);
-    var cfg = config.parse(gpa, text) catch return error.OutOfMemory;
+    var cfg = try config.parsePrefix(gpa, text);
     defer cfg.deinit(gpa);
+    if (cfg.bad_line) |line| {
+        failure.detail = try std.fmt.allocPrint(gpa, "bad config line {d} in file .git/config", .{line});
+        return error.BadConfig;
+    }
 
     const version = std.fmt.parseInt(u32, cfg.get("core", "repositoryformatversion") orelse "0", 10) catch return error.UnsupportedVersion;
     if (version > 1) return error.UnsupportedVersion;
@@ -214,11 +223,11 @@ fn readFormat(io: Io, gpa: Allocator, dir: Dir, failure: *OpenFailure) OpenError
             } else if (std.mem.eql(u8, e.value, "sha256")) {
                 algo = .sha256;
             } else {
-                failure.detail = e.value;
+                failure.detail = try gpa.dupe(u8, e.value);
                 return error.UnknownObjectFormat;
             }
         } else if (version == 1) {
-            failure.detail = e.key;
+            failure.detail = try gpa.dupe(u8, e.key);
             return error.UnknownExtension;
         }
     }

@@ -40,6 +40,7 @@ const Ctx = struct {
         var failure: repo_mod.OpenFailure = .{};
         return repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch |err| switch (err) {
             error.NotARepository => ctx.die("not a git repository (or any of the parent directories): .git", .{}),
+            error.BadConfig => ctx.die("{s}", .{failure.detail}),
             error.UnsupportedVersion => ctx.die("unsupported repository format version", .{}),
             error.UnknownExtension => ctx.die("unknown repository extension found:\n\t{s}", .{failure.detail}),
             error.UnknownObjectFormat => ctx.die("invalid value for 'extensions.objectformat': '{s}'", .{failure.detail}),
