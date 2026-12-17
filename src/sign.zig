@@ -107,3 +107,146 @@ pub fn sign(c: *Ctx, r: *const Repo, cfg: *const Config, data: Str, who: @import
     try out.writer.writeAll(data[end..]);
     return out.written();
 }
+
+pub const Result = struct {
+    status: Str = "N",
+    signer: Str = "",
+    key: Str = "",
+    fingerprint: Str = "",
+    primary: Str = "",
+    trust: Str = "undefined",
+    text: Str = "",
+    raw: Str = "",
+    payload: Str = "",
+    valid: bool = false,
+    pub fn field(self: Result, code: u8) Str {
+        return switch (code) {
+            '?' => self.status,
+            'S' => self.signer,
+            'K' => self.key,
+            'F' => self.fingerprint,
+            'P' => self.primary,
+            'T' => self.trust,
+            'G' => self.text,
+            else => unreachable,
+        };
+    }
+};
+fn trustLevel(value: Str) !usize {
+    for ([_]Str{ "undefined", "never", "marginal", "fully", "ultimate" }, 0..) |name, i| if (std.ascii.eqlIgnoreCase(value, name)) return i;
+    return error.InvalidTrustLevel;
+}
+fn gpg(c: *Ctx, kind: Format, program: Str, file: Str, data: Str) !Result {
+    const output = try run(c, if (kind == .openpgp) &.{ program, "--status-fd=1", "--keyid-format=long", "--verify", file, "-" } else &.{ program, "--status-fd=1", "--verify", file, "-" }, data);
+    var result = Result{ .text = output.err, .raw = output.out, .status = "E" };
+    var lines = mem.tokenizeScalar(u8, output.out, '\n');
+    var found = false;
+    while (lines.next()) |line| {
+        if (!mem.startsWith(u8, line, "[GNUPG:] ")) continue;
+        var words = mem.tokenizeScalar(u8, line[9..], ' ');
+        const code = words.next() orelse continue;
+        if (eq(code, "VALIDSIG")) {
+            result.fingerprint = words.next() orelse "";
+            for (0..8) |_| _ = words.next();
+            result.primary = words.next() orelse "";
+        } else if (mem.startsWith(u8, code, "TRUST_")) {
+            result.trust = try std.ascii.allocLowerString(c.gpa, code[6..]);
+            if (eq(result.trust, "undefined") or eq(result.trust, "never")) result.status = "U";
+        } else {
+            const status: Str = if (eq(code, "GOODSIG")) "G" else if (eq(code, "BADSIG")) "B" else if (eq(code, "ERRSIG")) "E" else if (eq(code, "EXPSIG")) "X" else if (eq(code, "EXPKEYSIG")) "Y" else if (eq(code, "REVKEYSIG")) "R" else continue;
+            if (found) return .{ .status = "E", .text = output.err, .raw = output.out };
+            found = true;
+            result.status = status;
+            result.key = words.next() orelse "";
+            if (!eq(status, "E")) result.signer = words.rest();
+        }
+    }
+    result.valid = output.ok and found and (eq(result.status, "G") or eq(result.status, "U")) and mem.indexOf(u8, output.out, "[GNUPG:] GOODSIG ") != null;
+    return result;
+}
+fn ssh(c: *Ctx, cfg: *const Config, program: Str, file: Str, data: Str, date: ?Str) !Result {
+    const allowed = try path(c, cfg.get("gpg.ssh", "allowedSignersFile") orelse {
+        try c.err.writeAll("error: gpg.ssh.allowedSignersFile needs to be configured and exist for ssh signature verification\n");
+        return .{};
+    });
+    var options: std.ArrayList(Str) = .empty;
+    if (date) |raw| {
+        const stamp = try fmt(c.gpa, "{s} +0000", .{mem.sliceTo(raw, ' ')});
+        const time = try @import("log_date.zig").format(c, stamp, .iso);
+        try options.appendSlice(c.gpa, &.{ "-O", try fmt(c.gpa, "verify-time={s}{s}{s}{s}{s}{s}Z", .{ time[0..4], time[5..7], time[8..10], time[11..13], time[14..16], time[17..19] }) });
+    }
+    const find = try run(c, try mem.concat(c.gpa, Str, &.{ &.{ program, "-Y", "find-principals", "-f", allowed, "-s", file }, options.items }), "");
+    if (cfg.get("gpg.ssh", "revocationFile")) |revoked| try options.appendSlice(c.gpa, &.{ "-r", try path(c, revoked) });
+    var principals = mem.tokenizeScalar(u8, find.out, '\n');
+    var principal: Str = "";
+    var result: Output = undefined;
+    if (find.ok and find.out.len != 0) {
+        while (principals.next()) |id| {
+            principal = id;
+            result = try run(c, try mem.concat(c.gpa, Str, &.{ &.{ program, "-Y", "verify", "-n", "git", "-f", allowed, "-I", id, "-s", file }, options.items }), data);
+            if (result.ok) break;
+        } else if (principal.len == 0) return .{ .status = "E" };
+    } else result = try run(c, &.{ program, "-Y", "check-novalidate", "-n", "git", "-s", file }, data);
+    const text = try mem.concat(c.gpa, u8, &.{ result.out, result.err, if (find.ok) "" else find.err });
+    const key = if (mem.indexOf(u8, result.out, " key ")) |i| mem.sliceTo(result.out[i + 5 ..], '\n') else "";
+    const valid = result.ok and principal.len != 0 and mem.startsWith(u8, result.out, "Good \"git\" signature for ");
+    return .{ .status = if (valid) "G" else if (result.ok) "U" else "B", .signer = if (valid) principal else "", .key = key, .fingerprint = key, .trust = if (valid) "fully" else "undefined", .text = text, .raw = text, .valid = valid };
+}
+fn detect(sig: Str) ?Format {
+    if (mem.startsWith(u8, sig, "-----BEGIN SSH SIGNATURE-----")) return .ssh;
+    if (mem.startsWith(u8, sig, "-----BEGIN SIGNED MESSAGE-----")) return .x509;
+    if (mem.startsWith(u8, sig, "-----BEGIN PGP SIGNATURE-----") or mem.startsWith(u8, sig, "-----BEGIN PGP MESSAGE-----")) return .openpgp;
+    return null;
+}
+pub fn verify(c: *Ctx, r: *const Repo, cfg: *const Config, oid: @import("object.zig").Oid) !Result {
+    const obj = try r.readObject(&oid);
+    const data = obj.data;
+    var payload: Str = undefined;
+    var sig: Str = "";
+    var date: ?Str = null;
+    if (obj.kind == .tag) {
+        const start = (mem.indexOf(u8, data, "\n\n") orelse return .{}) + 2;
+        var i = start;
+        while (i < data.len) {
+            if (detect(data[i..]) != null) break;
+            i = (mem.indexOfScalarPos(u8, data, i, '\n') orelse return .{}) + 1;
+        }
+        sig = data[i..];
+        payload = data[0..i];
+        if (@import("history_tag.zig").tagger(data)) |who| date = who.date;
+    } else {
+        const end = (mem.indexOf(u8, data, "\n\n") orelse return .{}) + 1;
+        var bytes: std.Io.Writer.Allocating = .init(c.gpa);
+        var armor: std.Io.Writer.Allocating = .init(c.gpa);
+        var i: usize = 0;
+        while (i < end) {
+            const j = mem.indexOfScalarPos(u8, data, i, '\n') orelse return .{};
+            const line = data[i..j];
+            i = j + 1;
+            if (mem.startsWith(u8, line, "committer ")) date = (@import("log.zig").identity(line[10..]) catch return .{}).date;
+            if (mem.startsWith(u8, line, "gpgsig ") or mem.startsWith(u8, line, "gpgsig-sha256 ")) {
+                const selected = mem.startsWith(u8, line, header(r));
+                if (selected) {
+                    if (armor.written().len != 0) return .{ .status = "E" };
+                    try armor.writer.print("{s}\n", .{line[header(r).len..]});
+                }
+                while (i < end and data[i] == ' ') {
+                    const next = (mem.indexOfScalarPos(u8, data, i, '\n') orelse return .{}) + 1;
+                    if (selected) try armor.writer.writeAll(data[i + 1 .. next]);
+                    i = next;
+                }
+            } else try bytes.writer.print("{s}\n", .{line});
+        }
+        try bytes.writer.writeAll(data[end..]);
+        payload = bytes.written();
+        sig = armor.written();
+    }
+    const kind = detect(sig) orelse return .{};
+    const file = try Temp.init(c, sig);
+    defer file.close();
+    const program = kind.program(cfg);
+    var result = if (kind == .ssh) try ssh(c, cfg, program, file.name, payload, date) else try gpg(c, kind, program, file.name, payload);
+    result.payload = payload;
+    if (try trustLevel(result.trust) < try trustLevel(cfg.get("gpg", "minTrustLevel") orelse "undefined")) result.valid = false;
+    return result;
+}

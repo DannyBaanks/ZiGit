@@ -46,6 +46,7 @@ pub const Command = struct {
     filter: @import("history_filter.zig").Filter = .{},
     show_parents: bool = false,
     opts: log.Options = .{},
+    show_signature: bool = false,
     format: Format,
     template: Str = "",
     terminator: bool = true,
@@ -96,6 +97,7 @@ pub const Command = struct {
         const r = c.store.repo;
         c.head = try c.store.follow("HEAD");
         c.cfg = try @import("cmd_config.zig").read(ctx, r);
+        c.show_signature = refs.boolean(c.cfg.get("log", "showSignature"), false);
         c.width = @import("pack_store.zig").autoWidth(r);
         c.latin1 = isLatin1(c.cfg.get("i18n", "logOutputEncoding") orelse c.cfg.get("i18n", "commitEncoding") orelse "");
         var explicit = false;
@@ -107,7 +109,9 @@ pub const Command = struct {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const v = args[i];
-            if (eq(v, "--")) {
+            if (!end_options and (eq(v, "--show-signature") or eq(v, "--no-show-signature"))) {
+                c.show_signature = eq(v, "--show-signature");
+            } else if (eq(v, "--")) {
                 c.filter.paths = args[i + 1 ..];
                 break;
             } else if (end_options) {
@@ -274,6 +278,7 @@ pub const Command = struct {
             if (c.format == .custom) {
                 if (!c.list and !c.terminator and j > 0) try ctx.out.writeByte(c.separator);
                 if (c.list and !c.no_header) try ctx.out.print("commit {s}\n", .{try c.hex(rec.oid, c.abbrev)});
+                if (c.show_signature) try c.signature(rec);
                 const text = try c.expand(rec);
                 try ctx.out.writeAll(text);
                 if (if (c.list) text.len != 0 else c.terminator) try ctx.out.writeByte(c.separator);
@@ -318,6 +323,10 @@ pub const Command = struct {
         }
         if (wrap and eq(sep, ", ")) try out.writeByte(')');
     }
+    fn signature(c: *Command, rec: *const log.Record) !void {
+        const result = try @import("sign.zig").verify(c.ctx, c.store.repo, &c.cfg, rec.oid);
+        try c.ctx.out.writeAll(result.text);
+    }
     fn builtin(c: *Command, rec: *const log.Record) !void {
         const w = c.ctx.out;
         const f = c.format;
@@ -340,8 +349,13 @@ pub const Command = struct {
         }
         if (c.decorate != .no) try c.labelsFor(w, rec.oid, true);
         const msg = try log.Message.parse(c.ctx.gpa, rec.message);
-        if (f == .oneline) return w.print(" {s}{c}", .{ msg.subject, c.separator });
+        if (f == .oneline) {
+            try w.writeByte(' ');
+            if (c.show_signature) try c.signature(rec);
+            return w.print("{s}{c}", .{ msg.subject, c.separator });
+        }
         try w.writeByte('\n');
+        if (c.show_signature) try c.signature(rec);
         if (f == .raw) try w.print("{s}\n", .{rec.headers}) else {
             if (rec.parents.len > 1) {
                 try w.writeAll("Merge: ");
@@ -367,6 +381,7 @@ pub const Command = struct {
         var out: std.Io.Writer.Allocating = .init(c.ctx.gpa);
         const w = &out.writer;
         const msg = try log.Message.parse(c.ctx.gpa, rec.message);
+        var signature_result: ?@import("sign.zig").Result = null;
         const t = c.template;
         const Pad = @import("history_pretty.zig").Pad;
         var pad: ?Pad = null;
@@ -423,6 +438,13 @@ pub const Command = struct {
                         continue;
                     } else |_| {};
                     try w.writeAll("%x");
+                },
+                'G' => {
+                    if (i + 1 < t.len and mem.indexOfScalar(u8, "?SKFPTG", t[i + 1]) != null) {
+                        if (signature_result == null) signature_result = try @import("sign.zig").verify(c.ctx, c.store.repo, &c.cfg, rec.oid);
+                        i += 1;
+                        try w.writeAll(signature_result.?.field(t[i]));
+                    } else try w.writeAll("%G");
                 },
                 'a', 'c' => {
                     const who = if (ch == 'a') rec.author else rec.committer;
