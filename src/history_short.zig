@@ -84,10 +84,11 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) !void {
             format = v[9..];
             continue;
         }
-        if (v.len > 1 and v[0] == '-' and mem.indexOfNone(u8, v[1..], "sne") == null) {
+        if (v.len > 1 and v[0] == '-' and mem.indexOfNone(u8, v[1..], "snec") == null) {
             for (v[1..]) |ch| switch (ch) {
                 's' => summary = true,
                 'n' => numbered = true,
+                'c' => committer = true,
                 'e' => groups.email = true,
                 else => unreachable,
             };

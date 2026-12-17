@@ -41,6 +41,7 @@ git cat-file tag v2
 $G tag -n3 --sort=version:refname
 $G tag --points-at HEAD
 $G tag --contains side
+$G tag --contains v1 --no-contains side
 $G tag -l "v?"
 $G tag -f v10 side
 git pack-refs --all
@@ -94,6 +95,8 @@ $G describe --contains v1
 '
 t history.shortlog exact "$history_setup"'
 $G shortlog -sne HEAD
+$G shortlog -nsc HEAD
+git log --format=full | $G shortlog -nsc
 $G shortlog HEAD
 git log HEAD | $G shortlog -se
 git log --pretty=raw | $G shortlog -n

@@ -203,7 +203,8 @@ pub const Store = struct {
             }
             try result.append(r.gpa, .{ .name = name, .value = value });
         }
-        mem.sort(Ref, result.items, {}, Ref.less);
+        // Unique names need no stable tie break. Avoid block sort's large stack buffer.
+        mem.sortUnstable(Ref, result.items, {}, Ref.less);
         return result.items;
     }
 

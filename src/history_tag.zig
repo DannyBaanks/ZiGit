@@ -164,7 +164,29 @@ pub fn run(ctx: *Ctx, args: Args) !void {
         var items: std.ArrayList(Item) = .empty;
         var patterns: std.ArrayList(@import("config_regex.zig").Regex) = .empty;
         for (names) |name| try patterns.append(a, try hist.glob(a, name));
-        for (try s.list()) |ref| {
+        const all = try s.list();
+        // Mark both predicates in one pass, parents before children. The
+        // number of walks is independent of the number of candidate tags.
+        var marks: std.AutoHashMapUnmanaged(Oid, u8) = .empty;
+        if (contains != null or without != null) {
+            var walk = log.Walker{ .repo = &r };
+            for (all) |ref| {
+                if (!starts(ref.name, "refs/tags/")) continue;
+                try walk.include(refs.peel(&r, ref.value.oid orelse continue, .commit) catch continue);
+            }
+            for (try walk.walk(.{ .order = .date, .reverse = true })) |rec| {
+                var bits: u8 = 0;
+                if (contains) |id| {
+                    if (rec.oid.eql(id)) bits |= 1;
+                }
+                if (without) |id| {
+                    if (rec.oid.eql(id)) bits |= 2;
+                }
+                for (rec.parents) |parent| bits |= marks.get(parent) orelse 0;
+                if (bits != 0) try marks.put(a, rec.oid, bits);
+            }
+        }
+        for (all) |ref| {
             if (!starts(ref.name, "refs/tags/")) continue;
             const name = ref.name[10..];
             if (patterns.items.len > 0) {
@@ -179,15 +201,10 @@ pub fn run(ctx: *Ctx, args: Args) !void {
                     if (p.eql(id) or p.eql(peeled)) break;
                 } else continue;
             }
-            if (without) |p| {
+            if (contains != null or without != null) {
                 const tip = refs.peel(&r, id, .commit) catch continue;
-                const bases = try @import("merge_base.zig").bases(&r, &.{ p, tip }, .normal);
-                if (bases.len != 0 and bases[0].eql(p)) continue;
-            }
-            if (contains) |p| {
-                const tip = refs.peel(&r, id, .commit) catch continue;
-                const bases = try @import("merge_base.zig").bases(&r, &.{ p, tip }, .normal);
-                if (bases.len == 0 or !bases[0].eql(p)) continue;
+                const bits = marks.get(tip) orelse 0;
+                if ((contains != null and bits & 1 == 0) or bits & 2 != 0) continue;
             }
             var item = Item{ .name = name };
             if (lines > 0 or eq(sort.key, "creatordate")) {
@@ -200,7 +217,7 @@ pub fn run(ctx: *Ctx, args: Args) !void {
             }
             try items.append(a, item);
         }
-        mem.sort(Item, items.items, sort, Sort.less);
+        mem.sortUnstable(Item, items.items, sort, Sort.less);
         for (items.items) |item| {
             if (lines == 0) {
                 try ctx.out.print("{s}\n", .{item.name});
