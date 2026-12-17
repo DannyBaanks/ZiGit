@@ -232,6 +232,23 @@ const Apply = struct {
                 try b.workBytes(path, data, image.mode, a.indexed and !ch.reject and ch.stages == null);
             } else if (try s.stat(path, null) != null) try b.workBytes(path, null, 0, false);
         }
+        // Check the final layout, since another record may remove a parent
+        // or all its children in the same patch.
+        if (a.indexed) for (a.changes.keys(), a.changes.values()) |path, ch| {
+            if (ch.reject or ch.next == null) continue;
+            const prefix = try std.mem.concat(s.ctx.gpa, u8, &.{ path, "/" });
+            const pos = s.idx.lower(prefix);
+            const entries = s.idx.entries.items;
+            const child = pos < entries.len and starts(entries[pos].path, prefix);
+            const parent = for (path, 0..) |byte, i| {
+                if (byte == '/' and s.idx.find(path[0..i]) != null) break true;
+            } else false;
+            if (parent or child) {
+                try a.fail("'{s}' appears as both a file and as a directory", .{path});
+                try a.fail("unable to add cache entry for {s}", .{path});
+                return error.Reported;
+            }
+        };
     }
     fn process(a: *Apply, patches: []const patch.File) !u8 {
         const s = a.s;

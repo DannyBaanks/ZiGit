@@ -224,7 +224,7 @@ pub const Match = struct {
                     try result.replaceRange(m.c.gpa, pos, size, replacement.items);
                     break;
                 }
-                if (leading - left <= m.min and trailing - right <= m.min) {
+                if (leading == h.lines.len or (leading - left <= m.min and trailing - right <= m.min)) {
                     if (m.verbose) {
                         try m.msg("error: while searching for:\n", .{});
                         for (h.lines) |l| if (l.kind != '+') try m.msg("{s}", .{l.data});

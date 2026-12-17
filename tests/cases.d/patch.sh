@@ -145,3 +145,21 @@ t patch.trailer-in-place exact "$patch_msg;"'$G interpret-trailers --in-place --
 t patch.trailer-trim exact 'echo title | $G interpret-trailers --trim-empty --trailer empty --trailer ok=yes'
 t patch.trailer-cfg exact 'git init -q; echo title | $G -c "trailer.sign.key=Signed-off-by: " interpret-trailers --trailer sign=test'
 t patch.trailer-duplicate exact 'printf "subject\n\nTest: value\n" | $G interpret-trailers --trailer test=value'
+
+t patch.recount-context exact 'git init -q; echo other >a; printf "%s\n" "--- a/a" "+++ b/a" "@@ -1 +1 @@" " hello" | $G apply -C0 --recount; echo $?; cat a'
+t patch.index-atomic exact "$patch_base"'
+echo next >g; git diff g >>p; git restore g; sed -i "s/^-old/-bad/" p
+$G apply --index p; echo $?; cat f g; git ls-files -s'
+t patch.reject-partial exact "$patch_base"'
+sed -i "s/^1$/first/;s/^12$/last/" f; git diff >p; git restore f; sed -i "s/^12$/other/" f
+$G apply --reject p; echo $?; cat f f.rej'
+t patch.strip-two exact "$patch_base"'
+sed "s|a/f|old/a/f|g;s|b/f|new/b/f|g" p | $G apply -p2 && cat f'
+t patch.sha256-binary exact 'git init -q --object-format=sha256; printf "\0old" >bin; git add bin; printf "\0new" >bin
+git diff --binary >p; git restore bin; $G apply --index p && git ls-files -s && $G apply --index -R p && git ls-files -s'
+t patch.cached-parent exact "$patch_base"'
+mkdir d; echo new >d/file; git add -N d/file; git diff d >p; git rm --cached -q d/file; mv d dir; echo old >d; git add d
+$G apply --cached p; echo $?; git ls-files -s; git write-tree'
+t patch.cached-child exact "$patch_base"'
+echo new >d; git add -N d; git diff d >p; git rm --cached -q d; mv d other; mkdir d; echo old >d/file; git add d
+$G apply --cached p; echo $?; git ls-files -s; git write-tree'
