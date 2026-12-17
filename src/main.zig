@@ -105,8 +105,12 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
         cmdHashObject(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "ls-tree")) {
+        try @import("cmd_plumbing.zig").lsTree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "cat-file")) {
-        cmdCatFile(&ctx, args);
+        if (@import("plumbing_batch.zig").handles(args)) {
+            @import("plumbing_batch.zig").run(&ctx, args) catch |e| ctx.die("cat-file: {t}", .{e});
+        } else cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {
         cmdMktree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit")) {
@@ -122,9 +126,9 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
     } else if (std.mem.eql(u8, cmd, "show-ref")) {
         try @import("cmd_refs.zig").show(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "rev-parse")) {
-        try @import("cmd_history.zig").revParse(&ctx, args);
+        try @import("plumbing_rev.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "for-each-ref")) {
-        try @import("cmd_refs.zig").forEach(&ctx, args);
+        @import("plumbing_refs.zig").run(&ctx, args) catch |e| ctx.die("for-each-ref: {t}", .{e});
     } else if (std.mem.eql(u8, cmd, "branch") or std.mem.eql(u8, cmd, "checkout-index") or
         std.mem.eql(u8, cmd, "reset") or std.mem.eql(u8, cmd, "restore") or std.mem.eql(u8, cmd, "checkout") or std.mem.eql(u8, cmd, "switch") or
         (std.mem.eql(u8, cmd, "read-tree") and @import("cmd_checkout.zig").mergeArgs(args)))

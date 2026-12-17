@@ -19,7 +19,8 @@ const Name = struct {
     time: u64 = 0,
     mismatch: ?Str = null,
 };
-const Opt = struct {
+pub const Opt = struct {
+    allow_empty: bool = false,
     all: bool = false,
     tags: bool = false,
     always: bool = false,
@@ -41,7 +42,7 @@ const Opt = struct {
     }
 };
 
-fn candidates(s: *refs.Store, o: Opt, naming: bool) ![]Name {
+pub fn candidates(s: *refs.Store, o: Opt, naming: bool) ![]Name {
     const r = s.repo;
     var names: std.ArrayList(Name) = .empty;
     for (try s.list()) |ref| {
@@ -71,7 +72,7 @@ fn candidates(s: *refs.Store, o: Opt, naming: bool) ![]Name {
     return names.items;
 }
 
-fn describe(ctx: *Ctx, s: *refs.Store, o: Opt, names: []Name, id: Oid) !void {
+pub fn describe(ctx: *Ctx, s: *refs.Store, o: Opt, names: []Name, id: Oid) !void {
     const r = s.repo;
     var walk = log.Walker{ .repo = r };
     try walk.include(id);
@@ -111,6 +112,8 @@ fn describe(ctx: *Ctx, s: *refs.Store, o: Opt, names: []Name, id: Oid) !void {
         if (o.long or (distance > 0 and o.width != 0) or item.mismatch != null) try ctx.out.print("-{d}-g{s}", .{ distance, refs.abbrev(r, id, width, &buf) });
     } else if (o.always) {
         try ctx.out.writeAll(refs.abbrev(r, id, width, &buf));
+    } else if (o.allow_empty) {
+        return;
     } else if (names.len == 0) {
         ctx.die("No names found, cannot describe anything.", .{});
     } else if (o.exact) {

@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -55,6 +55,17 @@ while test "$1" = -C; do
 done
 # Transport and F5 suites build fixtures with Git and route only their commands.
 case "$SUITE" in
+    t1006-*|t310[1-4]-*|t630[0-2]-*|t1500-*)
+        if test "$1" = -c; then
+            case "$3" in cat-file|ls-tree|for-each-ref|rev-parse)
+                export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="${2%%=*}" GIT_CONFIG_VALUE_0="${2#*=}"
+                shift 2 ;;
+            esac
+        fi
+        case "$SUITE:$1" in
+            t1006-*:cat-file|t310*:ls-tree|t630*:for-each-ref|t1500-*:rev-parse) exec "$ZIGIT" "$@" ;;
+            *) exec "$BUILT_GIT" "$@" ;;
+        esac ;;
     t420[125]*|t600[03569]*|t601[289]*|t6101*|t6120*|t7004*|t1507*)
         if test "$1" = -c; then
             case "$3" in log|rev-list|rev-parse|show|describe|tag|shortlog|name-rev)
@@ -145,7 +156,8 @@ fi
 
 status=0
 for script in t0012-help t0014-alias t0034-root-safe-directory t1305-config-include t1501-work-tree t1504-ceiling-dirs t5505-remote t5520-pull t5521-pull-options \
-              t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
+              t3101-ls-tree-dirname t3102-ls-tree-wildcards t3103-ls-tree-misc t3104-ls-tree-format \
+              t6300-for-each-ref t6301-for-each-ref-errors t6302-for-each-ref-filter t1500-rev-parse t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
               t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
               t1003-read-tree-prefix t3006-ls-files-long \
               t0001-init t7501-commit-basic-functionality t7502-commit-porcelain t4202-log t4205-log-pretty-formats \

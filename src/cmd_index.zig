@@ -554,15 +554,7 @@ const Listing = struct {
     tag: bool = false,
     lower: bool = false,
     full: bool = false,
-    specs: std.ArrayList(Bytes) = .empty,
-
-    fn matches(l: Listing, path: Bytes) bool {
-        if (l.specs.items.len == 0) return true;
-        for (l.specs.items) |spec| {
-            if (spec.len == 0 or eq(spec, path) or (starts(path, spec) and path.len > spec.len and path[spec.len] == '/')) return true;
-        }
-        return false;
-    }
+    globs: @import("plumbing.zig").Globs = .{},
 
     fn show(l: Listing, s: *State, path: Bytes, entry: ?Entry, tag: u8) !void {
         const w = s.ctx.out;
@@ -588,7 +580,7 @@ fn list(s: *State, args: Args) !void {
     var paths = false;
     for (args) |arg| {
         if (paths or !starts(arg, "-")) {
-            try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, try s.normalize(arg), "/"));
+            try l.globs.add(s, arg);
         } else if (eq(arg, "--")) {
             paths = true;
         } else if (eq(arg, "--error-unmatch")) {
@@ -625,8 +617,7 @@ fn list(s: *State, args: Args) !void {
             else => return s.usage("ls-files"),
         };
     }
-    if (error_unmatch) try @import("worktree.zig").checkTracked(s, l.specs.items);
-    if (l.specs.items.len == 0 and s.prefix.len != 0) try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, s.prefix, "/"));
+    try l.globs.prepare(s, error_unmatch);
     l.stage = l.stage or l.unmerged;
     l.cached = l.cached or l.stage or !(l.deleted or l.modified or l.others);
     if (l.others) {
@@ -640,7 +631,7 @@ fn list(s: *State, args: Args) !void {
         for (names.items) |path| try l.show(s, path, null, '?');
     }
     for (s.idx.entries.items) |*e| {
-        if (!l.matches(e.path) or (l.unmerged and e.stage == 0)) continue;
+        if (!try l.globs.matches(e.path) or (l.unmerged and e.stage == 0)) continue;
         if (l.cached) try l.show(s, e.path, e.*, if (e.stage != 0) 'M' else if (e.flags & index.skip != 0) 'S' else 'H');
         if (!(l.deleted or l.modified) or e.flags & index.skip != 0) continue;
         const st = s.stat(e.path, e) catch null;
@@ -661,7 +652,7 @@ pub fn others(s: *State, l: Listing, prefix: Bytes, names: *std.ArrayList(Bytes)
         if (s.idx.find(path) != null) continue;
         if (item.kind == .directory) {
             try others(s, l, try std.mem.concat(a, u8, &.{ path, "/" }), names);
-        } else if (l.matches(path)) try names.append(a, path);
+        } else if (try l.globs.matches(path)) try names.append(a, path);
     }
 }
 

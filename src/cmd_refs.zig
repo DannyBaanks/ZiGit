@@ -282,6 +282,7 @@ const Show = struct {
 };
 
 pub fn show(ctx: *Ctx, args: Args) !void {
+    if (args.len == 1 and eq(mem.sliceTo(args[0], '='), "--exclude-existing")) return @import("plumbing_rev.zig").exclude(ctx, args[0]);
     var r = ctx.openRepo();
     defer r.deinit();
     var s: refs.Store = .{ .repo = &r };
@@ -375,12 +376,12 @@ fn verifyFailed(ctx: *Ctx, quiet: bool) noreturn {
     ctx.die("Needed a single revision", .{});
 }
 
-fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
+pub fn repoInfo(ctx: *Ctx, s: *refs.Store, a: Str, path: ?Str) !Str {
     const r = s.repo;
     const cfg = try refs.readConfig(r);
     const cwd = try std.process.currentPathAlloc(ctx.io, ctx.gpa);
     const wt_env = ctx.env.get("GIT_WORK_TREE");
-    const bare = wt_env == null and r.common == null and refs.boolean(cfg.get("core", "bare"), !eq(std.fs.path.basename(r.path), ".git"));
+    const bare = wt_env == null and r.common == null and refs.boolean(cfg.get("core", "bare"), ctx.env.get("GIT_DIR") == null and !eq(std.fs.path.basename(r.path), ".git"));
     const root = if (wt_env) |w| try std.fs.path.resolve(ctx.gpa, &.{ cwd, w }) else if (cfg.get("core", "worktree")) |wt| try std.fs.path.resolve(ctx.gpa, &.{ r.path, wt }) else if (ctx.env.contains("GIT_DIR")) cwd else r.gitfile_root orelse std.fs.path.dirname(r.path) orelse "/";
     const in_git = eq(cwd, r.path) or starts(cwd, s.fmt("{s}/", .{r.path}));
     const inside = !bare and (eq(cwd, root) or starts(cwd, s.fmt("{s}/", .{root}))) and (!in_git or wt_env != null or cfg.get("core", "worktree") != null);
@@ -562,7 +563,7 @@ fn charClass(set: Str, c: u8) bool {
 
 // Track matching prefixes without recursive backtracking. '*' stays within
 // a component. A whole '**' component can consume directory separators too.
-fn matchesRef(gpa: mem.Allocator, name: Str, p: Str) !bool {
+pub fn matchesRef(gpa: mem.Allocator, name: Str, p: Str) !bool {
     if (mem.indexOfAny(u8, p, "*?[") == null)
         return starts(name, p) and (name.len == p.len or mem.endsWith(u8, p, "/") or name[p.len] == '/');
     const state = try gpa.alloc(bool, name.len + 1);
