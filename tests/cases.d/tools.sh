@@ -83,3 +83,38 @@ t tools.quilt-missing exact "$tools_quilt"'
 t tools.quilt-author exact "$tools_quilt"'
     $G quiltimport --patches queue --author invalid
 '
+t tools.env-names exact '
+    $G sh-i18n--envsubst --variables "\$one \${_b2} \$one \$1 \${not-default} \$\$last"
+'
+t tools.env-substitute exact '
+    text="\$a \${b} \$not_allowed \$gone \${b:-value} \$1 \$\$a"
+    printf "%s\n" "$text" | a="one two" b=three not_allowed=four $G sh-i18n--envsubst "\$a \$b \$gone"
+'
+t tools.env-errors exact '
+    $G sh-i18n--envsubst && $G sh-i18n--envsubst first second && $G sh-i18n--envsubst a b c
+'
+t tools.report exact '
+    git init -q && mkdir -p .git/hooks &&
+    touch .git/hooks/pre-commit .git/hooks/no-such-hook &&
+    chmod +x .git/hooks/pre-commit .git/hooks/no-such-hook &&
+    GIT_EDITOR=: $G bugreport -o sub/dir -s demo &&
+    sed -n "1,/^\[System Info\]/p; /^\[Enabled Hooks\]/,\$p" sub/dir/git-bugreport-demo.txt
+'
+t tools.report-duplicate exact '
+    touch git-bugreport-demo.txt && GIT_EDITOR=: $G bugreport --suffix demo
+'
+t tools.diagnose exact '
+    git init -q && echo file >f && git add f && git commit -qm file &&
+    $G diagnose --mode=stats -o reports -s example >out &&
+    unzip -Z1 reports/git-diagnostics-example.zip &&
+    unzip -p reports/git-diagnostics-example.zip objects-local.txt | grep ^Total &&
+    grep -q "Available space" out
+'
+t tools.diagnose-all exact '
+    git init -q && GIT_EDITOR=: $G bugreport --diagnose=all -s test >out &&
+    unzip -p git-diagnostics-test.zip .git/HEAD &&
+    unzip -Z1 git-diagnostics-test.zip | sort
+'
+t tools.diagnose-mode exact '
+    git init -q && $G diagnose --mode=invalid
+'
