@@ -76,6 +76,15 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
 - Totales de la última corrida en `LEDGER.md`.
 
+## Gates F10 (integrados 2026-12-17)
+
+- Plumbing: `cat-file --batch`/`--batch-check`/`--batch-command` con formatos, `ls-tree` con `--format`, `for-each-ref` con formatos y filtros completos, `rev-parse` de t1500 (`docs/f10/plumbing.md`).
+- CLI: opciones globales (`-C`, `-c`, `--git-dir`, `--work-tree`, variables `GIT_*`), alias, ayuda y `git <cmd> -h` en el stream que usa git, `init` con plantillas y `--shared`, `includeIf`, `remote`, `pull`, ramas de seguimiento, `safe.directory` (`docs/f10/cli.md`).
+- Atributos: `.gitattributes`, `check-attr`, `text`/`eol`/`core.autocrlf`/`core.safecrlf`, `ident`, filtros `clean`/`smudge` por `/bin/sh` (sin protocolo de proceso largo), `diff`/`-diff`/`binary` (`docs/f10/attr.md`).
+- Autoalojamiento: ZiGit clona y mantiene su propia historia y la valida con `git fsck --full --strict` (`zig build selfhost`); índice de pack en memoria; compila para x86_64-windows, aarch64-macos y aarch64-linux, binarios no ejecutados (`docs/f10/selfhost.md`).
+- Abierto: clonar historias grandes completas (el pack se decodifica entero en memoria, tope 256 MiB); submódulos; sigue siendo de 5 a 20 veces más lento que git en casi todo.
+- Totales de la última corrida en `LEDGER.md`.
+
 ## Gates F8 y F9 (integrados 2026-12-17)
 
 - F8: historia (rangos, filtros, formatos, show, tag, describe, name-rev, shortlog; `docs/f8/history.md`). F9: mantenimiento y stash (`docs/f9/maint.md`).

@@ -90,3 +90,27 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
   - Merges: `e27f903` history (limpio), `73e6741` maint (conflictos en `run.sh`: regex de skips y brazos de `case "$SUITE"` de F8 y F9 combinados; `skips.txt` por unión).
 - Resultado verificado en `73e6741`: `zig build test` ok; `zig build diff` pass=898 fail=0 known=4; `zig build faults` pass=250 fail=0; `zig build upstream` 92 scripts, 3433 passed, 0 failed, 2043 skipped.
 - Regresiones: ninguna en la suite tras `73e6741`.
+
+## 2026-12-17 · sesión 6 · noche autónoma: F10 (plumbing, CLI, autoalojamiento, atributos, escala)
+
+- Coordinador: Claude Opus 5.5 en Claude Code. Cinco workers `codex:gpt-6.3-astra` vía swarm-ext, cada uno en su clon desde `d758ff3` (scale desde `f5feae6`); los cinco entregaron bundles porque su `.git` era de solo lectura.
+- Tokens de los workers (del `usage` de su log de swarm-ext):
+  - f10-selfhost (principaldanny): 4.637.646 de entrada (4.545.491 en caché), 19.370 de salida (2.070 de razonamiento).
+  - f10-plumbing (herit): 15.849.998 de entrada (15.649.232 en caché), 48.645 de salida (2.804 de razonamiento).
+  - f10-cli (maydoni): sin `turn.completed`; se quedó sin créditos antes de cerrar, así que no hay tokens. El coordinador commiteó lo que quedaba (`run.sh`, `skips.txt`, `docs/f10/cli.md`).
+  - f10-attr (business): 14.701.475 de entrada (14.523.233 en caché), 36.076 de salida (3.233 de razonamiento).
+  - f10-scale (principaldanny): 18.356.008 de entrada (18.175.220 en caché), 37.078 de salida (4.685 de razonamiento).
+  - Tokens del coordinador: el agente no los ve; completar con `/cost`.
+- Merges: `f5feae6` selfhost, `81c1146` CLI, `7842172` plumbing, `95b1dd6` attr, `d71de26` scale.
+- Fallos de integración, cada uno con caso nuevo o ajustado:
+  - `clone` desde un worktree enlazado fallaba: upload-pack/receive-pack no seguían un `.git` que es archivo `gitdir:` (`4b8e666`, `transport.from-linked-worktree`).
+  - `clone` dejaba `ORIG_HEAD` y una entrada `reset: moving to HEAD` en el reflog: el checkout usaba `reset --hard`; ahora `read-tree --reset -u` (`6f9ac80`, `transport.clone-checkout-state`).
+  - CLI no compilaba para Windows (`fromMode`) tras unirse con selfhost; helpers en `repo.zig` (`81c1146`).
+  - `selfhost.sh` fallaba con la fuente en HEAD separado (`aff99ba`).
+  - El aviso de `safe.directory` siempre ponía comillas; git solo las pone si la ruta tiene caracteres fuera de `[A-Za-z0-9+,-./:=@_^]`. Al worker le pasaba porque su TMPDIR tenía un espacio (`228f1f5`, `cli.safe-quoted`).
+  - t7600 #3 (`merge -h` con índice roto): el `-h` genérico del CLI escribía siempre en stdout y tapaba el usage de merge. Medidos los 68 comandos de la lista contra git: 20 usan stderr, `help -h` usa stdout (`8752991`, `cli.help-stream`).
+  - Attr: `memfd_create` solo existe en Linux; fuera de Linux la entrada del filtro es un temporal exclusivo en el git dir (`95b1dd6`).
+  - Attr: la unión de `skips.txt` con `git merge-file --union` y sustitución de procesos salió vacía sin error; rehecha por conjuntos antes de compuertas (`95b1dd6`).
+  - Scale quitó el pack decodificado en memoria del que leía `cat-file --batch-check %(objectsize:disk) %(deltabase)`; ahora sale del índice y del encabezado de la entrada (`d71de26`).
+- Resultado verificado en `8752991` (selfhost, CLI y plumbing): `zig build test` ok; `zig build diff` pass=1008 fail=0 known=4; `zig build faults` pass=250 fail=0; `zig build selfhost` PASS; `zig build upstream` 108 scripts, 4497 passed, 0 failed, 1999 skipped. `tests/fuzz_git.py` semillas 1-3 x 10000 entradas, 0 bugs.
+- Resultado verificado en `95b1dd6` (+ attr): diff pass=1042 fail=0 known=4; faults pass=250 fail=0; selfhost PASS; upstream 112 scripts, 7205 passed, 0 failed, 2014 skipped.  `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs.
