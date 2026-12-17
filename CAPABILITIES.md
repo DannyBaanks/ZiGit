@@ -1,6 +1,6 @@
 # Capacidades
 
-Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig build faults` (escrituras bajo fallos inyectados con strace), `zig build upstream` (t1006/t1007 de git 2.43.0), `zig build fuzz` y `tests/fuzz_git.py` (lector contra git). Los conteos salen de cada corrida; la última está en `LEDGER.md`. Estados: **sí** (probado contra git), **parcial** (lo que falta está listado), **no**.
+Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig build faults` (escrituras bajo fallos inyectados con strace), `zig build upstream` (scripts de git 2.43.0 listados en `tests/upstream/`), `zig build fuzz` y `tests/fuzz_git.py` (lector contra git). Los conteos salen de cada corrida; la última está en `LEDGER.md`. Estados: **sí** (probado contra git), **parcial** (lo que falta está listado), **no**.
 
 ## Formato y almacenamiento
 
@@ -14,8 +14,13 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | `-t`/`-s` leen solo los 32 bytes de encabezado, como git: la corrupción posterior no se ve | sí | `corrupt.adler32-header-ok`, `corrupt.adler32-past-header` |
 | Tamaños frontera (0, 1, 32 KiB, 64 KiB, 1 MiB+1, 3 MB) | sí | `hash.sizes`, `write.sizes`, `cat.big` |
 | Descubrir `.git` subiendo directorios (también repos bare anidados), `$GIT_DIR` | sí | `write.from-subdir`, `write.git-dir-env`, `write.nested-bare` |
+| `.git` como archivo (`gitdir:`): submódulos y `--separate-git-dir`, con la raíz de trabajo donde está el archivo | sí; worktrees enlazados no | `gitfile.*` |
+| Config: parser completo (BOM, subsecciones, continuaciones, comentarios), ámbitos system/XDG/global/local/worktree/env, `include.path`; el editor conserva bytes, comentarios y espacios, con lock y `rename` | parcial: sin `includeIf`, `-c`, `GIT_CONFIG_PARAMETERS`; ver `docs/f2/config.md` | `config.*` |
+| Refs: sueltas y `packed-refs` (con líneas peladas), symrefs, reflogs, transacciones con locks | parcial: sin worktrees enlazados ni otros backends; sin journal ante fallo a mitad de varias publicaciones; ver `docs/f2/refs.md` | `refs.*` |
+| Revisiones: hex completo y prefijo, nombres de ref en el orden de git, `@`, `^`, `~`, `^{tipo}`, `^{}`, `x@{n}`, `x@{fecha}`, `x:ruta`, `:ruta` y `:N:ruta` desde el índice. `cat-file` y `commit-tree` usan este resolvedor | parcial: sin álgebra de rangos (`a..b`, `^x`) ni `:/texto` | `refs.*`, `index.rev-parse-*` |
+| Índice DIRC v2, v3 y v4 (prefijos comprimidos), extensión TREE, flags extendidos, checksum SHA-1/SHA-256, lock + `rename` | parcial: descarta extensiones opcionales que no sean TREE; sin split/sparse index ni `index.skipHash`; ver `docs/f2/index.md` | `index.*` |
 | `repositoryformatversion` 0/1, extensiones desconocidas rechazadas | parcial: sin casos de prueba de extensiones aún | |
-| Packfiles, índice, refs, reflogs | no (F2, F6) | |
+| Packfiles | no (F6) | |
 
 ## Comandos
 
@@ -23,9 +28,17 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 |---|---|---|
 | `init` | parcial | sin hooks ni `info/exclude` de plantilla; no lee `init.defaultBranch` ni `$GIT_DIR`; sin `--template`, `--shared`, `--separate-git-dir`; no imprime el hint de rama por defecto |
 | `hash-object` | parcial | `-t`, `-w`, `--stdin` (una sola vez), `--literally` (tipos arbitrarios, también largos), `--`; falta `--stdin-paths`, `--path`, `--no-filters` y filtros (CRLF, attributes). La validación tipo fsck cubre los casos probados, no todos los chequeos de fsck, y sus mensajes difieren salvo los de árboles (corto, modo, nombre vacío, `duplicateEntries`) |
-| `cat-file` | parcial | `-t -s -e -p` (modos incompatibles y argumentos de más dan 129 como git; `-e` no lee el encabezado; tipos desconocidos y encabezados de más de 32 bytes fallan con el mensaje de git) y `<tipo> <objeto>` con pelado tag→objeto y commit→tree; nombres: hex completo o prefijo único de 4+ (sin importar mayúsculas); prefijo ambiguo falla como git, también en `commit-tree -p` (`cat.ambiguous-*`, `commit.ambiguous-*`). Falta `--batch*`, `--textconv`, `--filters`, `--allow-unknown-type`, revisiones (`HEAD`, `rama`, `x^{tree}`, `x:ruta`) |
+| `cat-file` | parcial | `-t -s -e -p` (modos incompatibles y argumentos de más dan 129 como git; `-e` no lee el encabezado; tipos desconocidos y encabezados de más de 32 bytes fallan con el mensaje de git) y `<tipo> <objeto>` con pelado tag→objeto y commit→tree; nombres: hex completo o prefijo único de 4+ (sin importar mayúsculas); prefijo ambiguo falla como git, también en `commit-tree -p` (`cat.ambiguous-*`, `commit.ambiguous-*`). Revisiones por el resolvedor de refs (fila de arriba). Falta `--batch*`, `--textconv`, `--filters`, `--allow-unknown-type` |
 | `mktree` | parcial | `--missing`; falta `-z` y `--batch` |
 | `commit-tree` | parcial | `-p -m -F`, padres duplicados, limpieza de identidad, fechas crudas `<seg> <tz>` y `@<seg> <tz>`; falta `-S`/gpg, otros formatos de fecha, zona horaria local (sin fecha usa `+0000`), identidad desde `~/.gitconfig` o del sistema |
+| `config` | parcial | lectura (`--get*`, `-l`, `-z`, `--show-origin/scope`, `--default`, tipos), escritura (`--add`, `--unset*`, `--replace-all`, secciones) con filtros regex propios (sin backreferences). Falta `includeIf`, `--edit`, `--url`, colores, fechas de expiración; textos de uso abreviados |
+| `update-ref` | parcial | `-d`, `--no-deref`, `-m`, `--create-reflog`, `--stdin` (`-z`, start/prepare/commit/abort). Falta paridad completa de mensajes de uso |
+| `symbolic-ref`, `check-ref-format`, `show-ref` | parcial | sin `show-ref --exclude-existing` |
+| `for-each-ref` | parcial | átomos `refname`, `objectname`, `objecttype`, `symref` y formas cortas; orden por `refname`. Falta el resto del lenguaje de formato y orden |
+| `rev-parse` | parcial | revisiones, `--verify`, `-q`, `--short`, `--symbolic-full-name`, `--abbrev-ref`, `--git-dir`, `--absolute-git-dir`, `--is-bare-repository`, `--is-inside-work-tree`, `--show-toplevel`, `--show-prefix`, `--git-path`. Falta álgebra de rangos y el resto de opciones; t1500 no se reclama |
+| `update-index` | parcial | ver `docs/f2/index.md`: `--add/--remove/--force-remove/--replace`, `--cacheinfo`, `--stdin`, `--index-info`, `--chmod`, assume-unchanged, skip-worktree, versión, `--refresh` básico. Falta `--again`, `--split-index`, `--untracked-cache`, filtros CRLF/attributes |
+| `ls-files` | parcial | `-c -s -u -d -m -o -t -v -z`, `--debug`, `--full-name`, rutas literales y prefijos. Falta pathspec general, excludes, `--directory` |
+| `write-tree`, `read-tree` | parcial | `write-tree` con `--missing-ok` y `--prefix`; `read-tree` solo `--empty` y `--prefix`, sin merges de varios árboles ni checkout |
 
 ## Divergencias conocidas
 
@@ -41,3 +54,9 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - Fault injection: `zig build faults`, 27 casos.
 - Tests upstream de git 2.43.0: `zig build upstream`. Pasan todos los tests no saltados de t1006 y t1007; los 216 saltos, cada uno con su motivo, están en `tests/upstream/skips.txt` y los totales en `tests/upstream/REPORT.md`.
 - El inflador zlib de Zig 0.16 está vendorizado con arreglos en `src/vendor/flate/` (MIT): stream truncado, FCHECK y adler32.
+
+## Gate F2 (integrado 2026-12-17)
+
+- Tres áreas hechas en paralelo (config, refs, índice) y unidas en `main`; detalle, límites y reproducciones en `docs/f2/{config,refs,index}.md`.
+- Tests upstream añadidos: t1300, t1400, t1401, t1402, t1403, t1503, t1600, t2102, t2104, t2106, t2107, t1003, t3006. Pasan todos los no saltados; cada salto tiene motivo en `tests/upstream/skips.txt`.
+- Fallos de escritura de config e índice en `tests/faults.sh`. Los de refs bajo ENOSPC/EIO en cada escritura y `rename` (con strace) siguen pendientes; solo hay la prueba con `ulimit -f 0` descrita en `docs/f2/refs.md`.

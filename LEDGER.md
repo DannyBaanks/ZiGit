@@ -41,3 +41,19 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
 - El worker no pudo hacer commit (su sandbox tenía el `.git` del worktree en solo lectura); el coordinador revisó el diff, lo commiteó en `swarm/upstream-t100x` y lo integró en `main` resolviendo dos conflictos.
 - Resultado verificado en `7cf6ccd`: `zig build test` ok; `zig build diff` pass=128 fail=0 known=4; `zig build faults` pass=27 fail=0; `zig build upstream` t1006 54 passed / 0 failed / 199 skipped, t1007 23 passed / 0 failed / 17 skipped; `zig build fuzz` 400000 entradas sin fallos; `tests/fuzz_git.py` semillas 1-3 x 10000 entradas, 0 bugs.
 - Regresiones: ninguna en la suite.
+
+## 2026-12-17 · sesión 4 · F2 (config, refs, índice) con swarm Astra 6.3
+
+- Coordinador: Claude Opus 5.5 en Claude Code (dos compactaciones de contexto). Workers en paralelo, `codex:gpt-6.3-astra` vía swarm-ext, desde `2e6d949`, cada uno en su clon: `zigit-f2-config`, `zigit-f2-refs`, `zigit-f2-index`.
+- Tokens de los workers (del `turn.completed` de su log de swarm-ext):
+  - config: 8.260.149 de entrada (8.127.783 en caché), 35.165 de salida (3.062 de razonamiento).
+  - refs: 10.678.222 de entrada (10.515.640 en caché), 44.906 de salida (3.585 de razonamiento).
+  - index: 7.118.068 de entrada (6.990.454 en caché), 35.113 de salida (2.747 de razonamiento).
+  - Tokens del coordinador: el agente no los ve; completar con `/cost`.
+- Intervenciones de Danny: 2 ("CONTINUEMOS F2 LANZA UN SWARM DE ASTRA 6.3", "como va refs?").
+- Los workers no pudieron hacer commit (`.git` de solo lectura en su sandbox); entregaron git bundles en `.zig-cache/*.bundle` y el coordinador los trajo. Merges: `27e5d71` config, `d31f86c` refs, `4cfbb08` index, con conflictos resueltos a mano en `src/main.zig`, `tests/faults.sh`, `tests/upstream/run.sh` y `skips.txt`.
+- Cada área pasaba sus gates por separado. Juntas fallaron t2107 (3 tests) y t1600.6 (1): `rev-parse :ruta` no leía el índice (refs e índice se hicieron por separado) y un `.git` como archivo (`--separate-git-dir`) no se descubría. Arreglado en `a174f79`, con 7 casos nuevos (`index.rev-parse-*`, `gitfile.*`). Control negativo: sin el arreglo fallan los 3 de rev-parse y los 4 de gitfile.
+- Fallos de escritura: los workers no tenían ptrace; el de config añadió un inyector opcional por seccomp (`ZIGIT_FAULT_INJECTOR`). En el host, con strace, faults pasa entero.
+- Resultado verificado en `a174f79`: `zig build test` ok; `zig build diff` pass=346 fail=0 known=4; `zig build faults` pass=31 fail=0; `zig build upstream` 15 scripts, 619 passed, 0 failed, 276 skipped (t2107 10/0, t1600 7/0); `tests/fuzz_git.py` semillas 1-3 x 10000 entradas, 0 bugs.
+- Pendiente: fallos inyectados ENOSPC/EIO en cada escritura y `rename` de refs (`docs/f2/refs.md`); worktrees enlazados; t1500.
+- Regresiones: ninguna en la suite tras `a174f79`.
