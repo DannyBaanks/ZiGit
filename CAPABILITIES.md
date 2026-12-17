@@ -46,6 +46,8 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | `show-index`, `verify-pack`, `index-pack`, `unpack-objects`, `pack-objects`, `count-objects` | parcial | ver `docs/f6/pack.md` |
 | `merge`, `merge-base`, `merge-file`, `read-tree -m` (3 vías), `cherry-pick`, `revert`, `rebase` | parcial | merge ort de dos cabezas con estado y recuperación; sin bases virtuales recursivas, renombres complejos ni conflictos dir/archivo; sin rebase interactivo, autostash, rerere ni backend apply; ver `docs/f5/merge.md` |
 | `ls-remote`, `clone`, `fetch`, `push`, `upload-pack`, `receive-pack` | parcial | transporte local (ruta y `file://`); servidor v0/v1/v2 probado contra git real; cliente solo protocolo v0; sin smart HTTP, shallow, partial clone, hooks ni mirror; ver `docs/f7/transport.md` |
+| `log`, `rev-list`, `rev-parse` (rangos), `show`, `tag`, `describe`, `name-rev`, `shortlog` | parcial | rangos `A..B`, `A...B`, `^A`, `--not`, `A^@/^!/^-`, selección de refs con globs y `--exclude`; filtros de fecha, autor y grep; formatos pretty. Sin equivalencia de parches, grafo, bisect, reflog walk, seguimiento de renombres, color ni firma de tags; ver `docs/f8/history.md` |
+| `fsck`, `gc`, `repack`, `prune`, `prune-packed`, `count-objects -H`, `pack-refs`, `reflog`, `stash` | parcial | fsck parcial (orden y mensajes pueden diferir); sin alternates, shallow, bitmaps, MIDX, cruft packs, commit-graph ni GC en segundo plano; sin journal global entre fases de GC; ver `docs/f9/maint.md` |
 
 ## Divergencias conocidas
 
@@ -72,6 +74,11 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 
 - F3: fallos inyectados en refs y worktrees enlazados (`docs/f3/refsfaults.md`), `init/commit/log/rev-list` (`docs/f3/commit.md`), `add/rm/status/ignore` (`docs/f3/worktree.md`). F4: `diff*` (`docs/f4/diff.md`) y `checkout/switch/restore/reset/branch` (`docs/f4/checkout.md`). F6: packfiles (`docs/f6/pack.md`).
 - `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
+- Totales de la última corrida en `LEDGER.md`.
+
+## Gates F8 y F9 (integrados 2026-12-17)
+
+- F8: historia (rangos, filtros, formatos, show, tag, describe, name-rev, shortlog; `docs/f8/history.md`). F9: mantenimiento y stash (`docs/f9/maint.md`).
 - Totales de la última corrida en `LEDGER.md`.
 
 ## Gates F5 y F7 (integrados 2026-12-17)

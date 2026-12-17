@@ -84,4 +84,9 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
 - Resultado verificado en `14d7dda`: `zig build test` ok; `zig build diff` pass=849 fail=0 known=4; `zig build faults` pass=221 fail=0; `zig build upstream` 74 scripts, 2655 passed, 0 failed, 1843 skipped.
 - `tests/fuzz_git.py` en `14d7dda`: semillas 1-3 x 10000 entradas, 0 bugs (solo clases más estrictas que git: bytes tras el stream zlib, contenido que no casa con su nombre, longitud distinta del encabezado).
 - Regresiones: ninguna en la suite tras `14d7dda`.
-- En curso: F8 (historia: rangos, formatos, show, tag, describe; cuenta maydoni) y F9 (fsck, gc, repack, prune, reflog, stash; cuenta principaldanny), desde `14d7dda`.
+- F8 (historia: rangos, formatos, show, tag, describe, name-rev, shortlog; cuenta maydoni) y F9 (fsck, gc, repack, prune, reflog, stash; cuenta principaldanny), ambos desde `14d7dda`:
+  - f8-history (maydoni): 20.325.139 de entrada (20.136.048 en caché), 49.241 de salida (3.432 de razonamiento).
+  - f9-maint (principaldanny): 16.525.751 de entrada (16.347.884 en caché), 47.004 de salida (3.519 de razonamiento).
+  - Merges: `e27f903` history (limpio), `73e6741` maint (conflictos en `run.sh`: regex de skips y brazos de `case "$SUITE"` de F8 y F9 combinados; `skips.txt` por unión).
+- Resultado verificado en `73e6741`: `zig build test` ok; `zig build diff` pass=898 fail=0 known=4; `zig build faults` pass=250 fail=0; `zig build upstream` 92 scripts, 3433 passed, 0 failed, 2043 skipped.
+- Regresiones: ninguna en la suite tras `73e6741`.
