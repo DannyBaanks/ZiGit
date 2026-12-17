@@ -109,14 +109,54 @@ const Command = struct {
             } else if (eq(v, "--all")) {
                 all = true;
                 explicit = true;
-            } else if (eq(v, "--reverse")) c.opts.reverse = true else if (eq(v, "--count") and c.list) c.count = true else if (eq(v, "--merges")) c.opts.merges = true else if (eq(v, "--no-merges")) c.opts.merges = false else if (eq(v, "--first-parent")) c.opts.first_parent = true else if (eq(v, "--topo-order")) c.opts.order = .topo else if (eq(v, "--date-order")) c.opts.order = .date else if (starts(v, "--skip=")) c.opts.skip = c.number(v[7..]) else if (starts(v, "--max-count=")) c.opts.limit = c.number(v[12..]) else if (eq(v, "-n") or eq(v, "--max-count") or eq(v, "--skip")) {
+            } else if (eq(v, "--reverse")) {
+                c.opts.reverse = true;
+            } else if (eq(v, "--count") and c.list) {
+                c.count = true;
+            } else if (eq(v, "--merges")) {
+                c.opts.merges = true;
+            } else if (eq(v, "--no-merges")) {
+                c.opts.merges = false;
+            } else if (eq(v, "--first-parent")) {
+                c.opts.first_parent = true;
+            } else if (eq(v, "--topo-order")) {
+                c.opts.order = .topo;
+            } else if (eq(v, "--date-order")) {
+                c.opts.order = .date;
+            } else if (starts(v, "--skip=")) {
+                c.opts.skip = c.number(v[7..]);
+            } else if (starts(v, "--max-count=")) {
+                c.opts.limit = c.number(v[12..]);
+            } else if (eq(v, "-n") or eq(v, "--max-count") or eq(v, "--skip")) {
                 i += 1;
                 if (i >= args.len) ctx.die("{s} requires an argument", .{v});
                 if (eq(v, "--skip")) c.opts.skip = c.number(args[i]) else c.opts.limit = c.number(args[i]);
-            } else if (v.len > 1 and v[0] == '-' and std.ascii.isDigit(v[1])) c.opts.limit = c.number(v[1..]) else if (starts(v, "-n")) c.opts.limit = c.number(v[2..]) else if (eq(v, "--oneline")) {
+            } else if (v.len > 1 and v[0] == '-' and std.ascii.isDigit(v[1])) {
+                c.opts.limit = c.number(v[1..]);
+            } else if (starts(v, "-n")) {
+                c.opts.limit = c.number(v[2..]);
+            } else if (eq(v, "--oneline")) {
                 c.format = .oneline;
                 c.abbrev = true;
-            } else if (eq(v, "--abbrev-commit")) c.abbrev = true else if (eq(v, "--no-abbrev-commit")) c.abbrev = false else if (starts(v, "--abbrev=")) c.width = c.number(v[9..]) else if (eq(v, "--no-abbrev")) c.width = r.algo.hexLen() else if (eq(v, "--decorate") or eq(v, "--decorate=short")) c.decorate = .short else if (eq(v, "--decorate=full")) c.decorate = .full else if (eq(v, "--no-decorate") or eq(v, "--decorate=no") or eq(v, "--decorate=auto")) c.decorate = .no else if (eq(v, "--pretty")) c.format = .medium else if (starts(v, "--pretty=") or starts(v, "--format=")) c.pretty(v[9..]) else if (starts(v, "--date=")) {
+            } else if (eq(v, "--abbrev-commit")) {
+                c.abbrev = true;
+            } else if (eq(v, "--no-abbrev-commit")) {
+                c.abbrev = false;
+            } else if (starts(v, "--abbrev=")) {
+                c.width = c.number(v[9..]);
+            } else if (eq(v, "--no-abbrev")) {
+                c.width = r.algo.hexLen();
+            } else if (eq(v, "--decorate") or eq(v, "--decorate=short")) {
+                c.decorate = .short;
+            } else if (eq(v, "--decorate=full")) {
+                c.decorate = .full;
+            } else if (eq(v, "--no-decorate") or eq(v, "--decorate=no") or eq(v, "--decorate=auto")) {
+                c.decorate = .no;
+            } else if (eq(v, "--pretty")) {
+                c.format = .medium;
+            } else if (starts(v, "--pretty=") or starts(v, "--format=")) {
+                c.pretty(v[9..]);
+            } else if (starts(v, "--date=")) {
                 const d = v[7..];
                 c.date = if (eq(d, "iso8601")) .iso else if (eq(d, "iso8601-strict")) .@"iso-strict" else if (eq(d, "rfc2822")) .rfc else std.meta.stringToEnum(dates.Mode, d) orelse ctx.die("unknown date format {s}", .{d});
             } else if (starts(v, "-")) ctx.die("unrecognized argument: {s}", .{v}) else {
@@ -278,7 +318,15 @@ const Command = struct {
                         't' => .unix,
                         else => null,
                     };
-                    if (mode) |m| try w.writeAll(try dates.format(c.ctx, who.date, m)) else if (code == 'n') try w.writeAll(who.name) else if (code == 'e') try w.writeAll(who.email) else if (code == 'l') try w.writeAll(who.email[0 .. mem.indexOfScalar(u8, who.email, '@') orelse who.email.len]) else {
+                    if (mode) |m| {
+                        try w.writeAll(try dates.format(c.ctx, who.date, m));
+                    } else if (code == 'n') {
+                        try w.writeAll(who.name);
+                    } else if (code == 'e') {
+                        try w.writeAll(who.email);
+                    } else if (code == 'l') {
+                        try w.writeAll(who.email[0 .. mem.indexOfScalar(u8, who.email, '@') orelse who.email.len]);
+                    } else {
                         try w.print("%{c}", .{ch});
                         continue;
                     }

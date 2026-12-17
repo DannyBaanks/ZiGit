@@ -40,7 +40,16 @@ pub const Record = struct {
         }
         const who = committer orelse return error.BadCommit;
         const space = mem.indexOfScalar(u8, who.date, ' ') orelse return error.BadCommit;
-        return .{ .oid = oid, .tree = try Oid.parseHex(r.algo, tree[5..]), .parents = parents.items, .author = author orelse return error.BadCommit, .committer = who, .time = try std.fmt.parseInt(u64, who.date[0..space], 10), .headers = obj.data[0..end], .message = obj.data[end + 2 ..] };
+        return .{
+            .oid = oid,
+            .tree = try Oid.parseHex(r.algo, tree[5..]),
+            .parents = parents.items,
+            .author = author orelse return error.BadCommit,
+            .committer = who,
+            .time = try std.fmt.parseInt(u64, who.date[0..space], 10),
+            .headers = obj.data[0..end],
+            .message = obj.data[end + 2 ..],
+        };
     }
 };
 
