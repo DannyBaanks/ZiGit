@@ -14,11 +14,14 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    # "tNNNN.M?" marks a skip that depends on the host (a test prerequisite
+    # such as AUTOIDENT): accepted when it happens, not forced, not required.
+    { key = $1; optional = sub(/\?$/, "", key) }
+    key !~ /^(t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
-    { print $1 }
+    !optional { print key }
 ' "$here/skips.txt")
 
 mkdir -p "$root/.zig-cache"
@@ -256,7 +259,9 @@ for script in t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-asci
     # against the manifest, then use test-lib's counters for the summary.
     awk -v script="$script" -v id="${script%%-*}" '
         FILENAME == ARGV[1] {
-            if (index($1, id ".") == 1) expected[$1] = 1
+            key = $1
+            optional = sub(/\?$/, "", key)
+            if (index(key, id ".") == 1) { expected[key] = 1; if (optional) maybe[key] = 1 }
             next
         }
         FILENAME == ARGV[2] {
@@ -275,6 +280,7 @@ for script in t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-asci
         { n[$1] = $2 }
         END {
             for (key in expected) {
+                if (key in maybe) continue
                 print "Unused skip:", key > "/dev/stderr"
                 bad = 1
             }
