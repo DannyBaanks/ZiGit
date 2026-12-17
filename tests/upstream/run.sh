@@ -137,6 +137,9 @@ case "$SUITE" in
             fsck|gc|repack|prune|prune-packed|count-objects|pack-refs|reflog|stash) exec "$ZIGIT" "$@" ;;
             *) exec "$BUILT_GIT" "$@" ;;
         esac ;;
+    t5802-*)
+        case "$1" in clone|pull|daemon) exec "$ZIGIT" "$@" ;; esac
+        exec "$BUILT_GIT" "$@" ;;
     t9850-*)
         case "$1" in shell|upload-pack|receive-pack|upload-archive) exec "$ZIGIT" "$@" ;; esac
         exec "$BUILT_GIT" "$@" ;;
@@ -271,7 +274,7 @@ for script in t5319-multi-pack-index t7900-maintenance t0068-for-each-repo t5323
               t2000-conflict-when-checking-files-out t2006-checkout-index-basic t2007-checkout-symlink t2008-checkout-subdir t2009-checkout-statinfo \
               t2014-checkout-switch t2060-switch t2070-restore t7102-reset t3200-branch \
               t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune t1450-fsck t6500-gc t7700-repack t1410-reflog t3903-stash t3904-stash-patch t3905-stash-include-untracked \
-              t9850-shell t5400-send-pack t5500-fetch-pack t5510-fetch t5512-ls-remote t5516-fetch-push t5601-clone \
+              t5802-connect-helper t9850-shell t5400-send-pack t5500-fetch-pack t5510-fetch t5512-ls-remote t5516-fetch-push t5601-clone \
               t3206-range-diff t4200-rerere t6010-merge-base t6403-merge-file t1000-read-tree-m-3way t6400-merge-df t7600-merge t7602-merge-octopus-many t7603-merge-reduce-heads t7605-merge-resolve t6402-merge-rename t3501-revert-cherry-pick t3505-cherry-pick-empty t3508-cherry-pick-many-commits t3400-rebase t3403-rebase-skip; do
     net_env=()
     case "$script" in

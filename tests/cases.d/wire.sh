@@ -189,3 +189,39 @@ printf "ping hi\nexit\n" | $G shell'
 t wire.shell-archive exact "$net_setup"'
 printf "0012argument HEAD\n0000" | $G shell -c "git-upload-archive $(printf "\\047source\\047")" >wire &&
 python3 -c "import sys; b=open(\"wire\",\"rb\").read(); assert b[:12]==b\"0008ACK\\n0000\"; b=b[12:]; exec(\"while b[:4] != b\\x270000\\x27:\\n n=int(b[:4],16); sys.stdout.buffer.write(b[5:n]); b=b[n:]\")"'
+
+t wire.ext-denied exact '$G ls-remote "ext::false"'
+t wire.ext exact "$net_setup"'
+cat >bridge <<\END &&
+#!/bin/sh
+test "$1" = "$GIT_EXT_SERVICE_NOPREFIX" && test "$2" = "$GIT_EXT_SERVICE" &&
+test "$3" = "a b%" && exec "$PEER" "$1" source
+END
+chmod +x bridge && export PEER=$G &&
+$G -c protocol.ext.allow=user ls-remote "ext::./bridge %s %S a% b%%"'
+for target in example::source example://source; do
+    label=${target//:/-}; t "wire.helper-${label//\//}" exact "$net_setup"'
+    cat >git-remote-example <<\END &&
+#!/bin/sh
+read cmd && test "$cmd" = capabilities &&
+printf "connect\\n\\n" &&
+read cmd && test "$cmd" = "connect git-upload-pack" &&
+echo && exec "$PEER" upload-pack source
+END
+    chmod +x git-remote-example && export PEER=$G PATH="$PWD:$PATH" &&
+    $G ls-remote '"$target"
+done
+t wire.fd exact "$net_setup"'
+python3 - "$G" <<\PY
+import subprocess, sys
+with subprocess.Popen([sys.argv[1], "upload-pack", "source"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as peer:
+    fds = peer.stdout.fileno(), peer.stdin.fileno()
+    subprocess.run([sys.argv[1], "ls-remote", "fd::%d,%d/info" % fds], pass_fds=fds, check=True, timeout=10)
+PY'
+t wire.ext-base exact "$net_setup"'
+cat >bridge <<\END &&
+#!/bin/sh
+exec "$PEER" daemon --inetd --export-all --base-path="$PWD" --interpolated-path="$PWD/%H%D" "$PWD"
+END
+chmod +x bridge && export PEER=$G &&
+$G -c protocol.ext.allow=user ls-remote "ext::./bridge %G/source"'

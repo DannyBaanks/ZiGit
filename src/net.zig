@@ -12,6 +12,7 @@ const Args = std.ArrayList(Str);
 const Env = std.process.Environ.Map;
 
 pub const Endpoint = struct {
+    helper_url: ?Str = null,
     scheme: Str = "file",
     path: Str,
     host: Str = "",
@@ -20,6 +21,7 @@ pub const Endpoint = struct {
     pub fn parse(c: *Ctx, url: Str) !Endpoint {
         const prefix = std.mem.sliceTo(url, '/');
         const colon = std.mem.indexOfScalar(u8, prefix, ':') orelse return .{ .path = url };
+        if (starts(url[colon..], "::") and !starts(url, "[")) return @import("wire_helper.zig").endpoint(url[0..colon], url, url[colon + 2 ..]);
         const uri = starts(url[colon..], "://");
         if (!uri and std.mem.indexOfScalar(u8, url, '/') == null) {
             if (std.Io.Dir.cwd().statFile(c.io, url, .{})) |st| {
@@ -33,7 +35,7 @@ pub const Endpoint = struct {
             _ = try std.Uri.parse(url);
             return .{ .scheme = scheme, .path = url };
         }
-        if (!eq(scheme, "git") and !eq(scheme, "ssh") and !eq(scheme, "git+ssh") and !eq(scheme, "ssh+git")) return error.UnsupportedTransport;
+        if (!eq(scheme, "git") and !eq(scheme, "ssh") and !eq(scheme, "git+ssh") and !eq(scheme, "ssh+git")) return @import("wire_helper.zig").endpoint(scheme, url, url);
         const rest = if (uri) std.Uri.percentDecodeInPlace(try c.gpa.dupe(u8, url[colon + 3 ..])) else url;
         if (std.mem.indexOfScalar(u8, rest, 0) != null) return error.BadPath;
         const end = if (uri) std.mem.indexOfScalar(u8, rest, '/') orelse return error.BadPath else if (std.mem.indexOf(u8, prefix, "]:")) |i| i + 1 else colon;
@@ -71,7 +73,7 @@ pub const Endpoint = struct {
             var it = std.mem.splitScalar(u8, list, ':');
             while (it.next()) |allowed| if (eq(allowed, ep.scheme)) return;
         } else {
-            const policy = cfg.get(fmt(c, "protocol.{s}", .{ep.scheme}), "allow") orelse cfg.get("protocol", "allow") orelse if (eq(ep.scheme, "file")) @as(Str, "user") else "always";
+            const policy = cfg.get(fmt(c, "protocol.{s}", .{ep.scheme}), "allow") orelse cfg.get("protocol", "allow") orelse if (eq(ep.scheme, "ext")) @as(Str, "never") else if (ep.helper_url != null or eq(ep.scheme, "file")) @as(Str, "user") else "always";
             if (eq(policy, "always") or (eq(policy, "user") and !eq(c.env.get("GIT_PROTOCOL_FROM_USER") orelse "1", "0"))) return;
         }
         c.die("transport '{s}' not allowed", .{ep.scheme});
@@ -148,6 +150,7 @@ fn ssh(c: *Ctx, cfg: *const Config, ep: Endpoint, service: Str, env: *Env, proto
 
 pub const Connection = struct {
     c: *Ctx,
+    borrowed: bool = false,
     child: std.process.Child = undefined,
     http: ?*@import("net_http.zig").Session = null,
     socket: ?std.Io.net.Stream = null,
@@ -158,6 +161,11 @@ pub const Connection = struct {
         const a = c.gpa;
         const archive = eq(cmd, "upload-archive");
         const service: Str = if (archive) "upload-archive" else if (push) "receive-pack" else "upload-pack";
+        if (ep.helper_url != null) {
+            var helper_env = try c.env.clone(a);
+            _ = helper_env.swapRemove("GIT_PROTOCOL");
+            return @import("wire_helper.zig").open(c, ep, service, &helper_env);
+        }
         if (eq(ep.scheme, "http") or eq(ep.scheme, "https")) {
             const session = try @import("net_http.zig").Session.open(c, cfg, ep.path, fmt(c, "git-{s}", .{service}), version(c, cfg, push));
             return .{ .c = c, .http = session, .r = &session.response, .w = &session.request.writer };
@@ -201,7 +209,7 @@ pub const Connection = struct {
         writer.* = socket.writer(c.io, try a.alloc(u8, 8192));
         return .{ .c = c, .socket = socket, .r = &reader.interface, .w = &writer.interface };
     }
-    fn pipes(c: *Ctx, argv: []const Str, env: *const Env) !Connection {
+    pub fn pipes(c: *Ctx, argv: []const Str, env: *const Env) !Connection {
         const a = c.gpa;
         var child = try std.process.spawn(c.io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .environ_map = env });
         errdefer child.kill(c.io);
@@ -212,19 +220,21 @@ pub const Connection = struct {
         return .{ .c = c, .child = child, .r = &reader.interface, .w = &writer.interface };
     }
     pub fn close(self: *Connection) void {
+        if (self.borrowed) return;
         if (self.http) |session| return session.client.deinit();
         if (self.socket) |socket| return socket.close(self.c.io);
         self.child.kill(self.c.io);
     }
     pub fn closeInput(self: *Connection) !void {
         try self.w.flush();
+        if (self.borrowed) return;
         if (self.http) |session| return session.post();
         if (self.socket) |socket| return socket.shutdown(self.c.io, .send);
         self.child.stdin.?.close(self.c.io);
         self.child.stdin = null;
     }
     pub fn finish(self: *Connection) !void {
-        if (self.socket != null or self.http != null) return self.w.flush();
+        if (self.borrowed or self.socket != null or self.http != null) return self.w.flush();
         if (self.child.stdin != null) try self.closeInput();
         const term = try self.child.wait(self.c.io);
         if (term != .exited or term.exited != 0) return error.RemoteFailure;

@@ -420,7 +420,7 @@ pub const Remote = struct {
         const push = eq(cmd, "push");
         var ep = endpoint;
         ep.check(c, cfg);
-        const local = eq(ep.scheme, "file");
+        const local = ep.helper_url == null and eq(ep.scheme, "file");
         if (local) ep.path = try localPath(c, ep.path);
         const file = ep.path;
         if (local and !push and opt.program == null) {
@@ -692,7 +692,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     const cwd = std.Io.Dir.cwd();
     const original = try std.process.currentPathAlloc(c.io, a);
     const ep = try net.Endpoint.parse(c, url);
-    const local = eq(ep.scheme, "file");
+    const local = ep.helper_url == null and eq(ep.scheme, "file");
     const file = if (local) try localPath(c, ep.path) else ep.path;
     const source = if (!local or starts(url, "file://")) url else if (eq(file, ".")) fmt(c, "{s}/.", .{original}) else try fs_path.resolve(a, &.{ original, file });
     const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));

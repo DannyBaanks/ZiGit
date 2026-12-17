@@ -98,8 +98,8 @@ const Options = struct {
         }
         if (!safe(path)) return opt.deny(c, "no such repository", path);
         var target = path;
-        if (opt.interpolate) |template| {
-            if (!std.mem.endsWith(u8, template, "/%H%D") or host.len == 0 or host[0] == '.') return opt.deny(c, "no such repository", path);
+        if (if (host.len == 0) null else opt.interpolate) |template| {
+            if (!std.mem.endsWith(u8, template, "/%H%D") or host[0] == '.') return opt.deny(c, "no such repository", path);
             for (host) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '.') return opt.deny(c, "no such repository", path);
             target = fmt(c, "/{s}{s}", .{ try std.ascii.allocLowerString(c.gpa, host), path });
         }

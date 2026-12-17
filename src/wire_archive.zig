@@ -119,10 +119,10 @@ pub fn client(c: *Ctx, args: []const [:0]const u8) !void {
     const url = cfg.get(fmt(c, "remote.{s}", .{name}), "url") orelse name;
     var ep = try net.Endpoint.parse(c, url);
     ep.check(c, &cfg);
-    if (eq(ep.scheme, "file")) {
+    if (ep.helper_url == null and eq(ep.scheme, "file")) {
         ep.path = if (eq(ep.path, ".") and local != null) local.?.path else try @import("cmd_transport.zig").localPath(c, ep.path);
         if (eq(program orelse "", "git-upload-archive")) program = null;
-    } else if (!eq(ep.scheme, "ssh") and !eq(ep.scheme, "git")) return error.UnsupportedTransport;
+    } else if (ep.helper_url == null and !eq(ep.scheme, "ssh") and !eq(ep.scheme, "git")) return error.UnsupportedTransport;
     var conn = try net.Connection.open(c, &cfg, ep, program, false, null, false, "upload-archive");
     defer conn.close();
     try sendArgs(c, conn.w, forward.items);
