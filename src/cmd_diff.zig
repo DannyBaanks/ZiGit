@@ -4,7 +4,9 @@ const diff = @import("diff.zig");
 const index = @import("index.zig");
 const tree = @import("tree.zig");
 const refs = @import("refs.zig");
-const Repo = @import("repo.zig").Repo;
+const repo_mod = @import("repo.zig");
+const Repo = repo_mod.Repo;
+const Config = @import("config.zig").Config;
 const Oid = @import("object.zig").Oid;
 const Work = @import("cmd_index.zig").State;
 const List = std.ArrayList(File);
@@ -56,6 +58,26 @@ const State = struct {
     ignore_missing: bool = false,
     work: Work = undefined,
 
+    fn defaults(s: *State, cfg: Config) void {
+        const o = &s.out;
+        o.high = refs.boolean(cfg.get("core", "quotepath"), true);
+        if (cfg.get("core", "abbrev")) |n| {
+            o.abbrev = if (eq(n, "no")) 64 else std.math.clamp(number(n) catch 7, 4, 64);
+            o.raw_len = o.abbrev;
+        }
+        o.lines.indent = refs.boolean(cfg.get("diff", "indentheuristic"), true);
+        if (!eq(s.cmd, "diff")) return;
+        if (cfg.get("diff", "context")) |n| o.lines.context = number(n) catch 3;
+        if (cfg.get("diff", "interhunkcontext")) |n| o.lines.inter = number(n) catch 0;
+        if (cfg.get("diff", "statnamewidth")) |n| o.stat.names = number(n) catch 0;
+        if (cfg.get("diff", "statgraphwidth")) |n| o.stat.graph = number(n) catch 0;
+        if (cfg.get("diff", "algorithm")) |alg| o.lines.algorithm = std.meta.stringToEnum(@TypeOf(o.lines.algorithm), alg) orelse .myers;
+        if (refs.boolean(cfg.get("diff", "noprefix"), false)) {
+            o.src = "";
+            o.dst = "";
+        }
+    }
+
     fn parse(s: *State, args: Args) !void {
         const o = &s.out;
         if (!eq(s.cmd, "diff")) {
@@ -98,6 +120,9 @@ const State = struct {
                 s.exit_code = true;
             } else if (eq(arg, "--no-color") or eq(arg, "--color=never") or eq(arg, "--no-renames")) {
                 continue;
+            } else if (eq(arg, "--default-prefix")) {
+                o.src = "a/";
+                o.dst = "b/";
             } else if (eq(arg, "--no-prefix")) {
                 o.src = "";
                 o.dst = "";
@@ -225,17 +250,25 @@ const State = struct {
             } else return error.Usage;
         }
         if (o.fmt.names and o.fmt.status) s.ctx.die("options '--name-only', '--name-status', '--check', and '-s' cannot be used together", .{});
+        if (s.ctx.env.get("GIT_DIFF_OPTS")) |opts| {
+            if (value(opts, "--unified=") orelse value(opts, "-u")) |n| o.lines.context = number(n) catch o.lines.context;
+        }
         if (o.stat.width == 0) o.stat.width = 80;
         if (!s.explicit and std.meta.eql(o.fmt, output.Formats{})) {
             if (eq(s.cmd, "diff")) o.fmt.patch = true else o.fmt.raw = true;
         }
-        if (!eq(s.cmd, "diff-tree") or o.fmt.patch or o.fmt.stats() or o.fmt.summary) s.recurse = true;
+        if (!eq(s.cmd, "diff-tree") or (!(o.fmt.names or o.fmt.status) and (o.fmt.patch or o.fmt.stats() or o.fmt.summary))) s.recurse = true;
         if (s.reverse) std.mem.swap(Bytes, &o.src, &o.dst);
     }
 
     fn disk(s: *State, path: Bytes) !File {
-        if (eq(path, "/dev/null")) return File.missing(path, .sha1);
-        if (eq(path, "-")) return File.disk("-", 0o100644, .sha1, s.ctx.readStdin());
+        const algo = if (s.out.repo) |repo| repo.algo else .sha1;
+        if (eq(path, "/dev/null")) return File.missing(path, algo);
+        if (eq(path, "-")) {
+            var f = File.disk("-", 0o100644, algo, s.ctx.readStdin());
+            f.stdin = true;
+            return f;
+        }
         const cwd = Dir.cwd();
         const io = s.ctx.io;
         const a = s.ctx.gpa;
@@ -245,11 +278,11 @@ const State = struct {
         };
         if (st.kind == .sym_link) {
             const buf = try a.alloc(u8, std.fs.max_path_bytes);
-            return File.disk(path, 0o120000, .sha1, buf[0..try cwd.readLink(io, path, buf)]);
+            return File.disk(path, 0o120000, algo, buf[0..try cwd.readLink(io, path, buf)]);
         }
         if (st.kind != .file) return error.UnsupportedFile;
         const data = try cwd.readFileAlloc(io, path, a, .unlimited);
-        return File.disk(path, if (st.permissions.toMode() & 0o100 != 0) 0o100755 else 0o100644, .sha1, data);
+        return File.disk(path, if (st.permissions.toMode() & 0o100 != 0) 0o100755 else 0o100644, algo, data);
     }
 
     fn equivalent(s: *State, c: *Change) !bool {
@@ -283,6 +316,15 @@ const State = struct {
     }
 
     fn execute(s: *State, args: Args) !void {
+        var failure: repo_mod.OpenFailure = .{};
+        var found: ?Repo = repo_mod.open(s.ctx.io, s.ctx.gpa, s.ctx.env, &failure) catch |err| switch (err) {
+            error.NotARepository => null,
+            else => s.ctx.openRepo(),
+        };
+        defer if (found) |*r| r.deinit();
+        const cfg = if (found) |*r| try refs.readConfig(r) else Config{};
+        if (found) |*r| s.out.repo = r;
+        s.defaults(cfg);
         try s.parse(args);
         if (s.no_index) {
             try s.operands.appendSlice(s.ctx.gpa, s.paths.items);
@@ -292,17 +334,14 @@ const State = struct {
             if (!c.same()) try s.display((&c)[0..1]);
             return;
         }
-        var repo = s.ctx.openRepo();
-        defer repo.deinit();
+        if (found == null) s.ctx.die("not a git repository (or any of the parent directories): .git", .{});
+        const repo = &found.?;
         const a = s.ctx.gpa;
         const cwd = try std.process.currentPathAlloc(s.ctx.io, a);
         const root = if (s.ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else repo.gitfile_root orelse
             if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
         const prefix = if (cwd.len > root.len and std.mem.startsWith(u8, cwd, root) and cwd[root.len] == '/') cwd[root.len + 1 ..] else "";
-        const cfg = try refs.readConfig(&repo);
-        s.work = .{ .ctx = s.ctx, .repo = &repo, .root = root, .prefix = prefix, .cfg = cfg };
-        s.out.repo = &repo;
-        s.out.high = refs.boolean(cfg.get("core", "quotepath"), true);
+        s.work = .{ .ctx = s.ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = cfg };
         var revs: [2]Oid = undefined;
         var count: usize = 0;
         var path_mode = eq(s.cmd, "diff-files");
@@ -310,14 +349,14 @@ const State = struct {
             if (!path_mode and count == 0) {
                 if (std.mem.indexOf(u8, arg, "..")) |i| {
                     if (i + 2 < arg.len and arg[i + 2] == '.') return error.Usage;
-                    revs[0] = try refs.resolve(&repo, if (i == 0) "HEAD" else arg[0..i], s.ctx.err);
-                    revs[1] = try refs.resolve(&repo, if (i + 2 == arg.len) "HEAD" else arg[i + 2 ..], s.ctx.err);
+                    revs[0] = try refs.resolve(repo, if (i == 0) "HEAD" else arg[0..i], s.ctx.err);
+                    revs[1] = try refs.resolve(repo, if (i + 2 == arg.len) "HEAD" else arg[i + 2 ..], s.ctx.err);
                     count = 2;
                     continue;
                 }
             }
             if (!path_mode and count < 2) {
-                if (refs.resolve(&repo, arg, s.ctx.err)) |id| {
+                if (refs.resolve(repo, arg, s.ctx.err)) |id| {
                     revs[count] = id;
                     count += 1;
                     continue;
@@ -355,7 +394,7 @@ const State = struct {
             try s.compareTrees(revs[0], revs[1], null);
         } else {
             if (eq(s.cmd, "diff-index") and count == 0) return error.Usage;
-            const base = if (count == 1) revs[0] else if (s.cached) refs.resolve(&repo, "HEAD", null) catch null else null;
+            const base = if (count == 1) revs[0] else if (s.cached) refs.resolve(repo, "HEAD", null) catch null else null;
             try s.tracked(base);
         }
     }
@@ -450,7 +489,12 @@ const State = struct {
             const mode = st.?.mode;
             const contents = try s.work.content(e.path, mode);
             var current = File.disk(e.path, mode, r.algo, contents);
-            if (!intent and mode == e.stat.mode and current.oid.eql(e.oid)) {
+            // Plumbing exposes stale stat entries. Porcelain checks their
+            // contents before deciding whether to show a difference.
+            const dirty = st.?.mtime != e.stat.mtime or st.?.size != e.stat.size or
+                st.?.ino != e.stat.ino or st.?.uid != e.stat.uid or st.?.gid != e.stat.gid or
+                (refs.boolean(s.work.cfg.get("core", "trustctime"), true) and st.?.ctime != e.stat.ctime);
+            if (!intent and (!dirty or eq(s.cmd, "diff")) and mode == e.stat.mode and current.oid.eql(e.oid)) {
                 r.gpa.free(contents);
                 current = staged;
             }
@@ -475,7 +519,7 @@ const State = struct {
             if (order != .lt) j += 1;
             // Plumbing reports a tentative difference when the working file
             // changed relative to the index, even if it matches the tree.
-            if (!c.same() or (c.new.working and eq(s.cmd, "diff-index"))) try changes.append(s.ctx.gpa, c);
+            if (!c.same() or (c.new.working and !eq(s.cmd, "diff"))) try changes.append(s.ctx.gpa, c);
         }
         if (header != null and !s.hide_id and changes.items.len != 0) {
             var buf: [64]u8 = undefined;
