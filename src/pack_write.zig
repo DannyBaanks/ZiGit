@@ -48,7 +48,8 @@ pub fn encode(repo: *const Repo, input: Str, opt: Options) !Str {
         var payload: Str = obj.data;
         var base: ?Item = null;
         var j = items.items.len;
-        const scratch = std.heap.page_allocator;
+        var local = std.heap.stackFallback(64 << 10, std.heap.page_allocator);
+        const scratch = local.get();
         var best: ?[]u8 = null;
         defer if (best) |code| scratch.free(code);
         while (j > items.items.len -| opt.window) {
