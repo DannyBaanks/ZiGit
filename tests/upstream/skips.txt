@@ -34,6 +34,10 @@ t1006.210  --allow-unknown-type is unsupported
 t1006.212  --allow-unknown-type is unsupported
 t1006.213  --allow-unknown-type is unsupported
 
+# F13 tools
+t7003.13 Incremental --state-branch persistence is outside the rewrite options implemented here.
+t7003.14 Requires the state-branch mapping from test 13.
+t7003.30? Requires GPG support in the upstream fixture.
 t1300.63  --edit and editor invocation are unsupported
 t1300.99  --expiry-date is unsupported
 t1300.100  --type=color is unsupported
