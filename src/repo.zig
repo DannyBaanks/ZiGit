@@ -1,3 +1,4 @@
+const packed_store = @import("pack_store.zig");
 const std = @import("std");
 const object = @import("object.zig");
 const worktree = @import("refs_worktree.zig");
@@ -17,6 +18,7 @@ pub const Repo = struct {
     /// Directory that held the `.git` file, when the repository was found through one.
     gitfile_root: ?[]const u8 = null,
 
+    pack_cache: *packed_store.Cache,
     common: ?worktree.Common = null,
 
     pub fn commonDir(repo: *const Repo) Dir {
@@ -24,6 +26,8 @@ pub const Repo = struct {
     }
 
     pub fn deinit(repo: *Repo) void {
+        repo.pack_cache.arena.deinit();
+        repo.gpa.destroy(repo.pack_cache);
         if (repo.common) |c| c.close(repo.io, repo.gpa);
         repo.dir.close(repo.io);
         repo.gpa.free(repo.path);
@@ -38,7 +42,10 @@ pub const Repo = struct {
 
     pub fn hasObject(repo: *const Repo, oid: *const Oid) bool {
         var buf: [80]u8 = undefined;
-        repo.commonDir().access(repo.io, repo.objectPath(oid, &buf), .{}) catch return false;
+        repo.commonDir().access(repo.io, repo.objectPath(oid, &buf), .{}) catch {
+            const obj = packed_store.read(repo, oid) catch return false;
+            obj.deinit(repo.gpa);
+        };
         return true;
     }
 
@@ -101,14 +108,19 @@ pub const Repo = struct {
 
     /// Type and size only, inflating just the header (git's `cat-file -t/-s`).
     pub fn readHeader(repo: *const Repo, oid: *const Oid) ReadError!object.Header {
-        const z = try repo.readCompressed(oid);
+        const z = repo.readCompressed(oid) catch |e| {
+            if (e != error.MissingObject) return e;
+            const obj = try packed_store.read(repo, oid);
+            defer obj.deinit(repo.gpa);
+            return .{ .kind = obj.kind, .size = obj.data.len };
+        };
         defer repo.gpa.free(z);
         return object.inflateHeader(repo.gpa, z);
     }
 
     /// Reads, inflates and checks the content against the object's name. Caller owns `data`.
     pub fn readObject(repo: *const Repo, oid: *const Oid) ReadError!object.Object {
-        const z = try repo.readCompressed(oid);
+        const z = repo.readCompressed(oid) catch |e| return if (e == error.MissingObject) packed_store.read(repo, oid) else e;
         defer repo.gpa.free(z);
         const obj = try object.inflate(repo.gpa, z);
         if (!object.hash(repo.algo, obj.kind, obj.data).eql(oid.*)) {
@@ -121,7 +133,7 @@ pub const Repo = struct {
     pub const ResolveError = error{ NotFound, Ambiguous, OutOfMemory };
 
     /// Full hex names resolve without checking existence, as in git; shorter
-    /// prefixes of 4+ digits must match exactly one loose object. Hex case is ignored.
+    /// prefixes of 4+ digits must match exactly one distinct object. Hex case is ignored.
     pub fn resolve(repo: *const Repo, raw_name: []const u8) ResolveError!Oid {
         if (raw_name.len < 4 or raw_name.len > repo.algo.hexLen()) return error.NotFound;
         var name_buf: [64]u8 = undefined;
@@ -129,12 +141,13 @@ pub const Repo = struct {
         if (Oid.parseHex(repo.algo, name)) |oid| return oid else |_| {}
         for (name) |c| if (!object.isLowerHex(c)) return error.NotFound;
 
+        var found: ?Oid = null;
+        _ = packed_store.lookup(repo, null, name, &found) catch |e| return if (e == error.Ambiguous) error.Ambiguous else error.OutOfMemory;
         var sub_buf: [16]u8 = undefined;
         const sub = std.fmt.bufPrint(&sub_buf, "objects/{s}", .{name[0..2]}) catch unreachable;
-        var dir = repo.commonDir().openDir(repo.io, sub, .{ .iterate = true }) catch return error.NotFound;
+        var dir = repo.commonDir().openDir(repo.io, sub, .{ .iterate = true }) catch return found orelse error.NotFound;
         defer dir.close(repo.io);
 
-        var found: ?Oid = null;
         var it = dir.iterate();
         while (it.next(repo.io) catch return error.NotFound) |entry| {
             if (entry.kind != .file) continue;
@@ -144,7 +157,7 @@ pub const Repo = struct {
             @memcpy(full[0..2], name[0..2]);
             @memcpy(full[2..][0..entry.name.len], entry.name);
             const oid = Oid.parseHex(repo.algo, full[0..repo.algo.hexLen()]) catch continue;
-            if (found != null) return error.Ambiguous;
+            if (found) |old| if (!old.eql(oid)) return error.Ambiguous;
             found = oid;
         }
         return found orelse error.NotFound;
@@ -186,7 +199,9 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     if (!hasStore(io, shared)) return error.NotARepository;
 
     const algo = try readFormat(io, gpa, shared, failure);
-    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
+    const cache = try gpa.create(packed_store.Cache);
+    cache.* = .{};
+    return .{ .pack_cache = cache, .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
 }
 
 pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {

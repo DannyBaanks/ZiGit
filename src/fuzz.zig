@@ -231,6 +231,14 @@ pub fn run(gpa: Allocator, seed: u64, iterations: u64) !Stats {
                 for (raw) |*b| b.* = "tree parent author committer object type tag tagger <>@ +-0123456789abcdef\n\x00 "[b.* % 74];
             }
             checkPayload(algo, rand.enumValue(object.Kind), raw);
+            const a = arena.allocator();
+            const delta = @import("delta.zig");
+            const pack = @import("pack.zig");
+            _ = delta.apply(a, input, raw, 65536) catch {};
+            // Preserve the pack trailer so mutations reach the entry and zlib parsers.
+            const body = try std.mem.concat(a, u8, &.{ "PACK\x00\x00\x00\x02\x00\x00\x00\x01", if (raw.len > 0) raw[0..1] else "0", input });
+            const bytes = try std.mem.concat(a, u8, &.{ body, pack.checksum(algo, body).bytes() });
+            _ = pack.decode(a, algo, bytes) catch {};
         }
     }
     return stats;
