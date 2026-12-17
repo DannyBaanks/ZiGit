@@ -11,20 +11,20 @@ const Oid = object.Oid;
 
 pub const version = "0.0.1";
 
-const Ctx = struct {
+pub const Ctx = struct {
     io: Io,
     gpa: Allocator,
     env: *const std.process.Environ.Map,
     out: *Io.Writer,
     err: *Io.Writer,
 
-    fn exit(ctx: *Ctx, code: u8) noreturn {
+    pub fn exit(ctx: *Ctx, code: u8) noreturn {
         ctx.out.flush() catch {};
         ctx.err.flush() catch {};
         std.process.exit(code);
     }
 
-    fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
+    pub fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
         ctx.out.flush() catch {};
         ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
         ctx.exit(128);
@@ -36,7 +36,7 @@ const Ctx = struct {
         ctx.exit(129);
     }
 
-    fn openRepo(ctx: *Ctx) Repo {
+    pub fn openRepo(ctx: *Ctx) Repo {
         var failure: repo_mod.OpenFailure = .{};
         return repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch |err| switch (err) {
             error.NotARepository => ctx.die("not a git repository (or any of the parent directories): .git", .{}),
@@ -78,6 +78,8 @@ pub fn main(init: std.process.Init) !void {
         cmdMktree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit-tree")) {
         cmdCommitTree(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "update-index") or std.mem.eql(u8, cmd, "ls-files")) {
+        @import("cmd_index.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {
