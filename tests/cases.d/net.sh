@@ -54,3 +54,33 @@ git init -qb main --bare sink &&
 git -C sink config daemon.receivepack true &&
 python3 "$HERE/net_wire.py" daemon-push | $G daemon --inetd --base-path="$PWD" --export-all >result &&
 git -C sink show-ref && git -C sink fsck --strict && rm -rf sink'
+net_cgi='export GIT_HTTP_EXPORT_ALL=1 GIT_PROJECT_ROOT="$PWD" REQUEST_METHOD=POST'
+t net.cgi-v2 exact "$net_setup && $net_cgi"' &&
+export PATH_INFO=/source/git-upload-pack CONTENT_TYPE=application/x-git-upload-pack-request HTTP_GIT_PROTOCOL=version=2 &&
+python3 "$HERE/net_wire.py" refs | $G http-backend'
+for coding in identity gzip; do
+    t net.cgi-$coding exact "$net_setup && $net_cgi"' &&
+    git init -q --bare -b main sink && git -C sink config http.receivepack true &&
+    export PATH_INFO=/sink/git-receive-pack CONTENT_TYPE=application/x-git-receive-pack-request HTTP_CONTENT_ENCODING='"$coding"' &&
+    python3 "$HERE/net_wire.py" push >request &&
+    if test "$HTTP_CONTENT_ENCODING" = gzip; then gzip -c request >compressed && mv compressed request; fi &&
+    export CONTENT_LENGTH=$(wc -c <request) && echo ignored >>request &&
+    $G http-backend <request && git -C sink show-ref && git -C sink fsck --strict && rm -rf sink'
+done
+t net.cgi-disabled exit "$net_setup && $net_cgi"' &&
+REQUEST_METHOD=GET PATH_INFO=/source/info/refs QUERY_STRING=service=git-receive-pack $G http-backend 2>/dev/null'
+t net.cgi-adv exact "$net_setup && $net_cgi"' &&
+REQUEST_METHOD=GET PATH_INFO=/source/info/refs QUERY_STRING=service=git-upload-pack $G http-backend >result &&
+head -c 206 result'
+if python3 "$HERE/net_loopback.py" port >/dev/null; then
+    for mode in git http redirect; do
+        for v in 0 2; do
+            for peers in 'git $G' '$G git' '$G $G'; do
+                t "net.$mode-$v-${peers// /-}" exact "$net_setup"' &&
+                python3 "$HERE/net_loopback.py" '"$mode $peers $v"' && rm -rf sink copy'
+            done
+        done
+    done
+else
+    echo "net: loopback sockets unavailable, skipping TCP interoperability checks"
+fi

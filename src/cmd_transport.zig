@@ -448,6 +448,7 @@ const Remote = struct {
         try pkt.write(self.w, "symrefs\n");
         if (unborn) try pkt.write(self.w, "unborn\n");
         try flush(self.w);
+        if (self.conn.http) |session| try session.post();
         while (try self.in.next()) |line| {
             var fields = std.mem.tokenizeScalar(u8, line, ' ');
             const id = fields.next() orelse return error.InvalidOid;

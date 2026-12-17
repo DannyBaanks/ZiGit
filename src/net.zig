@@ -23,6 +23,11 @@ pub const Endpoint = struct {
         const uri = starts(url[colon..], "://");
         const scheme = if (uri) url[0..colon] else "ssh";
         if (eq(scheme, "file")) return .{ .path = url };
+        if (eq(scheme, "http") or eq(scheme, "https")) {
+            if (std.mem.indexOfAny(u8, url, "\r\n") != null) return error.BadPath;
+            _ = try std.Uri.parse(url);
+            return .{ .scheme = scheme, .path = url };
+        }
         if (!eq(scheme, "git") and !eq(scheme, "ssh") and !eq(scheme, "git+ssh") and !eq(scheme, "ssh+git")) return error.UnsupportedTransport;
         const rest = if (uri) std.Uri.percentDecodeInPlace(try c.gpa.dupe(u8, url[colon + 3 ..])) else url;
         if (std.mem.indexOfScalar(u8, rest, 0) != null) return error.BadPath;
@@ -133,6 +138,7 @@ fn ssh(c: *Ctx, cfg: *const Config, ep: Endpoint, service: Str, env: *Env, proto
 pub const Connection = struct {
     c: *Ctx,
     child: std.process.Child = undefined,
+    http: ?*@import("net_http.zig").Session = null,
     socket: ?std.Io.net.Stream = null,
     r: *std.Io.Reader,
     w: *std.Io.Writer,
@@ -140,6 +146,10 @@ pub const Connection = struct {
     pub fn open(c: *Ctx, cfg: *const Config, ep: Endpoint, program: ?Str, push: bool, family: ?Str, verbose: bool) !Connection {
         const a = c.gpa;
         const service: Str = if (push) "receive-pack" else "upload-pack";
+        if (eq(ep.scheme, "http") or eq(ep.scheme, "https")) {
+            const session = try @import("net_http.zig").Session.open(c, cfg, ep.path, fmt(c, "git-{s}", .{service}), version(c, cfg, push));
+            return .{ .c = c, .http = session, .r = &session.response, .w = &session.request.writer };
+        }
         if (eq(ep.scheme, "git")) {
             if (std.mem.indexOfAny(u8, ep.path, "\n\r") != null) c.die("newline is forbidden in git:// repositories", .{});
             const proto = version(c, cfg, push);
@@ -171,17 +181,19 @@ pub const Connection = struct {
         return .{ .c = c, .child = child, .r = &reader.interface, .w = &writer.interface };
     }
     pub fn close(self: *Connection) void {
+        if (self.http) |session| return session.client.deinit();
         if (self.socket) |socket| return socket.close(self.c.io);
         self.child.kill(self.c.io);
     }
     pub fn closeInput(self: *Connection) !void {
         try self.w.flush();
+        if (self.http) |session| return session.post();
         if (self.socket) |socket| return socket.shutdown(self.c.io, .send);
         self.child.stdin.?.close(self.c.io);
         self.child.stdin = null;
     }
     pub fn finish(self: *Connection) !void {
-        if (self.socket != null) return self.w.flush();
+        if (self.socket != null or self.http != null) return self.w.flush();
         if (self.child.stdin != null) try self.closeInput();
         const term = try self.child.wait(self.c.io);
         if (term != .exited or term.exited != 0) return error.RemoteFailure;
