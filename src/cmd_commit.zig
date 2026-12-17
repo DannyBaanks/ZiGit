@@ -311,19 +311,13 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         for (paths.items) |p| try staging.processPath(&s, .{ .remove = true }, p);
     }
     const hooks = @import("sign_hooks.zig");
-    const author = try ident.resolve(ctx, &cfg, "AUTHOR", author_override, o.date orelse if (o.amend) prev.?.author.date else null);
-    const interactive = o.messages.items.len == 0 and o.file == null and !o.no_edit;
-    var hook_opts = hooks.Options{ .index = lp, .author = author.ident, .no_edit = !interactive };
     const pre = o.verify and try hooks.exists(&s, "pre-commit");
-    if (pre) {
-        _ = try staging.writeTree(&s, &.{});
-        try lock.file.writeStreamingAll(ctx.io, try s.idx.encode(a, r.algo));
-        if (try hooks.run(&s, "pre-commit", &.{}, hook_opts) != 0) return 1;
-        s.idx = try index.Index.decode(a, r.algo, try cwd().readFileAlloc(ctx.io, lp, a, .unlimited), ctx.err);
-    }
-    const tree = try staging.writeTree(&s, &.{});
-    // For -a, stage the bytes now and defer the index rename until HEAD succeeds.
-    if (!pre and (s.dirty or bytes == null)) {
+    const can_abort = pre or try hooks.exists(&s, "prepare-commit-msg") or (o.verify and try hooks.exists(&s, "commit-msg"));
+    var tree = try staging.writeTree(&s, &.{});
+    // An ordinary commit refreshes the real index before checking identity
+    // and message errors. Hooks and -a need a rollback-capable private index.
+    const pending = can_abort or (o.all and (s.dirty or bytes == null));
+    if (pending or s.dirty or bytes == null) {
         // A fresh index timestamp would make a formerly racy entry appear
         // clean to Git. Mark a same-size unstaged change for rechecking.
         if (!o.all and bytes != null) {
@@ -339,9 +333,16 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
             }
         }
         const encoded = try s.idx.encode(a, r.algo);
-        try lock.file.writeStreamingAll(ctx.io, encoded);
+        if (pending) try lock.file.writeStreamingAll(ctx.io, encoded) else try lock.commit(ctx.io, encoded);
     }
-    if (!pre and !s.dirty and bytes != null) hook_opts.index = path;
+    const author = try ident.resolve(ctx, &cfg, "AUTHOR", author_override, o.date orelse if (o.amend) prev.?.author.date else null);
+    const interactive = o.messages.items.len == 0 and o.file == null and !o.no_edit;
+    const hook_opts = hooks.Options{ .index = if (pending) lp else path, .author = author.ident, .no_edit = !interactive };
+    if (pre) {
+        if (try hooks.run(&s, "pre-commit", &.{}, hook_opts) != 0) return 1;
+        s.idx = try index.Index.decode(a, r.algo, try cwd().readFileAlloc(ctx.io, lp, a, .unlimited), ctx.err);
+        tree = try staging.writeTree(&s, &.{});
+    }
     const signing = if (o.sign) try ident.resolve(ctx, &cfg, "COMMITTER", null, null) else null;
     const raw = try o.message(ctx, if (o.amend) prev.?.message else "");
     const prepared = try cleanup(a, raw, if (mode == .verbatim) .verbatim else .whitespace, cc);
@@ -385,7 +386,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         return error.Reported;
     };
     try tx.commit();
-    if (pre or s.dirty or bytes == null) try lock.commit(ctx.io, "");
+    if (pending) try lock.commit(ctx.io, "");
     try @import("merge2.zig").afterCommit(&s, other != null);
     _ = try hooks.run(&s, "post-commit", &.{}, .{ .index = path, .author = author.ident, .no_edit = !interactive });
     if (o.amend and o.rewrite) {
