@@ -23,6 +23,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     if (!eq(cmd, "upload-pack") and !eq(cmd, "receive-pack")) {
         client(c, cmd, args) catch |e| switch (e) {
             error.Rejected => c.exit(1),
+            error.Reported => c.exit(128),
             error.NoMatch => c.exit(2),
             error.RemoteError => c.exit(128),
             else => c.die("{s}: {t}", .{ cmd, e }),
@@ -312,6 +313,10 @@ const Options = struct {
     atomic: bool = false,
     single: bool = false,
     all: bool = false,
+    fetch_recurse: ?Str = null,
+    push_recurse: ?Str = null,
+    no_fetch_head: bool = false,
+    recurse: std.ArrayList(Str) = .empty,
     positional: std.ArrayList(Str) = .empty,
     fn parse(c: *Ctx, cmd: Str, args: Args) !Options {
         var opt: Options = .{};
@@ -337,6 +342,25 @@ const Options = struct {
                 continue;
             }
             const key_name = std.mem.sliceTo(arg, '=');
+            if (eq(cmd, "push") and (eq(key_name, "--recurse-submodules") or eq(arg, "--no-recurse-submodules"))) {
+                opt.push_recurse = if (eq(arg, "--no-recurse-submodules")) "no" else if (arg.len > key_name.len) arg[key_name.len + 1 ..] else "on-demand";
+                continue;
+            }
+            if (eq(cmd, "fetch")) {
+                if (eq(key_name, "--recurse-submodules") or eq(arg, "--no-recurse-submodules")) {
+                    opt.fetch_recurse = if (eq(arg, "--no-recurse-submodules")) "false" else if (arg.len > key_name.len) arg[key_name.len + 1 ..] else "true";
+                    if (!eq(opt.fetch_recurse.?, "on-demand") and @import("config.zig").boolWord(opt.fetch_recurse.?) == null) return error.UnsupportedOption;
+                    continue;
+                }
+                if (eq(arg, "--no-write-fetch-head")) {
+                    opt.no_fetch_head = true;
+                    continue;
+                }
+            }
+            if (eq(cmd, "clone") and (eq(key_name, "--recurse-submodules") or eq(key_name, "--recursive"))) {
+                try opt.recurse.append(c.gpa, if (arg.len > key_name.len) arg[key_name.len + 1 ..] else ".");
+                continue;
+            }
             const allowed: Str = if (eq(cmd, "push")) "-f --force -d --delete --tags --all --atomic --receive-pack --exec" else if (eq(cmd, "clone")) "--bare -n --no-checkout --no-tags --single-branch -b --branch -u --upload-pack" else if (eq(cmd, "fetch")) "-f --force -p --prune -t --tags --no-tags --atomic --upload-pack" else "-h --heads -t --tags --symref --refs --exit-code --get-url --upload-pack";
             if (!has(allowed, key_name) and !eq(arg, "-q") and !eq(arg, "--quiet")) return error.UnsupportedOption;
             const pairs = [_]struct { Str, Str, *bool }{
@@ -649,7 +673,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     const ep = try net.Endpoint.parse(c, url);
     const local = eq(ep.scheme, "file");
     const file = if (local) try localPath(c, ep.path) else ep.path;
-    const source = if (!local or starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
+    const source = if (!local or starts(url, "file://")) url else if (eq(file, ".")) fmt(c, "{s}/.", .{original}) else try fs_path.resolve(a, &.{ original, file });
     const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));
     const stem = if (remote.bundle != null and std.mem.endsWith(u8, base, ".bundle")) base[0 .. base.len - 7] else if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
     const dest = if (rest.len != 0) rest[0] else if (opt.bare) fmt(c, "{s}.git", .{stem}) else stem;
@@ -746,6 +770,13 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         try @import("cmd_checkout.zig").execute(&state, "read-tree", &.{ "--reset", "-u", "HEAD" }, root);
     }
     if (local and !opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
+    if (!opt.bare and !opt.no_checkout and opt.recurse.items.len > 0) {
+        made = false;
+        @import("cmd_sub.zig").afterClone(c, &repo, root, opt.recurse.items, opt.quiet) catch |e| switch (e) {
+            error.Reported, error.Refused => return error.Rejected,
+            else => return e,
+        };
+    }
 }
 const RefSpec = struct {
     src: Str,
@@ -856,8 +887,10 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
             changed = true;
         }
     }
-    try t.installDecoded(c, r, p, updates.items, wants.items[0..primary], false, "fetch", output.written());
+    try t.installDecoded(c, r, p, updates.items, wants.items[0..primary], false, "fetch", if (opt.no_fetch_head) null else output.written());
     if (!opt.quiet and (changed or args.len > 0 or configured == null)) try c.err.print("From {s}\n", .{clean});
+    if (!opt.quiet) try @import("sub_recurse.zig").tracking(c, r, updates.items);
+    try @import("sub_recurse.zig").fetch(c, r, updates.items, opt.fetch_recurse, opt.quiet, opt.no_fetch_head);
 }
 const Change = struct { src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
 fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {
@@ -941,6 +974,20 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         };
     }
     for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
+    const push_cfg = try @import("cmd_config.zig").read(c, r);
+    if (opt.push_recurse orelse push_cfg.get("push", "recursesubmodules")) |mode| {
+        const name = if (tracking != null and opt.positional.items.len > 0) opt.positional.items[0] else null;
+        @import("sub_push.zig").check(c, r, mode, name, args, wants.items, haves.items) catch |err| switch (err) {
+            error.Reported => {
+                try flush(w);
+                try remote.finish();
+                // Git's local receiver reports EOF when the sender aborts.
+                try c.err.writeAll("fatal: the remote end hung up unexpectedly\n");
+                return error.Reported;
+            },
+            else => return err,
+        };
+    }
     const ofs = has(remote.caps, "ofs-delta");
     const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
     for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));

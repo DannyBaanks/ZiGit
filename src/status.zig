@@ -7,6 +7,7 @@ const State = ci.State;
 const index = @import("index.zig");
 const ignore = @import("ignore.zig");
 const refs = @import("refs.zig");
+const sm = @import("sub_diff.zig");
 const wt = @import("worktree.zig");
 const Oid = @import("object.zig").Oid;
 const Str = []const u8;
@@ -24,6 +25,7 @@ pub const Options = struct {
     ignored: @FieldType(wt.Scan, "ignored") = .no,
     stash: bool = false,
     counts: bool = true,
+    ignore_sub: ?sm.Ignore = null,
 
     fn mode(s: *State, v: Str) !Untracked {
         return std.meta.stringToEnum(Untracked, v) orelse return s.fatal("Invalid untracked files mode '{s}'", .{v});
@@ -62,7 +64,10 @@ pub const Options = struct {
                 o.stash = eq(arg, "--show-stash");
             } else if (eq(arg, "--ahead-behind") or eq(arg, "--no-ahead-behind")) {
                 o.counts = eq(arg, "--ahead-behind");
-            } else if (eq(arg, "--no-renames") or eq(arg, "--no-column") or eq(arg, "--ignore-submodules")) {
+            } else if (eq(arg, "--no-renames") or eq(arg, "--no-column")) {
+                continue;
+            } else if (eq(arg, "--ignore-submodules") or starts(arg, "--ignore-submodules=")) {
+                o.ignore_sub = if (arg.len == 19) .all else std.meta.stringToEnum(sm.Ignore, arg[20..]) orelse return s.usage("status");
                 continue;
             } else {
                 for (arg[1..], 1..) |c, i| switch (c) {
@@ -117,6 +122,7 @@ const Change = struct {
     // [base,ours,theirs,worktree].
     modes: [4]u32 = @splat(0),
     ids: [3]Oid,
+    sub: sm.Dirty = .{},
 };
 
 fn diff(a: u32, b: u32) u8 {
@@ -181,8 +187,13 @@ const Status = struct {
                         c.modes[3] = st.mode;
                         if (e.stat.mode == 0o160000 and st.mode == 0o040000) {
                             c.modes[3] = 0o160000;
-                            if (try @import("scale_gitlink.zig").head(s, e.path)) |id| {
-                                if (!id.eql(e.oid)) c.y = 'M';
+                            const ignore_sub = try sm.mode(s, e.path, self.o.ignore_sub, .none);
+                            if (ignore_sub != .all) {
+                                if (try @import("scale_gitlink.zig").head(s, e.path)) |id| {
+                                    c.sub = try sm.inspect(s, e.path, ignore_sub, self.o.untracked == .no);
+                                    c.sub.changed = !id.eql(e.oid);
+                                    if (c.sub.changed or c.sub.dirty()) c.y = 'M';
+                                }
                             }
                         } else if (e.stat.mode == 0o160000) {
                             c.y = 'T';
@@ -207,6 +218,7 @@ const Status = struct {
                     }
                 }
             }
+            if (self.o.ignore_sub == .all and mem.indexOfScalar(u32, &c.modes, 0o160000) != null) continue;
             if (c.x != '.' or c.y != '.') try self.changes.append(s.ctx.gpa, c);
         }
     }
@@ -241,7 +253,8 @@ const Status = struct {
     fn record(self: *Status, c: *const Change) !void {
         const w = self.s.ctx.out;
         if (self.o.format == .v2) {
-            const sub: Str = if (mem.indexOfScalar(u32, &c.modes, 0o160000) == null) "N..." else if (c.y == 'M') "SC.." else "S...";
+            const code = c.sub.code();
+            const sub: Str = if (mem.indexOfScalar(u32, &c.modes, 0o160000) == null) "N..." else &code;
             try w.print("{c} {c}{c} {s} ", .{ @as(u8, if (c.mask == 0) '1' else 'u'), c.x, c.y, sub });
             const n: usize = if (c.mask == 0) 2 else 3;
             for (c.modes[0..n]) |mode| try w.print("{o:0>6} ", .{mode});
@@ -250,7 +263,8 @@ const Status = struct {
             for (c.ids[0..n]) |id| try w.print("{s} ", .{id.hex(&buf)});
         } else {
             try w.writeByte(if (c.x == '.') ' ' else c.x);
-            try w.writeByte(if (c.y == '.') ' ' else c.y);
+            const y: u8 = if (self.o.format == .short and !c.sub.changed and c.sub.dirty()) (if (c.sub.modified) @as(u8, 'm') else '?') else c.y;
+            try w.writeByte(if (y == '.') ' ' else y);
             try w.writeByte(' ');
         }
         try self.name(c.path);
@@ -326,6 +340,7 @@ const Status = struct {
         const unstage = if (unborn) "  (use \"git rm --cached <file>...\" to unstage)\n" else "  (use \"git restore --staged <file>...\" to unstage)\n";
         var staged = false;
         var unstaged = false;
+        var dirty_sub = false;
         var unmerged = false;
         var deleted = false;
         var need_rm = false;
@@ -338,6 +353,7 @@ const Status = struct {
                 if (c.mask == 1 or c.mask == 3 or c.mask == 5) need_rm = true;
             } else {
                 staged = staged or c.x != '.';
+                dirty_sub = dirty_sub or c.sub.dirty();
                 unstaged = unstaged or c.y != '.';
                 deleted = deleted or c.y == 'D';
             }
@@ -376,10 +392,12 @@ const Status = struct {
             if (self.hints) {
                 try w.print("  (use \"git {s} <file>...\" to update what will be committed)\n", .{if (deleted) "add/rm" else "add"});
                 try w.writeAll("  (use \"git restore <file>...\" to discard changes in working directory)\n");
+                if (dirty_sub) try w.writeAll("  (commit or discard the untracked or modified content in submodules)\n");
             }
-            for (self.changes.items) |c| if (c.mask == 0 and c.y != '.') try self.describe(c.y, c.path);
+            for (self.changes.items) |c| if (c.mask == 0 and c.y != '.') try self.describe(c.y, try mem.concat(self.s.ctx.gpa, u8, &.{ c.path, try c.sub.suffix(self.s) }));
             try w.writeByte('\n');
         }
+        if (self.o.ignore_sub != .all) try sm.summaries(self.s);
         if (scan.files.items.len > 0) {
             try w.writeAll("Untracked files:\n");
             if (self.hints) try w.writeAll("  (use \"git add <file>...\" to include in what will be committed)\n");

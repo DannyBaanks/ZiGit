@@ -17,7 +17,7 @@ skips=$(awk '
     # "tNNNN.M?" marks a skip that depends on the host (a test prerequisite
     # such as AUTOIDENT): accepted when it happens, not forced, not required.
     { key = $1; optional = sub(/\?$/, "", key) }
-    key !~ /^(t030[012]|t556[02]|t5570|t570[02]|t581[0-3]|t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t3206|t4200|t6010|t640[023]|t760[0235]|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
+    key !~ /^(t74(0[01367]|1[1234679])|t7506|t4027|t5526|t030[012]|t556[02]|t5570|t570[02]|t581[0-3]|t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t3206|t4200|t6010|t640[023]|t760[0235]|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -45,6 +45,7 @@ cli_target () {
         t1091*:sparse-checkout|t1091*:worktree|t781[02]*:grep|t7001*:mv|t7300*:clean|t240*:worktree|t2404*:config|t2407*:branch) return 0 ;;
         t030*:credential|t030*:credential-store|t030*:credential-cache|t556*:http-backend) return 0 ;;
         t5570*:daemon|t57*:daemon|t581*:daemon|t557*:clone|t557*:fetch|t557*:push|t557*:ls-remote|t57*:clone|t57*:fetch|t57*:push|t57*:ls-remote|t581*:clone|t581*:fetch|t581*:push|t581*:ls-remote) return 0 ;;
+        t74*:submodule|t74*:submodule--helper|t7414*:add|t74*:clone|t7506*:status|t7506*:diff|t4027*:diff|t4027*:diff-files|t4027*:diff-index|t5526*:fetch) return 0 ;;
         t5318*:commit-graph) return 0 ;;
         t0007*:var) return 0 ;;
         t6050*:replace|t6050*:cat-file|t6050*:show) return 0 ;;
@@ -71,7 +72,7 @@ case "$SUITE" in
         }
         if hist_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
-    t030[012]-*|t556[02]-*|t5570-*|t570[02]-*|t581[0-3]-*|t5318-*|t0007-*|t6050-*|t9300-*|t9350-*|t500[0-4]-*|t5607-*|t6020-*|t1091-*|t781[02]-*|t7001-*|t7300-*|t240[0-7]-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
+    t74*-*|t7506-*|t4027-*|t5526-*|t030[012]-*|t556[02]-*|t5570-*|t570[02]-*|t581[0-3]-*|t5318-*|t0007-*|t6050-*|t9300-*|t9350-*|t500[0-4]-*|t5607-*|t6020-*|t1091-*|t781[02]-*|t7001-*|t7300-*|t240[0-7]-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
         if cli_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
 esac
@@ -210,7 +211,18 @@ case "$1" in
     *) exec "$BUILT_GIT" "$@" ;;
 esac
 WRAPPER
-chmod +x bin/git
+# Git exposes config lookup and the active predicate only through test-tool.
+cat >bin/test-tool <<'WRAPPER'
+#!/bin/sh
+case "$SUITE:$1" in
+    t741[13]*:-C) if test "$3" = submodule; then exec "$ZIGIT" -C "$2" submodule--helper "$4" "$5"; fi ;;
+    t7411*:submodule-config) shift; exec "$ZIGIT" submodule--helper config-lookup "$@" ;;
+    t7411*:submodule-nested-repo-config) exec "$ZIGIT" -C "$2" submodule--helper config-list "$3" ;;
+    t7411*:submodule) shift; exec "$ZIGIT" submodule--helper "$@" ;;
+esac
+exec "${BUILT_GIT%/*}/t/helper/test-tool" "$@"
+WRAPPER
+chmod +x bin/git bin/test-tool
 
 # v2.43.0 expands $GIT_TEST_INSTALLED/git unquoted for --exec-path.
 bindir=$tmp/bin
@@ -221,6 +233,7 @@ fi
 status=0
 for script in t0300-credentials t0301-credential-cache t0302-credential-store t5560-http-backend-noserver t5562-http-backend-content-length \
               t5570-git-daemon t5700-protocol-v1 t5702-protocol-v2 t5810-proto-disable-local t5811-proto-disable-git t5812-proto-disable-http t5813-proto-disable-ssh \
+              t7400-submodule-basic t7401-submodule-summary t7403-submodule-sync t7406-submodule-update t7407-submodule-foreach t7411-submodule-config t7412-submodule-absorbgitdirs t7413-submodule-is-active t7414-submodule-mistakes t7416-submodule-dash-url t7417-submodule-path-url t7419-submodule-set-branch t7506-status-submodule t4027-diff-submodule t5526-fetch-submodules \
               t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-ascii t7001-mv t7300-clean t2400-worktree-add t2401-worktree-prune t2402-worktree-list t2403-worktree-move t2404-worktree-config t2405-worktree-submodule t2406-worktree-repair t2407-worktree-heads \
               t7513-interpret-trailers t4150-am t4151-am-abort t4152-am-subjects t0030-stripspace t5100-mailinfo t4204-patch-id t4014-format-patch t4100-apply-stat t4101-apply-nonl t4102-apply-rename t4103-apply-binary t4104-apply-boundary \
               t4105-apply-fuzz t4106-apply-stdin t4107-apply-ignore-whitespace t4108-apply-threeway t4109-apply-multifrag \

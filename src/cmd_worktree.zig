@@ -52,6 +52,7 @@ const Options = struct {
     cached: bool = false,
     recursive: bool = false,
     ignore_unmatch: bool = false,
+    warn_embedded: bool = true,
 
     fn parse(s: *State, cmd: Str, args: Args) !Options {
         var o: Options = .{ .ignore_errors = ci.enabled(s.cfg.get("add", "ignoreerrors") orelse s.cfg.get("add", "ignore-errors"), false) };
@@ -85,6 +86,8 @@ const Options = struct {
                     o.dry = true;
                 } else if (!check and eq(arg, "--force")) {
                     o.force = true;
+                } else if (adding and eq(arg, "--no-warn-embedded-repo")) {
+                    o.warn_embedded = false;
                 } else if (adding and eq(arg, "--refresh")) {
                     o.refresh = true;
                 } else if (adding and eq(arg, "--ignore-missing")) {
@@ -198,6 +201,14 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
         const path = try normalize(&s, arg, removing);
         p.* = mem.trimEnd(u8, path, "/");
         if (removing and path.len != p.len and !try wt.trackedBelow(&s, p.*)) p.* = path;
+    }
+    if (eq(cmd, "rm") and paths.len == 1) {
+        if (s.idx.find(mem.trimEnd(u8, paths[0], "/"))) |entry| {
+            if (entry.stat.mode == 0o160000 and entry.flags & index.skip == 0) {
+                try @import("sub_files.zig").remove(&s, &lock.?, entry.*, o.force, o.dry, o.quiet, o.cached);
+                return s.code;
+            }
+        }
     }
     if (status) |opts| try opts.run(&s, paths, stamp) else if (eq(cmd, "rm")) try remove(&s, o, paths, stamp) else try add(&s, o, paths, stamp);
     if (s.dirty and !o.dry and lock != null) {
@@ -408,7 +419,7 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
     }
     for (scan.files.items) |path| {
         const st = try s.stat(path, null) orelse continue;
-        if (st.mode != 0o040000) try stage(s, o, path, st, null, stamp);
+        if (st.mode != 0o040000) try stage(s, o, path, st, null, stamp) else try @import("sub_store.zig").embedded(s, path, o.warn_embedded, o.dry, o.verbose);
     }
     if (o.chmod) |plus| {
         for (s.idx.entries.items) |*e| {

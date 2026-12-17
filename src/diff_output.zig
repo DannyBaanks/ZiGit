@@ -1,6 +1,7 @@
 //! Format a queue of changes. A working file has a computed blob id for
 //! patches but an unknown id in raw records.
 const std = @import("std");
+const sm = @import("sub_diff.zig");
 const obj = @import("object.zig");
 const refs = @import("refs.zig");
 const diff = @import("diff.zig");
@@ -17,6 +18,7 @@ pub const File = struct {
     data: ?Bytes = null,
     working: bool = false,
     stdin: bool = false,
+    sub: sm.Dirty = .{},
 
     pub fn missing(path: Bytes, algo: obj.Algo) File {
         return .{ .path = path, .mode = 0, .oid = .{ .algo = algo }, .data = "" };
@@ -30,7 +32,7 @@ pub const File = struct {
         if (f.data) |data| return data;
         if (f.mode == 0o160000) {
             var buf: [64]u8 = undefined;
-            f.data = try std.fmt.allocPrint(r.?.gpa, "Subproject commit {s}\n", .{f.oid.hex(&buf)});
+            f.data = try std.fmt.allocPrint(r.?.gpa, "Subproject commit {s}{s}\n", .{ f.oid.hex(&buf), if (f.sub.dirty()) @as(Bytes, "-dirty") else "" });
         } else {
             const blob = try r.?.readObject(&f.oid);
             if (blob.kind != .blob) return error.ExpectedBlob;
@@ -63,7 +65,7 @@ pub const Change = struct {
         return if (c.old.mode == 0) c.new.path else c.old.path;
     }
     pub fn same(c: Change) bool {
-        return c.move == .none and c.old.mode == c.new.mode and c.old.oid.eql(c.new.oid);
+        return !c.new.sub.dirty() and !c.old.sub.dirty() and c.move == .none and c.old.mode == c.new.mode and c.old.oid.eql(c.new.oid);
     }
 };
 
@@ -97,6 +99,8 @@ pub const Output = struct {
     abbrev: usize = 7,
     raw_len: usize = 7,
     ellipsis: bool = false,
+    sub_format: sm.Format = .short,
+    sub_state: ?*@import("cmd_index.zig").State = null,
 
     pub fn term(o: Output) u8 {
         return if (o.zero) 0 else '\n';
@@ -152,6 +156,7 @@ pub const Output = struct {
 
     fn patch(o: Output, c: *Change) !void {
         const w = o.w;
+        if (o.sub_format != .short and o.sub_state != null and (c.old.mode == 0o160000 or c.new.mode == 0o160000)) return sm.patch(o.sub_state.?, c.*, o.sub_format);
         const left = try o.label(o.src, if (c.old.mode == 0) c.new.path else c.old.path);
         const right = try o.label(o.dst, if (c.new.mode == 0) c.old.path else c.new.path);
         try w.print("diff --git {s} {s}\n", .{ left, right });
@@ -165,8 +170,8 @@ pub const Output = struct {
         if (c.move != .none) {
             try w.print("similarity index {d}%\n{t} from {s}\n{t} to {s}\n", .{ c.score, c.move, try o.label("", c.old.path), c.move, try o.label("", c.new.path) });
         }
-        if (c.old.oid.eql(c.new.oid)) return;
-        if (!((c.old.stdin and c.new.mode == 0) or (c.new.stdin and c.old.mode == 0))) {
+        if (c.old.oid.eql(c.new.oid) and !c.new.sub.dirty() and !c.old.sub.dirty()) return;
+        if (!c.old.oid.eql(c.new.oid) and !((c.old.stdin and c.new.mode == 0) or (c.new.stdin and c.old.mode == 0))) {
             var l: [64]u8 = undefined;
             var r: [64]u8 = undefined;
             try w.print("index {s}..{s}", .{ o.hex(c.old, false, &l), o.hex(c.new, false, &r) });

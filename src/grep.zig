@@ -54,6 +54,7 @@ const Search = struct {
     gap: bool = false,
     nul: bool = false,
     cached: bool = false,
+    recurse: bool = false,
     untracked: bool = false,
     no_index: bool = false,
     exclude: ?bool = null,
@@ -112,6 +113,10 @@ const Search = struct {
                     i += 1;
                 }
                 break;
+            }
+            if (eq(v, "--recurse-submodules") or eq(v, "--no-recurse-submodules")) {
+                g.recurse = eq(v, "--recurse-submodules");
+                continue;
             }
             if (eq(v, "--cached")) {
                 g.cached = true;
@@ -282,11 +287,16 @@ const Search = struct {
         const c = s.ctx;
         var names: wt.Names = .empty;
         if (rev) |v| s.idx = try @import("cmd_checkout.zig").tree(s, v) else if (!g.no_index) try @import("cmd_wt.zig").loadIndex(s, c.env.get("GIT_INDEX_FILE") orelse fmt(s, "{s}/index", .{s.repo.path}));
+        const store = @import("sub_store.zig");
+        var sources = store.Sources{ .revision = rev != null };
+        defer sources.deinit();
+        if (g.recurse and !g.no_index) try store.expand(s, &sources);
         for (s.idx.entries.items) |e| {
             if (e.stat.mode & 0o170000 != 0o100000 or (g.cached and e.flags & index.intent != 0)) continue;
             if (names.items.len > 0 and eq(names.items[names.items.len - 1], e.path)) continue;
             try names.append(c.gpa, e.path);
         }
+        sources.prepareLookup(s);
         if (g.no_index or g.untracked) {
             try g.walk(&names, "");
             mem.sort(Str, names.items, {}, wt.less);
@@ -300,7 +310,7 @@ const Search = struct {
                 const st = (s.stat(name, entry) catch continue) orelse continue;
                 if (st.mode & 0o170000 != 0o100000) continue;
             }
-            const data = if (blob) (try s.repo.readObject(&entry.?.oid)).data else cwd().readFileAlloc(c.io, try s.workPath(name), std.heap.page_allocator, .unlimited) catch continue;
+            const data = if (blob) try sources.blob(s, entry.?) else cwd().readFileAlloc(c.io, try s.workPath(name), std.heap.page_allocator, .unlimited) catch continue;
             defer if (!blob) std.heap.page_allocator.free(data);
             const relative = if (g.full) name else if (starts(name, s.prefix)) name[s.prefix.len..] else try std.fs.path.relative(c.gpa, s.root, c.env, s.prefix, name);
             g.revision_len = if (rev) |v| v.len + 1 else 0;
@@ -410,6 +420,7 @@ fn execute(c: *Ctx, args: []const Str) !bool {
     var s = if (opened) |*r| try ci.initState(c, r, here) else State{ .ctx = c, .repo = &outside, .root = here, .prefix = "", .cfg = cfg };
     s.cfg = cfg;
     var g = Search{ .s = &s, .matcher = try ignore.Matcher.init(&s) };
+    g.recurse = ci.enabled(cfg.get("submodule", "recurse"), false);
     g.numbers = ci.enabled(cfg.get("grep", "linenumber"), false);
     g.column = ci.enabled(cfg.get("grep", "column"), false);
     const mode = cfg.get("grep", "patterntype") orelse "default";
@@ -423,6 +434,7 @@ fn execute(c: *Ctx, args: []const Str) !bool {
         s.root = here;
         s.prefix = "";
     }
+    if (g.recurse and g.untracked) return s.fatal("--untracked not supported with --recurse-submodules", .{});
     if (g.no_index and g.untracked) return s.fatal("options '--no-index' and '--untracked' cannot be used together", .{});
     if (g.cached and (g.no_index or g.untracked)) return error.InvalidOptions;
     if (g.tokens.items.len == 0) return s.fatal("no pattern given", .{});
