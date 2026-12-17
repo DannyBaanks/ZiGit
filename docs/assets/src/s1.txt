@@ -1,0 +1,18 @@
+$ zigit clone -q ~/src/ZiGit zigit-copy && cd zigit-copy
+
+$ zigit log --oneline -6
+d29a987 docs: F12 en LEDGER (sesión 8) y CAPABILITIES
+8afc399 push: support push.default=matching (t5570.4 sets it)
+d334480 push: honor push.default; simple acts like current on a triangular remote
+46d6551 Merge F12 perf: commit-graph counts, MIDX, maintenance, for-each-repo, pack…
+9142c18 Report F12 measurements, compatibility and gate results and isolate fallbac…
+ddb8872 Merge F12 sub: submodule porcelain, recursion, status/diff, push
+
+$ zigit count-objects -v | head -4
+count: 0
+size: 0
+in-pack: 2326
+packs: 1
+
+$ git fsck --full --strict && echo rc=$?    # git revisa lo que escribió zigit
+rc=0

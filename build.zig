@@ -59,5 +59,5 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| upstream.addArgs(args);
     upstream.has_side_effects = true;
     upstream.stdio = .inherit;
-    b.step("upstream", "Run Git v2.43.0 t1006 and t1007").dependOn(&upstream.step);
+    b.step("upstream", "Run the listed Git v2.43.0 upstream test scripts").dependOn(&upstream.step);
 }

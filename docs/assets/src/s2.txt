@@ -1,0 +1,20 @@
+$ zig build diff
+ok     worktree.read-head-refresh
+ok     worktree.ignore-classes
+ok     worktree.ignore-case
+ok     worktree.add-literal
+ok     worktree.rm-literal
+…
+pass=1557 fail=0 known=4
+
+$ zig build faults
+ok     sub-absorbgitdirs/renameat2:when=2:error=EIO
+ok     sub-absorbgitdirs/renameat:when=1:error=EIO
+…
+faults: pass=433 fail=0
+
+$ python3 tests/fuzz_git.py zig-out/bin/zigit 10000 1
+fuzz_git seed=1 inputs=10000 checks=30000 same=27244 stricter=2756 bugs=0
+
+$ zig build selfhost
+PASS stress 72ee295690e0ab96ecad4e316d6ddacae163490d
