@@ -51,7 +51,7 @@ pub const Credential = struct {
         if (host.len != 0 or !partial) cred.host = try decode(c, host);
         return cred;
     }
-    fn parse(self: *Credential, c: *Ctx, bytes: Str) !void {
+    pub fn parse(self: *Credential, c: *Ctx, bytes: Str) !void {
         var it = std.mem.splitScalar(u8, bytes, '\n');
         while (it.next()) |line| {
             if (line.len == 0) break;
@@ -71,7 +71,7 @@ pub const Credential = struct {
             }
         }
     }
-    fn write(self: Credential, w: *std.Io.Writer) !void {
+    pub fn write(self: Credential, w: *std.Io.Writer) !void {
         inline for (fields) |field| {
             if (@field(self, field)) |value| {
                 if (std.mem.indexOfAny(u8, value, "\x00\n") != null) return error.BadCredential;
@@ -80,7 +80,7 @@ pub const Credential = struct {
         }
         for (self.auth.items) |value| try w.print("wwwauth[]={s}\n", .{value});
     }
-    fn matches(pattern: Credential, other: Credential, config: bool) bool {
+    pub fn matches(pattern: Credential, other: Credential, config: bool) bool {
         inline for (.{ "protocol", "host", "username", "path" }) |field| {
             if (@field(pattern, field)) |p| {
                 const value = @field(other, field) orelse return false;
@@ -142,7 +142,10 @@ pub const Credential = struct {
             if (eq(helper, "store") or starts(helper, "store --file=") or starts(helper, "store --file ")) {
                 const file = if (helper.len == 5) null else std.mem.trim(u8, helper[13..], "\"'");
                 try self.store(c, file, op);
-            } else if (!eq(std.mem.sliceTo(helper, ' '), "cache")) {
+            } else if (eq(std.mem.sliceTo(helper, ' '), "cache")) {
+                const exe = try @import("cli_config.zig").quote(c.gpa, try std.process.executablePathAlloc(c.io, c.gpa));
+                try self.external(c, fmt(c, "!{s} credential-{s}", .{ exe, helper }), op);
+            } else {
                 try self.external(c, helper, op);
             }
             if (get) {

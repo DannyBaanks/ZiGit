@@ -275,7 +275,12 @@ for script in t5319-multi-pack-index t7900-maintenance t0068-for-each-repo t5323
             else
                 exit 1
             fi ;;
-        t0301-*) echo "$script: skipped (credential-cache daemon not implemented)"; continue ;;
+        t0301-*)
+            python3 "$root/tests/net_loopback.py" unix || {
+                [[ $? == 77 ]] || exit 1
+                echo "$script: skipped (Unix socket bind/connect forbidden)"
+                continue
+            } ;;
     esac
     (
         cd "$src/t" || exit 1

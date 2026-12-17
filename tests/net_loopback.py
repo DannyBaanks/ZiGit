@@ -86,6 +86,19 @@ def unused_port():
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "unix":
+        import tempfile
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory(dir=os.path.join(root, ".zig-cache")) as tmp:
+            os.chdir(tmp)
+            try:
+                with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as client:
+                    server.bind("probe")
+                    server.listen()
+                    client.connect("probe")
+            except PermissionError:
+                sys.exit(77)
+        sys.exit(0)
     if sys.argv[1] == "port":
         try:
             print(unused_port())

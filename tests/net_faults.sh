@@ -70,3 +70,27 @@ for operation in daemon http-backend credential-store; do
     [[ $published -ge 5 || ( $operation == credential-store && $published -eq 1 ) ]] || exit 2
 done
 unset PATH_INFO REQUEST_METHOD GIT_HTTP_EXPORT_ALL GIT_PROJECT_ROOT CONTENT_TYPE
+
+# Start before tracing to isolate the client's socket write. A failed
+# replacement must leave the daemon able to return the previous secret.
+if python3 "$(dirname "$REF_INJECTOR")/net_loopback.py" unix; then
+    mkdir -m 700 "$ROOT/cache" || exit 2
+    cache=("$ZIGIT" credential-cache --socket="$ROOT/cache/socket")
+    echo url=https://user:old@example.org | "${cache[@]}" store || exit 2
+    for fault in EIO ENOSPC; do
+        trace_ref "$ref_calls:when=0" "${cache[@]}" get <<<url=https://example.org >out || exit 2
+        call=$(sed -nE 's/^ *([0-9]+ +)?(writev?) *\(.*/\2/p' "$REF_TRACE" | head -1)
+        spec="$call:when=1:error=$fault"
+        if [[ -n $call ]] && ! trace_ref "$spec" "${cache[@]}" store <<<url=https://user:new@example.org 2>err &&
+           grep -q '(INJECTED)' "$REF_TRACE" &&
+           [[ $("${cache[@]}" get <<<url=https://example.org) == $'username=user\npassword=old' ]]; then
+            echo "ok     credential-cache/$spec"
+            ((pass+=1))
+        else
+            echo "FAIL   credential-cache/$spec"
+            failed+=("credential-cache/$spec")
+            ((fail+=1))
+        fi
+    done
+    "${cache[@]}" exit || exit 2
+fi

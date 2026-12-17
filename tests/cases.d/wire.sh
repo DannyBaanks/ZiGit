@@ -61,3 +61,21 @@ with connect() as idle:
         thread.join()
 PY
 if test $? != 0; then echo failed-$G; exit 1; fi'
+
+t wire.cache-relative exact '$G credential-cache--daemon relative'
+if python3 "$HERE/net_loopback.py" unix; then
+    for peers in 'git $G' '$G git' '$G $G'; do
+        t "wire.cache-${peers// /-}" exact '
+        set -- '"$peers"' &&
+        export HOME="$PWD" &&
+        printf "protocol=https\nhost=example.org\nusername=name\npassword=one\n" |
+            "$1" credential-cache store &&
+        test -S .cache/git/credential/socket &&
+        echo url=https://example.org | "$2" credential-cache get &&
+        echo url=https://name:other@example.org | "$2" credential-cache erase &&
+        echo url=https://example.org | "$2" credential-cache get &&
+        echo url=https://example.org | "$2" credential-cache erase &&
+        echo url=https://example.org | "$1" credential-cache get &&
+        "$2" credential-cache exit && test ! -e .cache/git/credential/socket'
+    done
+fi
