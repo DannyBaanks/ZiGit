@@ -72,6 +72,8 @@ t f3.commit.author exact 'git init -q && $G commit --allow-empty --author="New A
 t f3.commit.ident exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL && git config user.name Local && git config user.email local@host && $G commit --allow-empty -m config && '"$f3_inspect"
 t f3.commit.global exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL && export GIT_CONFIG_GLOBAL=$PWD/globals && git config --global user.name Global && git config --global user.email global@host && $G commit --allow-empty -m global && '"$f3_inspect"
 t f3.commit.missing-ident exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL EMAIL && $G commit -m msg --allow-empty'
+t f3.commit.implicit-committer exact 'git init -q && unset GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL && $G commit -m msg --allow-empty && git log -1 --format="%an <%ae> | %cn <%ce>"'
+t f3.commit.implicit-author exact 'git init -q && unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL EMAIL && $G commit -m msg --allow-empty && git log -1 --format="%an <%ae> | %cn <%ce>"'
 t f3.commit.missing-name exact 'git init -q && unset GIT_AUTHOR_NAME && git config user.useConfigOnly true && $G commit -m msg --allow-empty'
 t f3.commit.missing-committer exact 'git init -q && unset GIT_COMMITTER_EMAIL && git config user.useConfigOnly true && $G commit -m msg --allow-empty'
 t f3.commit.empty-name exact 'git init -q && GIT_AUTHOR_NAME="" $G commit -m msg --allow-empty'

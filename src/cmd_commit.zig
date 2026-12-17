@@ -317,7 +317,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     const signing = if (o.sign) try ident.resolve(ctx, &cfg, "COMMITTER", null, null) else null;
     const raw = try o.message(ctx, if (o.amend) prev.?.message else "");
     const prepared = try cleanup(a, raw, if (mode == .verbatim) .verbatim else .whitespace, cc);
-    const edited = if (signing) |id| try signoff(a, prepared, id) else prepared;
+    const edited = if (signing) |id| try signoff(a, prepared, id.ident) else prepared;
     const file = try std.fs.path.join(a, &.{ r.path, "COMMIT_EDITMSG" });
     var msglock = try index.Lock.acquire(ctx.io, try fmt(a, "{s}.lock", .{file}), file);
     defer msglock.deinit(ctx.io);
@@ -341,11 +341,11 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         return 1;
     }
     const committer = signing orelse try ident.resolve(ctx, &cfg, "COMMITTER", null, null);
-    const data = try commit.build(a, tree, parents, author, committer, message);
+    const data = try commit.build(a, tree, parents, author.ident, committer.ident, message);
     const id = try r.writeObject(.commit, data);
     const action: Str = if (o.amend) "commit (amend)" else if (old == null) "commit (initial)" else "commit";
     const first = message[0 .. mem.indexOfScalar(u8, message, '\n') orelse message.len];
-    var tx = refs.Transaction{ .store = store, .cfg = &cfg, .ident = committer, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
+    var tx = refs.Transaction{ .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
     defer tx.deinit();
     tx.prepare(&.{.{ .name = "HEAD", .old = old orelse Oid{ .algo = r.algo }, .new = id }}) catch |e| {
         if (tx.detail.len == 0) return e;
@@ -358,8 +358,31 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         var buf: [64]u8 = undefined;
         const msg = try log.Message.parse(a, message);
         try ctx.out.print("[{s}{s} {s}] {s}\n", .{ branch, if (parents.len == 0) @as(Str, " (root-commit)") else "", refs.abbrev(r, id, 7, &buf), msg.subject });
-        if (!eq(author.name, committer.name) or !eq(author.email, committer.email)) try ctx.out.print(" Author: {s} <{s}>\n", .{ author.name, author.email });
-        if (o.date != null or o.amend) try ctx.out.print(" Date: {s}\n", .{try dates.format(ctx, author.date, .default)});
+        if (!eq(author.ident.name, committer.ident.name) or !eq(author.ident.email, committer.ident.email)) try ctx.out.print(" Author: {s} <{s}>\n", .{ author.ident.name, author.ident.email });
+        if (o.date != null or o.amend) try ctx.out.print(" Date: {s}\n", .{try dates.format(ctx, author.ident.date, .default)});
+        if (!committer.email_given) {
+            try ctx.out.print(" Committer: {s} <{s}>\n", .{ committer.ident.name, committer.ident.email });
+            if (refs.boolean(cfg.get("advice", "implicitIdentity"), true)) {
+                // git's implicit_ident_advice: ~/.gitconfig or the XDG config file
+                // exists (GIT_CONFIG_GLOBAL is not consulted).
+                const home = ctx.env.get("HOME") orelse "";
+                const xdg = ctx.env.get("XDG_CONFIG_HOME");
+                const candidates = [_]Str{
+                    try std.fs.path.join(a, &.{ home, ".gitconfig" }),
+                    if (xdg != null and xdg.?.len != 0) try std.fs.path.join(a, &.{ xdg.?, "git", "config" }) else try std.fs.path.join(a, &.{ home, ".config", "git", "config" }),
+                };
+                var has_config = false;
+                for (candidates) |p| {
+                    std.Io.Dir.cwd().access(ctx.io, p, .{}) catch continue;
+                    has_config = true;
+                }
+                if (has_config) {
+                    try ctx.out.writeAll("Your name and email address were configured automatically based\non your username and hostname. Please check that they are accurate.\nYou can suppress this message by setting them explicitly:\n\n    git config --global user.name \"Your Name\"\n    git config --global user.email you@example.com\n\nAfter doing this, you may fix the identity used for this commit with:\n\n    git commit --amend --reset-author\n\n");
+                } else {
+                    try ctx.out.writeAll("Your name and email address were configured automatically based\non your username and hostname. Please check that they are accurate.\nYou can suppress this message by setting them explicitly. Run the\nfollowing command and follow the instructions in your editor to edit\nyour configuration file:\n\n    git config --global --edit\n\nAfter doing this, you may fix the identity used for this commit with:\n\n    git commit --amend --reset-author\n\n");
+                }
+            }
+        }
     }
     return 0;
 }
