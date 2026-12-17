@@ -83,13 +83,13 @@ pub fn clone(s: *State, m: Module, url: Str, o: Options) !void {
     const failure = "clone of '{s}' into submodule path '{s}' failed";
     if (!o.quiet) try s.ctx.err.print("Cloning into '{s}'...\n", .{work});
     _ = try @import("cmd_transport.zig").localPath(s.ctx, url);
-    if (!sub.fileAllowed(s)) {
+    if (!try sub.fileAllowed(s)) {
         try s.ctx.err.writeAll("fatal: transport 'file' not allowed\n");
         return s.fatal(failure, .{ url, work });
     }
     var args: wt.Names = .empty;
     try args.appendSlice(s.ctx.gpa, &.{ "clone", "-q" });
-    if (o.tracking) |b| try args.appendSlice(s.ctx.gpa, &.{ "-b", b });
+
     try args.appendSlice(s.ctx.gpa, &.{ "--", url, work });
     const r = try sub.child(s, s.root, args.items);
     try s.ctx.err.writeAll(r.stderr);
@@ -97,6 +97,13 @@ pub fn clone(s: *State, m: Module, url: Str, o: Options) !void {
     errdefer cwd().deleteTree(s.ctx.io, work) catch {};
     if (!o.quiet and !starts(url, "file://")) try s.ctx.err.writeAll("done.\n");
     if (try head(s, m.path) == null) return s.fatal("'{s}' does not have a commit checked out", .{m.path});
+    if (o.tracking) |b| {
+        if (starts(b, "-")) return error.InvalidBranch;
+        try sub.relay(s, try sub.child(s, work, &.{ "checkout", "-q", "-B", b, fmt(s, "origin/{s}", .{b}) }));
+        const config = fmt(s, "{s}/.git/config", .{work});
+        try sub.set(s, config, fmt(s, "branch.{s}.remote", .{b}), "origin");
+        try sub.set(s, config, fmt(s, "branch.{s}.merge", .{b}), fmt(s, "refs/heads/{s}", .{b}));
+    }
     try absorb(s, m, null);
 }
 
@@ -115,7 +122,10 @@ pub fn add(s: *State, modules: sub.Modules, o: Options) !void {
     if (eq(path, ".gitmodules")) return error.UnsafePath;
     var batch = sub.Batch{ .s = s };
     defer batch.deinit();
-    const idx = try batch.open(sub.indexPath(s));
+    const idx = batch.open(sub.indexPath(s)) catch |e| switch (e) {
+        error.PathAlreadyExists => return @import("cmd_index.zig").lockFailed(s, fmt(s, "{s}.lock", .{sub.indexPath(s)})),
+        else => return e,
+    };
     try sub.loadIndex(s);
     if (s.idx.find(path)) |e| {
         if (!o.force or e.stat.mode != 0o160000) return s.fatal("'{s}' already exists in the index", .{path});
@@ -219,4 +229,16 @@ pub fn deinit(s: *State, m: Module, e: index.Entry, display: Str, o: Options) !v
     }
     try cwd().createDirPath(s.ctx.io, work);
     if (!o.quiet and !eq(local.data, local.original orelse "")) try s.ctx.out.print("Submodule '{s}' ({s}) unregistered for path '{s}'\n", .{ m.name, m.url orelse "", display });
+}
+
+// Moving a parent .git directory also relocates its previously absorbed
+// children. Repair only a stale link pointing at that exact former location.
+pub fn repairMoved(s: *State, m: Module) !void {
+    const work = try s.workPath(m.path);
+    const dot = fmt(s, "{s}/.git", .{work});
+    if (try sub.kind(s, dot) != .file) return;
+    const data = try sub.read(s, dot) orelse return;
+    const old = fmt(s, "{s}/.git/modules/{s}", .{ s.root, m.name });
+    if (!eq(data, try marker(s, work, old))) return;
+    try connect(s, m);
 }

@@ -260,16 +260,23 @@ pub fn resolveUrl(s: *State, url: Str, warn: bool) !Str {
         parent = parent[0 .. at + @as(usize, @intFromBool(parent[at] == ':'))];
     }
     if (starts(parent, "./")) parent = parent[2..];
+    if (eq(parent, ".")) parent = "";
     return fmt(s, "{s}{s}{s}", .{ parent, if (parent.len == 0 or eq(parent, ".") or std.mem.endsWith(u8, parent, ":")) @as(Str, "") else "/", rest });
 }
 
-pub fn fileAllowed(s: *State) bool {
+pub fn fileAllowed(s: *State) !bool {
     if (s.ctx.env.get("GIT_ALLOW_PROTOCOL")) |list| {
         var it = std.mem.splitScalar(u8, list, ':');
         while (it.next()) |v| if (eq(v, "file")) return true;
         return false;
     }
-    return eq(s.cfg.get("protocol.file", "allow") orelse s.cfg.get("protocol", "allow") orelse "user", "always");
+    // Clone has no local repository. Only inherited configuration applies.
+    var env = try environment(s);
+    try env.put("GIT_DIR", "/dev/null");
+    var ctx = s.ctx.*;
+    ctx.env = &env;
+    const inherited = try @import("cmd_config.zig").read(&ctx, null);
+    return eq(inherited.get("protocol.file", "allow") orelse inherited.get("protocol", "allow") orelse "user", "always");
 }
 
 pub fn environment(s: *State) !std.process.Environ.Map {

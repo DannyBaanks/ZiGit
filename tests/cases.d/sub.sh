@@ -87,3 +87,49 @@ $G submodule deinit d/x && test -d d/x && test ! -e d/x/.git
 t sub-dirty exact "$sub_fixture"'
 echo edit >>d/x/f && $G submodule deinit --all
 '
+t sub-local-policy exact "$sub_source"'
+git config protocol.file.allow always && $G submodule add ../u x
+'
+t sub-update-init exact "$sub_empty"'
+$G submodule update --init && cat d/x/.git d/x/f &&
+git -C d/x status -sb && git -C d/x rev-parse HEAD && $G submodule status
+'
+t sub-update-force exact "$sub_fixture"'
+echo changed >>d/x/f && $G submodule update --force && cat d/x/f && git -C d/x status -sb
+'
+t sub-update-checkout exact "$sub_fixture"'
+git -C d/x commit -qm next --allow-empty && $G submodule update && git -C d/x status -sb
+'
+t sub-update-none exact "$sub_fixture"'
+git config submodule.lib.update none && $G submodule update
+'
+t sub-update-remote exact "$sub_fixture"'
+git -C d/x update-ref refs/remotes/origin/topic "$(echo topic | git -C d/x commit-tree HEAD: -p HEAD)" &&
+git config -f .gitmodules submodule.lib.branch topic &&
+$G submodule update --remote --no-fetch && git -C d/x log -1 --oneline
+'
+t sub-add-update exact "$sub_source"'
+git -c protocol.file.allow=always submodule add -q ../u x && git commit -qm x &&
+cd .. && git clone -q p copy && cd copy &&
+$G -c protocol.file.allow=always submodule update --init &&
+cat x/.git x/f &&
+git -C x fsck && git -C x status -sb && git -C x config -l --local &&
+rm -rf .git/modules
+'
+t sub-clone exact "$sub_fixture"'
+cd .. && $G -c protocol.file.allow=always clone -q --recurse-submodules p copy &&
+git -C copy config --get-all submodule.active && git -C copy submodule status &&
+cat copy/d/x/.git copy/d/x/f && git -C copy/d/x fsck && rm -rf copy
+'
+t sub-remote-dot exact "$sub_source"'
+git commit --allow-empty -qm base && $G clone -q . second &&
+git -C second config remote.origin.url && rm -rf second
+'
+t sub-summary exact "$sub_fixture"'
+git -C d/x commit -qm second --allow-empty && git -C d/x commit -qm third --allow-empty &&
+$G submodule summary -n 1 && git add d/x && $G submodule summary --cached &&
+git -C d/x checkout -q HEAD~2 && $G submodule summary --files
+'
+t sub-summary-add exact "$sub_source"'
+mv ../u src && git add src 2>/dev/null && $G submodule summary
+'

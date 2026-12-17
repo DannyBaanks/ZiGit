@@ -300,6 +300,7 @@ const Options = struct {
     atomic: bool = false,
     single: bool = false,
     all: bool = false,
+    recurse: std.ArrayList(Str) = .empty,
     positional: std.ArrayList(Str) = .empty,
     fn parse(c: *Ctx, cmd: Str, args: Args) !Options {
         var opt: Options = .{};
@@ -316,6 +317,10 @@ const Options = struct {
                 continue;
             }
             const key_name = std.mem.sliceTo(arg, '=');
+            if (eq(cmd, "clone") and (eq(key_name, "--recurse-submodules") or eq(key_name, "--recursive"))) {
+                try opt.recurse.append(c.gpa, if (arg.len > key_name.len) arg[key_name.len + 1 ..] else ".");
+                continue;
+            }
             const allowed: Str = if (eq(cmd, "push")) "-f --force -d --delete --tags --all --atomic --receive-pack --exec" else if (eq(cmd, "clone")) "--bare -n --no-checkout --no-tags --single-branch -b --branch -u --upload-pack" else if (eq(cmd, "fetch")) "-f --force -p --prune -t --tags --no-tags --atomic --upload-pack" else "-h --heads -t --tags --symref --refs --exit-code --get-url --upload-pack";
             if (!has(allowed, key_name) and !eq(arg, "-q") and !eq(arg, "--quiet")) return error.UnsupportedOption;
             const pairs = [_]struct { Str, Str, *bool }{
@@ -580,7 +585,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     const cwd = std.Io.Dir.cwd();
     const original = try std.process.currentPathAlloc(c.io, a);
     const file = try localPath(c, url);
-    const source = if (starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
+    const source = if (starts(url, "file://")) url else if (eq(file, ".")) fmt(c, "{s}/.", .{original}) else try fs_path.resolve(a, &.{ original, file });
     const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));
     const stem = if (remote.bundle != null and std.mem.endsWith(u8, base, ".bundle")) base[0 .. base.len - 7] else if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
     const dest = if (rest.len != 0) rest[0] else if (opt.bare) fmt(c, "{s}.git", .{stem}) else stem;
@@ -666,6 +671,13 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         try @import("cmd_checkout.zig").execute(&state, "read-tree", &.{ "--reset", "-u", "HEAD" }, root);
     }
     if (!opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
+    if (!opt.bare and !opt.no_checkout and opt.recurse.items.len > 0) {
+        made = false;
+        @import("cmd_sub.zig").afterClone(c, &repo, root, opt.recurse.items, opt.quiet) catch |e| switch (e) {
+            error.Reported, error.Refused => return error.Rejected,
+            else => return e,
+        };
+    }
 }
 const RefSpec = struct {
     src: Str,

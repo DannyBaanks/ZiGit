@@ -62,7 +62,7 @@ pub const Options = struct {
             } else if (eq(v, "--")) {
                 i += 1;
                 break;
-            } else if (!starts(v, "-")) break else if (eq(v, "-f") or eq(v, "--force")) o.force = true else if (eq(v, "--recursive")) o.recursive = true else if (eq(v, "--init")) o.init = true else if (eq(v, "--remote")) o.remote = true else if (eq(v, "--no-fetch") or eq(v, "-N")) o.no_fetch = true else if (eq(v, "--all")) o.all = true else if (eq(v, "--files")) o.files = true else if (eq(v, "--default") or eq(v, "-d")) o.reset = true else if (eq(v, "--checkout") or eq(v, "--rebase") or eq(v, "--merge")) o.method = v[2..] else if (starts(v, "--branch=")) o.tracking = v[9..] else if (starts(v, "--name=")) o.name = v[7..] else if (eq(v, "--branch") or eq(v, "-b") or eq(v, "--name") or eq(v, "-n") or eq(v, "--summary-limit")) {
+            } else if (!starts(v, "-")) break else if (eq(v, "-f") or eq(v, "--force")) o.force = true else if (eq(v, "--recursive")) o.recursive = true else if (eq(v, "--init")) o.init = true else if (eq(v, "--remote")) o.remote = true else if (eq(v, "--no-fetch") or eq(v, "-N")) o.no_fetch = true else if (eq(v, "--all")) o.all = true else if (eq(v, "--for-status")) continue else if (eq(v, "--files")) o.files = true else if (eq(v, "--default") or eq(v, "-d")) o.reset = true else if (eq(v, "--checkout") or eq(v, "--rebase") or eq(v, "--merge")) o.method = v[2..] else if (starts(v, "--branch=")) o.tracking = v[9..] else if (starts(v, "--name=")) o.name = v[7..] else if (eq(v, "--branch") or eq(v, "-b") or eq(v, "--name") or eq(v, "-n") or eq(v, "--summary-limit")) {
                 i += 1;
                 if (i == args.len) return error.Usage;
                 if (eq(v, "--name")) o.name = args[i] else if (eq(v, "--branch") or eq(v, "-b")) o.tracking = args[i] else o.limit = std.fmt.parseInt(usize, args[i], 10) catch return error.Usage;
@@ -80,6 +80,7 @@ fn execute(s: *State, cmd: Str, args: Args) !void {
     s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
     try sub.loadIndex(s);
     const modules = try sub.Modules.load(s);
+    if (eq(o.op, "summary")) return @import("sub_summary.zig").run(s, o);
     if (eq(o.op, "add")) return store.add(s, modules, o);
     if (eq(o.op, "is-active") and eq(cmd, "submodule--helper") and o.args.len == 1) {
         const m = modules.find(o.args[0]) orelse return error.Refused;
@@ -117,7 +118,12 @@ fn noUrl(s: *State, path: Str) error{Reported} {
 
 fn select(s: *State, args: Args) ![]const Str {
     var selected: wt.Names = .empty;
+    var excludes: wt.Names = .empty;
     for (args) |arg| {
+        if (starts(arg, ":(exclude)")) {
+            try excludes.append(s.ctx.gpa, try s.normalize(arg[10..]));
+            continue;
+        }
         const p = std.mem.trimEnd(u8, try s.normalize(arg), "/");
         if (s.idx.find(p) == null and !try wt.trackedBelow(s, p)) {
             try s.ctx.err.print("error: pathspec '{s}' did not match any file(s) known to git\n", .{arg});
@@ -125,21 +131,33 @@ fn select(s: *State, args: Args) ![]const Str {
         }
         try selected.append(s.ctx.gpa, p);
     }
+    if (excludes.items.len != 0) {
+        var keep: wt.Names = .empty;
+        for (s.idx.entries.items) |e| if (wt.selected(selected.items, e.path) and !wt.selected(excludes.items, e.path)) {
+            try keep.append(s.ctx.gpa, e.path);
+        };
+        if (keep.items.len == 0) try keep.append(s.ctx.gpa, "/");
+        return keep.items;
+    }
     return selected.items;
 }
 
 fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize) anyerror!void {
     if (depth > 64) return error.ExcessiveRecursion;
     const each = eq(o.op, "foreach");
+    if (each and o.args.len > 0 and starts(o.args[0], "-")) return error.Usage;
     const paths = try select(s, if (each) &.{} else o.args);
     const init = o.init or eq(o.op, "init");
     if (init) {
         for (s.idx.entries.items) |e| {
             if (e.stat.mode != 0o160000 or e.stage != 0 or !wt.selected(paths, e.path)) continue;
-            const m = modules.find(e.path) orelse return noUrl(s, e.path);
+            const m = modules.find(e.path) orelse {
+                if (paths.len == 0 and s.cfg.get("submodule", "active") != null) continue;
+                return noUrl(s, e.path);
+            };
             try sub.checkPath(s, e.path);
             if (paths.len == 0 and s.cfg.get("submodule", "active") != null and !try m.active(s)) continue;
-            try register(s, m, o, fmt(s, "{s}{s}", .{ prefix, e.path }));
+            try register(s, m, o, if (s.prefix.len > 0) try sub.relative(s, s.prefix, e.path) else fmt(s, "{s}{s}", .{ prefix, e.path }));
         }
         if (eq(o.op, "init")) return;
         s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
@@ -148,6 +166,7 @@ fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize)
         if (e.stat.mode != 0o160000 or !wt.selected(paths, e.path)) continue;
         const display = if (s.prefix.len != 0) try sub.relative(s, s.prefix, e.path) else fmt(s, "{s}{s}", .{ prefix, e.path });
         if (e.stage != 0) {
+            if (e.stage == 2 and eq(o.op, "update")) try s.ctx.err.print("Skipping unmerged submodule {s}\n", .{display});
             if (e.stage == 2 and eq(o.op, "status")) try s.ctx.out.print("U{s} {s}\n", .{ ("0" ** 64)[0..s.repo.algo.hexLen()], display });
             continue;
         }
@@ -168,7 +187,7 @@ fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize)
             const id = sub.hex(s, if (o.cached) e.oid else actual orelse e.oid);
             if (!o.quiet) {
                 try s.ctx.out.print("{c}{s} {s}", .{ mark, id, display });
-                if (actual != null) for ([_]Str{ "--tags", "--all", "--always" }) |flag| {
+                if (actual != null) for ([_]Str{ "--tags", "--contains", "--all", "--always" }) |flag| {
                     const r = try sub.child(s, work, &.{ "describe", flag, id });
                     if (sub.ok(r)) {
                         try s.ctx.out.print(" ({s})", .{std.mem.trimEnd(u8, r.stdout, "\n")});
@@ -179,9 +198,12 @@ fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize)
             }
             if (actual == null) continue;
         } else if (eq(o.op, "absorbgitdirs")) {
+            if (depth != 0) try store.repairMoved(s, m);
             try store.absorb(s, m, display);
         } else if (eq(o.op, "deinit")) {
             try store.deinit(s, m, e, display, o);
+        } else if (eq(o.op, "update")) {
+            if (!try update(s, m, e, display, o)) continue;
         } else if (each) {
             if (try head(s, e.path) == null) continue;
             try foreach(s, m, e, display, o);
@@ -228,7 +250,7 @@ fn sync(s: *State, m: Module, display: Str, o: Options) !void {
     defer nested.deinit();
     var child = try ci.initState(s.ctx, &nested, work);
     const remote = try sub.defaultRemote(&child);
-    const value = if (!std.fs.path.isAbsolute(url) and std.mem.indexOfScalar(u8, url, ':') == null and sub.isRelative(m.url orelse "")) try sub.relative(s, work, url) else url;
+    const value = if (!std.fs.path.isAbsolute(url) and std.mem.indexOfScalar(u8, url, ':') == null and sub.isRelative(m.url orelse "")) fmt(s, "{s}/{s}", .{ try sub.relative(s, work, s.root), url }) else url;
     try sub.set(s, sub.configPath(&child), fmt(s, "remote.{s}.url", .{remote}), value);
 }
 fn foreach(s: *State, m: Module, e: index.Entry, display: Str, o: Options) !void {
@@ -255,4 +277,72 @@ fn foreach(s: *State, m: Module, e: index.Entry, display: Str, o: Options) !void
     var proc = try std.process.spawn(c.io, .{ .argv = argv, .cwd = .{ .path = try s.workPath(m.path) }, .environ_map = &env });
     const term = try proc.wait(c.io);
     if (term != .exited or term.exited != 0) return s.fatal("run_command returned non-zero status for {s}\n.", .{display});
+}
+
+fn update(s: *State, m: Module, e: index.Entry, display: Str, o: Options) !bool {
+    var method = o.method orelse m.local(s, "update") orelse m.update orelse "checkout";
+    if (!sub.validUpdate(method)) return s.fatal("invalid value for '{s}'", .{m.key(s, "update")});
+    if (eq(method, "none")) {
+        try s.ctx.err.print("Skipping submodule '{s}'\n", .{display});
+        return false;
+    }
+    if (!try m.active(s)) {
+        try uninitialized(s, o, display);
+        return false;
+    }
+    const work = try s.workPath(m.path);
+    const actual = try head(s, m.path);
+    if (actual == null) {
+        const url = m.local(s, "url") orelse try sub.resolveUrl(s, m.url orelse return s.fatal("cannot clone submodule '{s}' without a URL", .{m.name}), false);
+        try store.clone(s, m, url, o);
+        method = "checkout";
+    }
+    var nested = try @import("transport.zig").open(s.ctx, fmt(s, "{s}/.git", .{work}));
+    defer nested.deinit();
+    var child = try ci.initState(s.ctx, &nested, work);
+    if (!o.no_fetch and (o.remote or !nested.hasObject(&e.oid))) {
+        if (!try sub.fileAllowed(s)) return s.fatal("transport 'file' not allowed", .{});
+        const fetch = try sub.child(s, work, if (o.quiet) &.{ "fetch", "-q" } else &.{"fetch"});
+        try sub.relay(s, fetch);
+    }
+    var target = e.oid;
+    if (o.remote) {
+        var b = m.local(s, "branch") orelse m.tracking orelse "HEAD";
+        if (eq(b, ".")) b = try branch.current(s) orelse return s.fatal("Submodule ({s}) branch configured to inherit branch from superproject, but the superproject is not on any branch", .{m.name});
+        const remote = try sub.defaultRemote(&child);
+        const name = fmt(s, "refs/remotes/{s}/{s}", .{ remote, b });
+        target = branch.commit(&child, name) catch return s.fatal("Unable to find {s}/{s} revision in submodule path '{s}'", .{ remote, b, display });
+    }
+    if (actual != null and actual.?.eql(target) and !o.force) return true;
+    const id = sub.hex(s, target);
+    const checkout = eq(method, "checkout");
+    const args: []const Str = if (checkout)
+        if (o.force or actual == null) &.{ "checkout", "-q", "-f", "--detach", id } else &.{ "checkout", "-q", "--detach", id }
+    else if (o.quiet) &.{ method, "-q", id } else &.{ method, id };
+    const result = try sub.child(s, work, args);
+    try s.ctx.out.writeAll(result.stdout);
+    try s.ctx.err.writeAll(result.stderr);
+    if (!sub.ok(result)) return s.fatal("Unable to {s} '{s}' in submodule path '{s}'", .{ method, id, display });
+    const action: Str = if (checkout) "checked out" else if (eq(method, "merge")) "merged in" else "rebased into";
+    if (!o.quiet) try s.ctx.out.print("Submodule path '{s}': {s} '{s}'\n", .{ display, action, id });
+    return true;
+}
+
+// Called only after a successful superproject checkout. Persist every active
+// pathspec so later updates also apply it to newly added gitlinks.
+pub fn afterClone(c: *Ctx, r: *@import("repo.zig").Repo, root: Str, patterns: []const Str, quiet: bool) !void {
+    var s = try ci.initState(c, r, root);
+    var batch = sub.Batch{ .s = &s };
+    defer batch.deinit();
+    const f = try batch.open(sub.configPath(&s));
+    for (patterns) |pattern| {
+        var out: std.Io.Writer.Allocating = .init(c.gpa);
+        const cfg = try @import("config.zig").parse(c.gpa, f.data);
+        try @import("config_edit.zig").change(c.gpa, &out.writer, f.data, &cfg, .{ .key = "submodule.active", .value = pattern, .append = true, .multiple = false }, @import("cmd_config.zig").Filter{});
+        f.data = out.written();
+    }
+    try batch.commit();
+    s.cfg = try @import("cmd_config.zig").read(c, r);
+    try sub.loadIndex(&s);
+    try visit(&s, try sub.Modules.load(&s), .{ .op = "update", .init = true, .recursive = true, .quiet = quiet }, "", 0);
 }
