@@ -55,7 +55,16 @@ pub fn validPath(path: Bytes, mode: u32) bool {
         if (part.len == 0 or std.mem.eql(u8, part, ".") or std.mem.eql(u8, part, "..") or
             std.ascii.eqlIgnoreCase(part, ".git")) return false;
     }
-    return mode != 0o120000 or !std.ascii.eqlIgnoreCase(std.fs.path.basename(path), ".gitmodules");
+    // Git protects NTFS aliases even on Linux. A colon selects a data
+    // stream and a backslash can introduce another path component.
+    var nt = std.mem.tokenizeAny(u8, path, "/\\");
+    while (nt.next()) |part| {
+        const end = std.mem.indexOfScalar(u8, part, ':') orelse part.len;
+        const name = std.mem.trimEnd(u8, part[0..end], " .");
+        if (std.ascii.eqlIgnoreCase(name, ".git") or std.ascii.eqlIgnoreCase(name, "git~1")) return false;
+        if (mode == 0o120000 and std.ascii.eqlIgnoreCase(name, ".gitmodules")) return false;
+    }
+    return true;
 }
 
 const Cursor = struct {
@@ -243,7 +252,7 @@ pub const Index = struct {
                 e.path = try c.until(0);
                 _ = try c.take((8 - (start - c.rest.len) % 8) % 8);
             }
-            if (@min(e.path.len, max_name) != flags & max_name or e.path.len == 0) return error.Corrupt;
+            if (@min(e.path.len, max_name) != flags & max_name or !validPath(e.path, e.stat.mode)) return error.Corrupt;
             if (i != 0 and !idx.entries.items[i - 1].before(e)) return error.Corrupt;
             try idx.entries.append(gpa, e);
             previous = e.path;

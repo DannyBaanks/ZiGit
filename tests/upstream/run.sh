@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t100[367]|t1600|t210[467]|t3006)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t100[367]|t1600|t210[2467]|t3006)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -47,7 +47,7 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t1006-cat-file t1007-hash-object t1600-index t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
+for script in t1006-cat-file t1007-hash-object t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
               t1003-read-tree-prefix t3006-ls-files-long; do
     (
         cd "$src/t" || exit 1

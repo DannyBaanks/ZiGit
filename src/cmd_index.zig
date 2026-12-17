@@ -98,8 +98,13 @@ const State = struct {
             .NOENT, .NOTDIR => return null,
             else => return error.StatFailed,
         }
-        var mode: u32 = canonical(st.mode);
-        if (st.mode & 0o170000 == 0o040000) mode = 0o040000;
+        var mode: u32 = switch (st.mode & 0o170000) {
+            0o040000 => 0o040000,
+            0o100000, 0o120000 => canonical(st.mode),
+            else => return error.UnsupportedFile,
+        };
+        if (old != null and old.?.stat.mode == 0o120000 and st.mode & 0o170000 == 0o100000 and
+            !enabled(s.cfg.get("core", "symlinks"), true)) mode = 0o120000;
         if (mode & 0o170000 == 0o100000 and !enabled(s.cfg.get("core", "filemode"), true)) {
             mode = if (old != null and old.?.stat.mode == 0o100755) 0o100755 else 0o100644;
         }
@@ -121,7 +126,12 @@ const State = struct {
         const abs = try s.workPath(path);
         if (mode == 0o120000) {
             const buf = try s.ctx.gpa.alloc(u8, std.fs.max_path_bytes);
-            return buf[0..try Dir.cwd().readLink(s.ctx.io, abs, buf)];
+            const n = Dir.cwd().readLink(s.ctx.io, abs, buf) catch |err| {
+                if (err == error.NotLink and !enabled(s.cfg.get("core", "symlinks"), true))
+                    return Dir.cwd().readFileAlloc(s.ctx.io, abs, s.ctx.gpa, .unlimited);
+                return err;
+            };
+            return buf[0..n];
         }
         return Dir.cwd().readFileAlloc(s.ctx.io, abs, s.ctx.gpa, .unlimited);
     }
@@ -366,10 +376,13 @@ fn processPath(s: *State, o: Options, path: Bytes) !void {
     }
     if (old != null and old.?.flags & index.skip != 0) {
         if (o.remove) s.dirty = s.idx.remove(path) or s.dirty;
-    } else if (old == null or old.?.flags & index.assume == 0) {
+    } else {
         const st = s.stat(path, old) catch |err| {
-            if (err != error.BeyondLink) return err;
-            try s.ctx.err.print("error: '{s}' is beyond a symbolic link\n", .{path});
+            switch (err) {
+                error.BeyondLink => try s.ctx.err.print("error: '{s}' is beyond a symbolic link\n", .{path}),
+                error.UnsupportedFile => try s.ctx.err.print("error: {s}: unsupported file type\n", .{path}),
+                else => return err,
+            }
             return s.fatal("Unable to process path {s}", .{path});
         };
         if (st == null or st.?.mode == 0o040000) {
@@ -379,7 +392,7 @@ fn processPath(s: *State, o: Options, path: Bytes) !void {
                 try s.ctx.err.print("error: {s}: {s}\n", .{ path, if (st == null) "does not exist and --remove not passed" else "is a directory - add files inside instead" });
                 return s.fatal("Unable to process path {s}", .{path});
             }
-        } else {
+        } else if (old == null or old.?.flags & index.assume == 0) {
             const data = try s.content(path, st.?.mode);
             const oid = if (o.info) object.hash(s.repo.algo, .blob, data) else try s.repo.writeObject(.blob, data);
             if (!try install(s, o, .{ .path = path, .oid = oid, .stat = st.? })) return s.fatal("Unable to process path {s}", .{path});
@@ -412,7 +425,7 @@ fn refresh(s: *State, o: Options, really: bool) !void {
                 }
                 continue;
             }
-            if (really and e.flags & index.assume != 0) {
+            if (really and st != null and e.flags & index.assume != 0) {
                 e.flags &= ~index.assume;
                 s.dirty = true;
             }
@@ -535,7 +548,7 @@ const Listing = struct {
             var hex: [64]u8 = undefined;
             try w.print("{o:0>6} {s} {d}\t", .{ e.stat.mode, e.oid.hex(&hex), e.stage });
         }
-        const name = if (l.full or !starts(path, s.prefix)) path else path[s.prefix.len..];
+        const name = if (l.full) path else if (starts(path, s.prefix)) path[s.prefix.len..] else try std.fs.path.relativePosix(s.ctx.gpa, s.root, s.prefix, path);
         if (l.nul) try w.writeAll(name) else try quoted(w, name, enabled(s.cfg.get("core", "quotepath"), true));
         try w.writeByte(if (l.nul) 0 else '\n');
         if (l.debug and entry != null) {
@@ -604,7 +617,7 @@ fn list(s: *State, args: Args) !void {
         if (!(l.deleted or l.modified) or e.flags & index.skip != 0) continue;
         const st = s.stat(e.path, e) catch null;
         if (l.deleted and st == null) try l.show(s, e.path, e.*, 'R');
-        if (l.modified and e.flags & index.assume == 0 and try s.changed(e.*, st)) try l.show(s, e.path, e.*, 'C');
+        if (l.modified and (st == null or e.flags & index.assume == 0) and try s.changed(e.*, st)) try l.show(s, e.path, e.*, 'C');
     }
 }
 
@@ -761,6 +774,7 @@ fn readTree(s: *State, args: Args) !void {
             empty = true;
         } else if (starts(arg, "--prefix=")) {
             prefix = arg["--prefix=".len..];
+            if (starts(prefix, "/")) return s.fatal("Invalid prefix, prefix cannot start with '/'", .{});
             if (prefix.len != 0 and prefix[prefix.len - 1] != '/') prefix = try std.mem.concat(s.ctx.gpa, u8, &.{ prefix, "/" });
         } else if (starts(arg, "-") or name != null) {
             return s.usage("read-tree");

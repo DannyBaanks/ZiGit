@@ -122,3 +122,15 @@ t index.read-overlap exact 'history && git read-tree --prefix=dir/ "$tr1" && $G 
 t index.read-invalid exact 'history && $G read-tree --prefix=.git/ "$tr1"'
 t index.read-blob exact 'history && $G read-tree "$b1"'
 t index.read-bad exact 'git init -q && $G read-tree deadbeef'
+
+t index.ntfs-alias exact 'history && $G update-index --add --cacheinfo 100644,$b1,git~1/config'
+t index.git-suffix exact 'history && $G update-index --add --cacheinfo 100644,$b1,sub/.GIT./x'
+t index.read-absolute exact 'history && $G read-tree --prefix=/dir/ "$tr1"'
+t index.assume-missing exact 'git init -q && touch a && git add a && git update-index --assume-unchanged a && rm a &&
+	$G ls-files -dmt && $G update-index --remove a && git ls-files -s'
+t index.relative exact 'git init -q && mkdir -p sub/d && touch a sub/f && git add . && cd sub/d && $G ls-files ../../a ../f'
+t index.symlinks-false exact 'history && git config core.symlinks false && git update-index --add --cacheinfo 120000,$b1,f &&
+	echo new >f && $G update-index f && git ls-files -s && $G ls-files -m'
+t index.fifo exact 'git init -q && mkfifo pipe && timeout 2 "$G" update-index --add pipe'
+t index.quoted-info exact 'history && printf "100644 %s\t\"line\\\\nwith\\\\t\\\\303\\\\261\"\n" "$b1" | $G update-index --index-info &&
+	git ls-files -s && $G ls-files -s'
