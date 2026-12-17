@@ -169,16 +169,49 @@ pub const Source = struct {
             offset += n;
         }
     }
+    /// Copies exactly one pack from `r`. The end is found by parsing, not by
+    /// EOF: over git:// the client keeps the socket open until it reads the
+    /// report, so waiting for EOF would deadlock both sides.
     pub fn receive(s: Source, r: *Io.Reader) !void {
         var buf: [65536]u8 = undefined;
-        var offset: u64 = 0;
-        while (true) {
-            const n = try r.readSliceShort(&buf);
-            if (n != 0) try s.file.writePositionalAll(s.io, buf[0..n], offset);
-            if (n < buf.len) return;
-            offset += n;
+        var tee: Tee = .{ .inner = r, .file = s.file, .io = s.io, .reader = .{ .vtable = &.{ .stream = Tee.stream }, .buffer = &buf, .seek = 0, .end = 0 } };
+        const t = &tee.reader;
+        errdefer if (tee.err) |e| std.log.debug("pack spool: {t}", .{e});
+        if (!std.mem.eql(u8, try t.take(4), "PACK")) return error.BadMagic;
+        _ = try t.takeInt(u32, .big);
+        const count = try t.takeInt(u32, .big);
+        var window: [std.compress.flate.max_window_len]u8 = undefined;
+        for (0..count) |_| {
+            const at = tee.written - (t.end - t.seek);
+            _ = try header(t, s.algo, at);
+            var d = Inflate.init(t, .zlib, &window);
+            _ = try d.reader.discardRemaining();
         }
+        _ = try t.take(s.algo.len());
     }
+    const Tee = struct {
+        inner: *Io.Reader,
+        file: Io.File,
+        io: Io,
+        written: u64 = 0,
+        err: ?anyerror = null,
+        reader: Io.Reader,
+        fn stream(io_r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
+            const self: *Tee = @alignCast(@fieldParentPtr("reader", io_r));
+            const data = try self.inner.peekGreedy(1);
+            const out = limit.slice(try w.writableSliceGreedy(1));
+            const n = @min(out.len, data.len);
+            self.file.writePositionalAll(self.io, data[0..n], self.written) catch |e| {
+                self.err = e;
+                return error.ReadFailed;
+            };
+            @memcpy(out[0..n], data[0..n]);
+            w.advance(n);
+            self.inner.toss(n);
+            self.written += n;
+            return n;
+        }
+    };
     pub fn length(s: Source) !usize {
         if (s.bytes) |bytes| return bytes.len;
         return @intCast(try s.file.length(s.io));
