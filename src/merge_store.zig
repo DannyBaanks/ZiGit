@@ -26,6 +26,8 @@ pub const Batch = struct {
     dirs: std.ArrayList(Str) = .empty,
     done: bool = false,
     force_log: bool = false,
+    state_only: bool = false,
+    atomic_refs: bool = false,
     reset_log: ?@import("object.zig").Oid = null,
 
     pub fn begin(s: *State) !Batch {
@@ -46,7 +48,7 @@ pub const Batch = struct {
             } else if (f.saved) cwd().deleteFile(io, f.backup) catch {};
             if (!f.published or f.remove) cwd().deleteFile(io, f.temp) catch {};
         }
-        b.lock.deinit(io);
+        if (!b.state_only) b.lock.deinit(io);
         if (!b.done) while (b.dirs.pop()) |d| cwd().deleteDir(io, d) catch {};
     }
     fn change(b: *Batch, dest: Str) Change {
@@ -130,12 +132,14 @@ pub const Batch = struct {
             if (b.reset_log) |head| try t.stageResetLog(head);
         }
         for (b.files.items) |*f| try b.publish(f);
-        try b.lock.file.writeStreamingAll(c.io, try s.idx.encode(c.gpa, s.repo.algo));
-        try b.files.append(c.gpa, b.change(b.lock.dest));
-        try b.publish(&b.files.items[b.files.items.len - 1]);
-        b.lock.committed = true;
+        if (!b.state_only) {
+            try b.lock.file.writeStreamingAll(c.io, try s.idx.encode(c.gpa, s.repo.algo));
+            try b.files.append(c.gpa, b.change(b.lock.dest));
+            try b.publish(&b.files.items[b.files.items.len - 1]);
+            b.lock.committed = true;
+        }
         if (tx) |*t| {
-            if (b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
+            if (b.atomic_refs or b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
         }
         b.done = true;
     }

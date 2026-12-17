@@ -53,3 +53,47 @@ t hist2.blame.sha256 exact '
 git init -q --object-format=sha256 && printf incomplete >f && git add f && git commit -qm root &&
 $G blame -l f && $G annotate f && $G blame -p f
 '
+
+hist2_chain='
+git init -q &&
+for i in {1..9}; do
+    echo "$i" >>f && git add f && git commit -qm "step $i" && git tag t$i || exit 2
+done
+hist2_state(){
+    for file in .git/BISECT* .git/refs/bisect/*; do
+        if test -f "$file"; then echo "$file"; cat "$file"; fi
+    done
+    git rev-parse HEAD
+    cat f
+}'
+t hist2.bisect.start exact "$hist2_chain"' &&
+$G bisect start --no-checkout HEAD t1 && hist2_state &&
+$G bisect good && hist2_state && $G bisect bad && hist2_state &&
+$G bisect bad && hist2_state && $G bisect log && $G bisect reset'
+t hist2.bisect.terms exact "$hist2_chain"' &&
+$G bisect start --no-checkout &&
+$G bisect old t1 && $G bisect new && $G bisect terms &&
+$G bisect terms --term-new && hist2_state'
+t hist2.bisect.custom exact "$hist2_chain"' &&
+$G bisect start --first-parent --no-checkout --term-new broken --term-old=fixed HEAD t2 -- f &&
+$G bisect fixed && $G bisect terms --term-good && hist2_state'
+t hist2.bisect.skip exact "$hist2_chain"' &&
+$G bisect start --no-checkout t8 t1 && $G bisect skip && hist2_state'
+t hist2.bisect.checkout exact "$hist2_chain"' &&
+$G bisect start && $G bisect bad && $G bisect good t1 && hist2_state &&
+$G bisect good && $G bisect bad && hist2_state &&
+$G bisect reset && hist2_state'
+t hist2.bisect.run exact "$hist2_chain"' &&
+$G bisect start HEAD t1 && $G bisect run grep -q -v . f && hist2_state'
+t hist2.bisect.view exact "$hist2_chain"' &&
+$G bisect start --no-checkout HEAD t2 && $G bisect view --oneline'
+t hist2.bisect.replay exact "$hist2_chain"' &&
+git bisect start --no-checkout HEAD t1 >/dev/null &&
+git bisect bad >/dev/null && git bisect log >session && git bisect reset &&
+$G bisect replay session && hist2_state'
+t hist2.bisect.dag exact "$hist2_chain"' &&
+git checkout -qb side t3 && echo side >g && git add g && git commit -qm side &&
+git checkout -q master && git merge -q --no-edit side &&
+$G bisect start --no-checkout HEAD t1 && hist2_state &&
+$G bisect reset && $G bisect start --no-checkout --first-parent HEAD t1 && hist2_state'
+t hist2.bisect.invalid exact "$hist2_chain"' && $G bisect start BAD --'

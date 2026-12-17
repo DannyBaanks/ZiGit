@@ -14,7 +14,7 @@ pub fn quote(a: mem.Allocator, value: Str) !Str {
     return buf.items;
 }
 
-fn unquote(a: mem.Allocator, rest: *Str) !Str {
+pub fn unquote(a: mem.Allocator, rest: *Str) !Str {
     var buf: std.ArrayList(u8) = .empty;
     while (rest.len > 0 and rest.*[0] == '\'') {
         const end = mem.indexOfScalarPos(u8, rest.*, 1, '\'') orelse return error.BadParameter;
