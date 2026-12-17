@@ -44,6 +44,7 @@ const State = struct {
     operands: std.ArrayList(Bytes) = .empty,
     paths: std.ArrayList(Bytes) = .empty,
     no_index: bool = false,
+    textconv: ?bool = null,
     quiet: bool = false,
     reverse: bool = false,
     exit_code: bool = false,
@@ -163,6 +164,8 @@ const State = struct {
                 o.lines.space.include(.change);
             } else if (eq(arg, "--ignore-all-space")) {
                 o.lines.space.include(.all);
+            } else if (eq(arg, "--textconv") or eq(arg, "--no-textconv")) {
+                s.textconv = eq(arg, "--textconv");
             } else if (eq(arg, "--text")) {
                 o.text = true;
             } else if (eq(arg, "--minimal") or eq(arg, "--diff-algorithm=minimal")) {
@@ -323,7 +326,7 @@ const State = struct {
         if (c.move != .none or c.old.mode != c.new.mode or c.old.mode == 0o40000) return false;
         const x = try c.old.load(s.out.repo);
         const y = try c.new.load(s.out.repo);
-        if (!s.out.text and (diff.binary(x) or diff.binary(y))) return false;
+        if (!s.out.text and c.isBinary(x, y)) return false;
         var temp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer temp.deinit();
         const script = try diff.compare(temp.allocator(), x, y, s.out.lines);
@@ -333,6 +336,9 @@ const State = struct {
     fn display(s: *State, queue: []Change) !void {
         var changes = queue;
         const f = s.out.fmt;
+        if (!s.no_index and (f.patch or f.stats() or s.out.lines.space != .exact)) {
+            for (queue) |*c| try @import("convert_filter.zig").prepareDiff(&s.work, c, s.textconv orelse eq(s.cmd, "diff"));
+        }
         if (s.out.lines.space != .exact and (s.quiet or !(f.status or f.names or f.raw))) {
             var n: usize = 0;
             for (queue) |*c| {

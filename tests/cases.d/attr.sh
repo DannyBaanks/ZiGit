@@ -155,3 +155,33 @@ git init -q && git config filter.head.clean "echo header; cat" &&
 git config filter.head.smudge "sed 1d" && echo "* filter=head" >.gitattributes &&
 >empty && $G add empty && git show :empty && rm empty && $G checkout-index empty && cat empty
 '
+t attr.diff-binary exact '
+git init -q && printf "a -diff\nb binary\nc diff\n" >.gitattributes &&
+echo plain >a && cp a b && printf "data\0one\n" >c &&
+git add a b c && echo changed >a && cp a b && printf "data\0two\n" >c &&
+$G diff && $G diff --numstat && $G diff --text -- a b &&
+git add a b c && $G diff --cached --stat
+'
+t attr.textconv exact '
+git init -q && git config diff.upper.textconv "tr a-z A-Z <" &&
+echo "f diff=upper" >.gitattributes && echo one >f && git add f &&
+echo two >f && $G diff && $G diff --no-textconv &&
+git add f && $G diff --cached --textconv
+'
+t attr.driver-binary exact '
+git init -q && git config diff.data.binary true &&
+echo "f diff=data" >.gitattributes && echo one >f && git add f &&
+echo two >f && $G diff --stat -p
+'
+attr_merge_fixture() {
+    git init -q && echo "f merge=$1" >.gitattributes &&
+    echo original >f && git add . && git commit -qm root &&
+    git checkout -qb side && echo theirs >f && git commit -qam side &&
+    git checkout -q master && echo ours >f && git commit -qam ours
+}
+t attr.union exact '
+attr_merge_fixture union && $G merge --no-edit side && cat f && git ls-files -s
+'
+t attr.merge-binary exact '
+attr_merge_fixture binary && { $G merge side; echo $?; } && cat f && git ls-files -u
+'

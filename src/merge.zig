@@ -168,11 +168,12 @@ pub fn apply(b: *Batch, original: Index, left: Index, right: Index, labels: [3]S
                     const l = (try s.repo.readObject(&x.?.oid)).data;
                     const r = (try s.repo.readObject(&y.?.oid)).data;
                     const orig = if (ancestor) |e| (try s.repo.readObject(&e.oid)).data else "";
-                    if (diff.binary(l) or diff.binary(r) or diff.binary(orig)) {
+                    const driver = (try @import("attr.zig").lookup(s, path)).get("merge");
+                    if (driver == .unset or driver.is("binary") or diff.binary(l) or diff.binary(r) or diff.binary(orig)) {
                         conflict = true;
                         try w.print("warning: Cannot merge binary files: {s} ({s} vs. {s})\n", .{ path, labels[0], labels[2] });
                     } else {
-                        const m = try merge_file.merge(a, l, orig, r, .{ .labels = labels, .style = merge_file.style(s.cfg.get("merge", "conflictstyle")), .algorithm = .{ .algorithm = .histogram } });
+                        const m = try merge_file.merge(a, l, orig, r, .{ .labels = labels, .favor = if (driver.is("union")) .both else .normal, .style = merge_file.style(s.cfg.get("merge", "conflictstyle")), .algorithm = .{ .algorithm = .histogram } });
                         merged.oid = try s.repo.writeObject(.blob, m.data);
                         conflict = m.conflicts != 0;
                     }

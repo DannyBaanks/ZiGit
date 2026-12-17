@@ -73,3 +73,29 @@ pub fn apply(s: *State, path: Str, driver: Value, data: Str, comptime direction:
     if (comptime std.mem.eql(u8, direction, "clean")) return s.fatal("{s}: clean filter '{s}' failed", .{ path, driver.value });
     return s.fatal("{s}: smudge filter {s} failed", .{ path, driver.value });
 }
+
+const Change = @import("diff_output.zig").Change;
+
+/// Change only the displayed data. Patch headers and raw records retain
+/// the original blob IDs. A textconv receives a filename, just like Git.
+pub fn prepareDiff(s: *State, c: *Change, textconv: bool) !void {
+    const driver = (try @import("attr.zig").lookup(s, c.path())).get("diff");
+    switch (driver) {
+        .unset => c.binary = true,
+        .set => c.binary = false,
+        .unspecified => {},
+        .value => |name| {
+            const section = try std.mem.concat(s.ctx.gpa, u8, &.{ "diff.", name });
+            if (s.cfg.get(section, "binary")) |v| c.binary = ci.enabled(v, false);
+            if (!textconv or c.old.oid.eql(c.new.oid)) return;
+            const command = s.cfg.get(section, "textconv") orelse return;
+            if (command.len == 0) return;
+            const cmd = try std.mem.concat(s.ctx.gpa, u8, &.{ command, " /proc/self/fd/0" });
+            for ([_]*@import("diff_output.zig").File{ &c.old, &c.new }) |file| {
+                if (file.mode & 0o170000 != 0o100000) continue;
+                file.data = try run(s, cmd, try file.load(s.repo), null) orelse return s.fatal("unable to read files to diff", .{});
+            }
+            c.binary = false;
+        },
+    }
+}
