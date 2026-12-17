@@ -417,84 +417,63 @@ t7502.79 leading -c core.commentchar and editor unsupported
 # t4202
 t4202.6 wrapping directives unsupported
 t4202.7 wrapping directives unsupported
-t4202.8 expected IDs require rev-parse :/subject
-t4202.9 diff filters deferred to F4
-t4202.10 diff filters deferred to F4
-t4202.11 diff filters deferred to F4
-t4202.12 diff filters deferred to F4
-t4202.13 diff filters deferred to F4
-t4202.14 diff filters deferred to F4
-t4202.15 pathspecs and --follow deferred to F4
-t4202.16 pathspecs and --follow deferred to F4
-t4202.17 pathspecs and --follow deferred to F4
-t4202.18 pathspecs and --follow deferred to F4
-t4202.19 pathspecs and --follow deferred to F4
-t4202.20 pathspecs and --follow deferred to F4
-t4202.21 pathspecs and --follow deferred to F4
-t4202.22 --no-walk and show ordering unsupported
-t4202.23 --no-walk and show ordering unsupported
-t4202.24 --no-walk and show ordering unsupported
-t4202.25 --no-walk and show ordering unsupported
-t4202.26 --no-walk and show ordering unsupported
-t4202.27 grep filters and their fixture unsupported
-t4202.28 grep filters and their fixture unsupported
-t4202.29 grep filters and their fixture unsupported
-t4202.30 grep filters and their fixture unsupported
-t4202.31 grep filters and their fixture unsupported
-t4202.32 grep filters and their fixture unsupported
-t4202.33 grep filters and their fixture unsupported
-t4202.34 grep filters and their fixture unsupported
-t4202.35 grep filters and their fixture unsupported
-t4202.36 grep filters and their fixture unsupported
-t4202.37 grep filters and their fixture unsupported
-t4202.38 grep filters and their fixture unsupported
-t4202.39 grep filters and their fixture unsupported
-t4202.40 grep filters and their fixture unsupported
-t4202.41 grep settings on other porcelain use built Git
+t4202.9 log --diff-filter unsupported
+t4202.10 log --diff-filter unsupported
+t4202.11 log --diff-filter unsupported
+t4202.12 log --diff-filter unsupported
+t4202.13 log --diff-filter unsupported
+t4202.14 log --diff-filter unsupported
+t4202.15 rename following unsupported
+t4202.16 rename following unsupported
+t4202.17 rename following unsupported
+t4202.19 rename following unsupported
+t4202.20 rename following unsupported
+t4202.21 rename following unsupported
+t4202.24 --line-prefix unsupported
+t4202.37 PCRE unavailable
+t4202.38 grep.patternType configuration unsupported
+t4202.40 grep.patternType configuration unsupported
+t4202.41 grep.patternType configuration unsupported
 t4202.42 grep settings on other porcelain use built Git
 t4202.43 grep settings on other porcelain use built Git
 t4202.44 grep settings on other porcelain use built Git
-t4202.45 author, committer and grep filters unsupported
-t4202.46 author, committer and grep filters unsupported
-t4202.47 author, committer and grep filters unsupported
-t4202.48 author, committer and grep filters unsupported
-t4202.49 author, committer and grep filters unsupported
+t4202.45 colored grep matches unsupported
+t4202.46 colored grep matches unsupported
+t4202.47 colored grep matches unsupported
+t4202.48 colored grep matches unsupported
+t4202.49 colored grep matches unsupported
 t4202.50 graph rendering unsupported
 t4202.51 graph rendering unsupported
-t4202.52 graph fixtures, rendering and diff-tree unsupported
-t4202.53 graph fixtures, rendering and diff-tree unsupported
-t4202.54 graph fixtures, rendering and diff-tree unsupported
-t4202.55 graph fixtures, rendering and diff-tree unsupported
-t4202.56 graph fixtures, rendering and diff-tree unsupported
-t4202.57 graph fixtures, rendering and diff-tree unsupported
-t4202.58 graph fixtures, rendering and diff-tree unsupported
-t4202.59 graph fixtures, rendering and diff-tree unsupported
-t4202.60 graph fixtures, rendering and diff-tree unsupported
-t4202.61 log decoration configuration unsupported
-t4202.62 log decoration configuration unsupported
-t4202.63 decoration filtering and simplify-by-decoration unsupported
-t4202.64 decoration filtering and simplify-by-decoration unsupported
-t4202.65 decoration filtering and simplify-by-decoration unsupported
-t4202.66 decoration filtering and simplify-by-decoration unsupported
-t4202.67 decoration filtering and simplify-by-decoration unsupported
-t4202.68 decoration filtering and simplify-by-decoration unsupported
-t4202.69 decoration filtering and simplify-by-decoration unsupported
-t4202.70 decoration filtering and simplify-by-decoration unsupported
-t4202.71 decoration filtering and simplify-by-decoration unsupported
-t4202.72 decoration filtering and simplify-by-decoration unsupported
-t4202.73 decoration filtering and simplify-by-decoration unsupported
-t4202.74 decoration filtering and simplify-by-decoration unsupported
-t4202.75 decoration filtering and simplify-by-decoration unsupported
-t4202.76 decoration filtering and simplify-by-decoration unsupported
-t4202.77 decoration filtering and simplify-by-decoration unsupported
-t4202.78 decoration filtering and simplify-by-decoration unsupported
-t4202.79 config and terminal decoration defaults unsupported
+t4202.53 graph rendering unsupported
+t4202.54 graph rendering unsupported
+t4202.55 graph rendering unsupported
+t4202.56 graph rendering unsupported
+t4202.58 graph rendering unsupported
+t4202.60 graph rendering unsupported
+t4202.61 decoration configuration and ref filtering incomplete
+t4202.62 decoration configuration and ref filtering incomplete
+t4202.63 decoration configuration and ref filtering incomplete
+t4202.64 decoration configuration and ref filtering incomplete
+t4202.65 decoration configuration and ref filtering incomplete
+t4202.66 decoration configuration and ref filtering incomplete
+t4202.67 decoration configuration and ref filtering incomplete
+t4202.68 decoration configuration and ref filtering incomplete
+t4202.69 decoration configuration and ref filtering incomplete
+t4202.70 decoration configuration and ref filtering incomplete
+t4202.71 decoration configuration and ref filtering incomplete
+t4202.72 decoration configuration and ref filtering incomplete
+t4202.74 decoration configuration and ref filtering incomplete
+t4202.75 decoration configuration and ref filtering incomplete
+t4202.76 decoration configuration and ref filtering incomplete
+t4202.77 decoration configuration and ref filtering incomplete
+t4202.78 decoration configuration and ref filtering incomplete
+t4202.79 decoration configuration and ref filtering incomplete
 t4202.80 config and terminal decoration defaults unsupported
 t4202.81 reflog and whatchanged outside log scope
 t4202.82 reflog and whatchanged outside log scope
-t4202.83 log.abbrevCommit configuration unsupported
-t4202.84 path history and --follow deferred to F4
-t4202.85 path history and --follow deferred to F4
+t4202.83 log.abbrevCommit config unsupported
+t4202.84 --follow unsupported
+t4202.85 --follow unsupported
 t4202.86 graph rendering and option interactions unsupported
 t4202.87 graph rendering and option interactions unsupported
 t4202.88 graph rendering and option interactions unsupported
@@ -511,12 +490,10 @@ t4202.98 graph rendering and option interactions unsupported
 t4202.99 graph rendering and option interactions unsupported
 t4202.100 graph rendering and option interactions unsupported
 t4202.101 graph rendering and option interactions unsupported
-t4202.102 parent-directory pathspec deferred to F4
+t4202.102 parent-directory pathspec unsupported
 t4202.103 signed history fixtures and signature verification unsupported
 t4202.104 signed history fixtures and signature verification unsupported
 t4202.105 signed history fixtures and signature verification unsupported
-t4202.106 signed history fixtures and signature verification unsupported
-t4202.107 signed history fixtures and signature verification unsupported
 t4202.108 signed history fixtures and signature verification unsupported
 t4202.109 signed history fixtures and signature verification unsupported
 t4202.110 signed history fixtures and signature verification unsupported
@@ -539,23 +516,14 @@ t4202.126 signed history fixtures and signature verification unsupported
 t4202.127 signed history fixtures and signature verification unsupported
 t4202.128 signed history fixtures and signature verification unsupported
 t4202.129 signed history fixtures and signature verification unsupported
-t4202.130 graph and --no-walk unsupported
 t4202.132 broken HEAD diagnostics differ
 t4202.133 broken HEAD diagnostics differ
-t4202.134 --branches selector unsupported
-t4202.135 --ignore-missing and revision stdin unsupported
-t4202.136 --ignore-missing and revision stdin unsupported
-t4202.137 --source labels and fixtures unsupported
 t4202.138 --source labels and fixtures unsupported
 t4202.139 --source labels and fixtures unsupported
 t4202.140 --source labels and fixtures unsupported
-t4202.141 promisor filtering unsupported
-t4202.145 author filtering fixture and --invert-grep unsupported
-t4202.146 author filtering fixture and --invert-grep unsupported
 
 # t4205
-t4205.14 diffstat deferred to F4
-t4205.15 diffstat deferred to F4
+t4205.15 upstream expected failure for NUL termination with --stat
 t4205.16 reflog walks unsupported
 t4205.17 reflog walks unsupported
 t4205.18 reflog walks unsupported
@@ -563,44 +531,27 @@ t4205.19 reflog walks unsupported
 t4205.20 reflog walks unsupported
 t4205.21 reflog walks unsupported
 t4205.22 reflog walks unsupported
-t4205.24 alignment, padding and display width unsupported
-t4205.25 alignment, padding and display width unsupported
-t4205.26 alignment, padding and display width unsupported
-t4205.27 alignment, padding and display width unsupported
-t4205.28 alignment, padding and display width unsupported
-t4205.29 alignment, padding and display width unsupported
-t4205.30 alignment, padding and display width unsupported
-t4205.31 alignment, padding and display width unsupported
-t4205.32 alignment, padding and display width unsupported
-t4205.33 alignment, padding and display width unsupported
-t4205.34 alignment, padding and display width unsupported
-t4205.35 alignment, padding and display width unsupported
-t4205.36 alignment, padding and display width unsupported
-t4205.37 alignment, padding and display width unsupported
-t4205.38 alignment, padding and display width unsupported
-t4205.39 alignment, padding and display width unsupported
-t4205.40 alignment, padding and display width unsupported
-t4205.41 alignment, padding and display width unsupported
-t4205.42 alignment, padding and display width unsupported
-t4205.43 alignment, padding and display width unsupported
-t4205.44 alignment, padding and display width unsupported
-t4205.45 alignment, padding and display width unsupported
-t4205.46 alignment, padding and display width unsupported
-t4205.47 alignment, padding and display width unsupported
-t4205.48 alignment, padding and display width unsupported
-t4205.49 alignment, padding and display width unsupported
-t4205.50 alignment, padding and display width unsupported
-t4205.51 alignment, padding and display width unsupported
-t4205.52 alignment, padding and display width unsupported
-t4205.53 alignment, padding and display width unsupported
-t4205.54 alignment, padding and display width unsupported
-t4205.55 alignment, padding and display width unsupported
+t4205.24 display columns, wrapping and padding incomplete
+t4205.26 display columns, wrapping and padding incomplete
+t4205.27 display columns, wrapping and padding incomplete
+t4205.28 display columns, wrapping and padding incomplete
+t4205.33 display columns, wrapping and padding incomplete
+t4205.37 display columns, wrapping and padding incomplete
+t4205.39 display columns, wrapping and padding incomplete
+t4205.40 display columns, wrapping and padding incomplete
+t4205.41 display columns, wrapping and padding incomplete
+t4205.42 display columns, wrapping and padding incomplete
+t4205.44 display columns, wrapping and padding incomplete
+t4205.46 display columns, wrapping and padding incomplete
+t4205.48 display columns, wrapping and padding incomplete
+t4205.49 display columns, wrapping and padding incomplete
+t4205.50 display columns, wrapping and padding incomplete
+t4205.53 display columns, wrapping and padding incomplete
+t4205.54 display columns, wrapping and padding incomplete
 t4205.58 human date mode unsupported
-t4205.59 --no-walk and tag selection unsupported
-t4205.60 --no-walk and tag selection unsupported
-t4205.61 --no-walk and tag selection unsupported
+t4205.60 requires amended commit from skipped date and padding fixtures
+t4205.61 requires tag chain and amendment from skipped t4205.60
 t4205.62 parameterized decoration placeholder unsupported
-t4205.63 trailer parsing, formatting and setup unsupported
 t4205.64 trailer parsing, formatting and setup unsupported
 t4205.65 trailer parsing, formatting and setup unsupported
 t4205.66 trailer parsing, formatting and setup unsupported
@@ -617,7 +568,6 @@ t4205.76 trailer parsing, formatting and setup unsupported
 t4205.77 trailer parsing, formatting and setup unsupported
 t4205.78 trailer parsing, formatting and setup unsupported
 t4205.79 trailer parsing, formatting and setup unsupported
-t4205.80 trailer parsing, formatting and setup unsupported
 t4205.81 trailer parsing, formatting and setup unsupported
 t4205.82 trailer parsing, formatting and setup unsupported
 t4205.83 trailer parsing, formatting and setup unsupported
@@ -630,38 +580,28 @@ t4205.89 trailer parsing, formatting and setup unsupported
 t4205.90 trailer parsing, formatting and setup unsupported
 t4205.91 trailer parsing, formatting and setup unsupported
 t4205.92 trailer parsing, formatting and setup unsupported
-t4205.93 source and bisect placeholders unsupported
 t4205.94 source and bisect placeholders unsupported
 t4205.95 source and bisect placeholders unsupported
 t4205.96 source and bisect placeholders unsupported
 t4205.97 source and bisect placeholders unsupported
 t4205.98 source and bisect placeholders unsupported
-t4205.99 source and bisect placeholders unsupported
 t4205.100 source and bisect placeholders unsupported
-t4205.101 reference pretty format unsupported
-t4205.102 reference pretty format unsupported
-t4205.103 reference pretty format unsupported
-t4205.104 reference pretty format unsupported
-t4205.105 reference pretty format unsupported
-t4205.106 reference pretty format unsupported
-t4205.107 reference pretty format unsupported
+t4205.106 reflog walking unsupported
+t4205.107 reference color output unsupported
 t4205.108 describe placeholder unsupported
 t4205.109 describe placeholder unsupported
 t4205.110 describe placeholder unsupported
 t4205.111 describe placeholder unsupported
 t4205.112 describe placeholder unsupported
-t4205.113 padding, wrapping and truncation directives unsupported
-t4205.114 padding, wrapping and truncation directives unsupported
-t4205.115 padding, wrapping and truncation directives unsupported
-t4205.116 padding, wrapping and truncation directives unsupported
-t4205.117 padding, wrapping and truncation directives unsupported
-t4205.118 padding, wrapping and truncation directives unsupported
-t4205.119 padding, wrapping and truncation directives unsupported
+t4205.113 display columns, wrapping and padding incomplete
+t4205.115 display columns, wrapping and padding incomplete
+t4205.118 display columns, wrapping and padding incomplete
+t4205.119 display columns, wrapping and padding incomplete
 t4205.120 expensive large payload prerequisites unavailable
 t4205.121 expensive large payload prerequisites unavailable
 t4205.122 expensive large payload prerequisites unavailable
 t4205.123 expensive large payload prerequisites unavailable
-t4205.124 Unicode column alignment unsupported
+t4205.124 upstream expected failure for wide and decomposed display columns
 
 # t6000
 t6000.2 object enumeration with pathspecs unsupported
@@ -684,44 +624,24 @@ t6000.18 pack and unpacked traversal unsupported
 t6006.12 display-width truncation unsupported
 t6006.20 color escapes unsupported
 t6006.22 color directives and terminal policy unsupported
-t6006.23 color directives and terminal policy unsupported
 t6006.24 color directives and terminal policy unsupported
 t6006.25 color directives and terminal policy unsupported
 t6006.26 color directives and terminal policy unsupported
-t6006.27 color directives and terminal policy unsupported
 t6006.28 color directives and terminal policy unsupported
-t6006.29 color directives and terminal policy unsupported
-t6006.30 color directives and terminal policy unsupported
 t6006.31 color directives and terminal policy unsupported
 t6006.32 color directives and terminal policy unsupported
 t6006.33 color directives and terminal policy unsupported
-t6006.34 color directives and terminal policy unsupported
 t6006.35 color directives and terminal policy unsupported
-t6006.36 color directives and terminal policy unsupported
-t6006.37 color directives and terminal policy unsupported
 t6006.38 color directives and terminal policy unsupported
 t6006.39 color directives and terminal policy unsupported
 t6006.40 color directives and terminal policy unsupported
-t6006.41 color directives and terminal policy unsupported
 t6006.42 color directives and terminal policy unsupported
-t6006.43 color directives and terminal policy unsupported
 t6006.44 color directives and terminal policy unsupported
 t6006.45 color directives and terminal policy unsupported
-t6006.46 color directives and terminal policy unsupported
 t6006.47 color directives and terminal policy unsupported
-t6006.51 display-width truncation unsupported
-t6006.52 display-width truncation unsupported
-t6006.53 display-width truncation unsupported
 t6006.57 display-width truncation unsupported
 t6006.58 display-width truncation unsupported
 t6006.59 display-width truncation unsupported
-t6006.63 git show and conditional separators outside log scope
-t6006.64 git show and conditional separators outside log scope
-t6006.65 git show and conditional separators outside log scope
-t6006.66 git show and conditional separators outside log scope
-t6006.67 git show and conditional separators outside log scope
-t6006.68 git show and conditional separators outside log scope
-t6006.69 git show and conditional separators outside log scope
 t6006.73 reflog walks unsupported
 t6006.74 reflog walks unsupported
 t6006.75 reflog walks unsupported
@@ -1864,3 +1784,178 @@ t3403.16  Interactive rebase scripts and edited todo actions are outside F5.
 t3403.17  Interactive rebase scripts and edited todo actions are outside F5.
 t3403.18  Interactive rebase scripts and edited todo actions are outside F5.
 t3403.19  Interactive rebase scripts and edited todo actions are outside F5.
+
+# F8 history
+t1507.2 upstream tracking syntax and reflog selectors unsupported
+t1507.3 upstream tracking syntax and reflog selectors unsupported
+t1507.4 upstream tracking syntax and reflog selectors unsupported
+t1507.5 upstream tracking syntax and reflog selectors unsupported
+t1507.6 upstream tracking syntax and reflog selectors unsupported
+t1507.7 upstream tracking syntax and reflog selectors unsupported
+t1507.9 upstream tracking syntax and reflog selectors unsupported
+t1507.11 upstream tracking syntax and reflog selectors unsupported
+t1507.13 upstream tracking syntax and reflog selectors unsupported
+t1507.17 upstream tracking syntax and reflog selectors unsupported
+t1507.18 upstream tracking syntax and reflog selectors unsupported
+t1507.19 upstream tracking syntax and reflog selectors unsupported
+t1507.21 upstream tracking syntax and reflog selectors unsupported
+t1507.22 upstream tracking syntax and reflog selectors unsupported
+t1507.23 upstream tracking syntax and reflog selectors unsupported
+t1507.25 upstream tracking syntax and reflog selectors unsupported
+t1507.26 upstream tracking syntax and reflog selectors unsupported
+t1507.27 upstream tracking syntax and reflog selectors unsupported
+t1507.28 reflog-like path parsing after colon differs
+t1507.29 reflog-like path parsing after colon differs
+t4201.6 shortlog wrapping and continuation indentation incomplete
+t4201.7 shortlog wrapping and continuation indentation incomplete
+t4201.8 shortlog wrapping and continuation indentation incomplete
+t4201.9 shortlog wrapping and continuation indentation incomplete
+t4201.10 non-repository argument diagnostics differ
+t4201.12 shortlog recoding incomplete
+t4201.14 --output unsupported
+t4201.18 trailer, format and multiple grouping modes unsupported
+t4201.19 trailer, format and multiple grouping modes unsupported
+t4201.20 trailer, format and multiple grouping modes unsupported
+t4201.22 trailer, format and multiple grouping modes unsupported
+t4201.23 trailer, format and multiple grouping modes unsupported
+t4201.24 trailer, format and multiple grouping modes unsupported
+t4201.25 trailer, format and multiple grouping modes unsupported
+t4201.26 trailer, format and multiple grouping modes unsupported
+t4201.28 trailer, format and multiple grouping modes unsupported
+t4201.29 trailer, format and multiple grouping modes unsupported
+t4201.30 trailer, format and multiple grouping modes unsupported
+t6012.6 path simplification and merge parent rewriting differ
+t6012.7 path simplification and merge parent rewriting differ
+t6012.8 path simplification and merge parent rewriting differ
+t6012.9 path simplification and merge parent rewriting differ
+t6012.10 --simplify-merges unsupported
+t6012.11 --simplify-merges unsupported
+t6012.12 --simplify-merges unsupported
+t6012.13 --simplify-merges unsupported
+t6012.21 --exclude-first-parent-only unsupported
+t6012.24 --exclude-first-parent-only unsupported
+t6012.25 --exclude-first-parent-only unsupported
+t6012.26 path simplification and merge parent rewriting differ
+t6012.27 path simplification and merge parent rewriting differ
+t6012.31 --show-pulls unsupported
+t6012.32 path simplification and merge parent rewriting differ
+t6012.33 --simplify-merges unsupported
+t6012.34 --simplify-merges unsupported
+t6012.36 --show-pulls unsupported
+t6012.37 path simplification and merge parent rewriting differ
+t6012.38 --show-pulls unsupported
+t6012.39 path simplification and merge parent rewriting differ
+t6012.40 --simplify-merges unsupported
+t6012.41 --simplify-merges unsupported
+t6012.42 --simplify-merges unsupported
+t6018.7 upstream expected failure for detached --glob arguments
+t6018.8 upstream expected failure for detached --glob arguments
+t6018.94 upstream expected failure for detached --glob arguments
+t6018.95 upstream expected failure for detached --glob arguments
+t6019.14 ancestry-limited merge simplification differs for a dropped path
+t6019.15 ancestry-limited merge simplification differs for a dropped path
+t6101.17 legacy grafts unsupported
+t6120.28 rev-parse cannot resolve describe suffixes
+t6120.59 deprecated stdin alias warning differs
+t6120.64 submodule handling unsupported
+t6120.65 submodule handling unsupported
+t6120.66 submodule handling unsupported
+t6120.67 requires skipped submodule setup
+t6120.68 blob introduction search unsupported
+t6120.69 blob introduction search unsupported
+t6120.70 blob introduction search unsupported
+t6120.71 tagged blob diagnostics differ
+t6120.91 requires unique-file from the skipped blob introduction fixture
+t6120.92 requires the skipped unique-file and taggerdate setup
+t7004.4 case folding for tag list and sort unsupported
+t7004.18 case folding for tag list and sort unsupported
+t7004.44 column output unsupported
+t7004.45 column output unsupported
+t7004.54 tag editor and TAG_EDITMSG lifecycle unsupported
+t7004.57 tag editor and TAG_EDITMSG lifecycle unsupported
+t7004.76 tag --format atoms and color unsupported
+t7004.77 signed tags and verification out of scope
+t7004.78 signed tags and verification out of scope
+t7004.79 signed tags and verification out of scope
+t7004.80 signed tags and verification out of scope
+t7004.81 signed tags and verification out of scope
+t7004.82 signed tags and verification out of scope
+t7004.83 signed tags and verification out of scope
+t7004.84 signed tags and verification out of scope
+t7004.85 signed tags and verification out of scope
+t7004.86 signed tags and verification out of scope
+t7004.87 signed tags and verification out of scope
+t7004.88 signed tags and verification out of scope
+t7004.89 signed tags and verification out of scope
+t7004.90 signed tags and verification out of scope
+t7004.91 signed tags and verification out of scope
+t7004.92 signed tags and verification out of scope
+t7004.93 signed tags and verification out of scope
+t7004.94 signed tags and verification out of scope
+t7004.95 signed tags and verification out of scope
+t7004.96 signed tags and verification out of scope
+t7004.97 signed tags and verification out of scope
+t7004.98 signed tags and verification out of scope
+t7004.99 signed tags and verification out of scope
+t7004.100 signed tags and verification out of scope
+t7004.101 signed tags and verification out of scope
+t7004.102 signed tags and verification out of scope
+t7004.103 signed tags and verification out of scope
+t7004.104 signed tags and verification out of scope
+t7004.105 signed tags and verification out of scope
+t7004.106 signed tags and verification out of scope
+t7004.107 signed tags and verification out of scope
+t7004.108 signed tags and verification out of scope
+t7004.109 signed tags and verification out of scope
+t7004.110 signed tags and verification out of scope
+t7004.111 signed tags and verification out of scope
+t7004.112 signed tags and verification out of scope
+t7004.113 signed tags and verification out of scope
+t7004.114 signed tags and verification out of scope
+t7004.115 signed tags and verification out of scope
+t7004.116 signed tags and verification out of scope
+t7004.117 signed tags and verification out of scope
+t7004.118 signed tags and verification out of scope
+t7004.119 signed tags and verification out of scope
+t7004.120 signed tags and verification out of scope
+t7004.121 signed tags and verification out of scope
+t7004.122 signed tags and verification out of scope
+t7004.123 signed tags and verification out of scope
+t7004.124 signed tags and verification out of scope
+t7004.125 signed tags and verification out of scope
+t7004.126 signed tags and verification out of scope
+t7004.127 signed tags and verification out of scope
+t7004.128 signed tags and verification out of scope
+t7004.129 signed tags and verification out of scope
+t7004.130 signed tags and verification out of scope
+t7004.133 tag editor and TAG_EDITMSG lifecycle unsupported
+t7004.135 tag editor and TAG_EDITMSG lifecycle unsupported
+t7004.159 incompatible tag option diagnostics differ
+t7004.169 tag --merged and --no-merged unsupported
+t7004.171 tag --merged and --no-merged unsupported
+t7004.178 nested tag targets and advice incomplete
+t7004.179 nested tag targets and advice incomplete
+t7004.185 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.187 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.188 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.189 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.190 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.191 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.192 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.193 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.194 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.196 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.197 tag.sort, sort key validation and versionsort suffix config unsupported
+t7004.200 tag --format atoms and color unsupported
+t7004.201 tag --format atoms and color unsupported
+t7004.204 tag --format atoms and color unsupported
+t7004.205 signed tags and verification out of scope
+t7004.206 tag --format atoms and color unsupported
+t7004.207 tag --format color configuration unsupported
+t7004.209 tag --merged and --no-merged unsupported
+t7004.210 tag --merged and --no-merged unsupported
+t7004.211 tag --merged and --no-merged unsupported
+t7004.212 tag --merged and --no-merged unsupported
+t7004.213 tag --merged and --no-merged unsupported
+t7004.217 tag editor and TAG_EDITMSG lifecycle unsupported
+t7004.218 tag editor and TAG_EDITMSG lifecycle unsupported

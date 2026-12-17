@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -35,6 +35,17 @@ while test "$1" = -C; do
 done
 # Transport and F5 suites build fixtures with Git and route only their commands.
 case "$SUITE" in
+    t420[125]*|t600[03569]*|t601[289]*|t6101*|t6120*|t7004*|t1507*)
+        if test "$1" = -c; then
+            case "$3" in log|rev-list|rev-parse|show|describe|tag|shortlog|name-rev)
+                export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="${2%%=*}" GIT_CONFIG_VALUE_0="${2#*=}"
+                shift 2 ;;
+            esac
+        fi
+        case "$1" in
+            log|rev-list|rev-parse|show|describe|tag|shortlog|name-rev) exec "$ZIGIT" "$@" ;;
+            *) exec "$BUILT_GIT" "$@" ;;
+        esac ;;
     t5500-*|t5510-*|t5512-*|t5516-*|t5601-*)
         case "$1" in
             ls-remote|clone|fetch|push|upload-pack|receive-pack) exec "$ZIGIT" "$@" ;;
@@ -113,6 +124,7 @@ for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t14
               t1003-read-tree-prefix t3006-ls-files-long \
               t0001-init t7501-commit-basic-functionality t7502-commit-porcelain t4202-log t4205-log-pretty-formats \
               t6000-rev-list-misc t6006-rev-list-format \
+              t6003-rev-list-topo-order t6005-rev-list-count t6009-rev-list-parent t6012-rev-list-simplify t6018-rev-list-glob t6019-rev-list-ancestry-path t6101-rev-parse-parents t6120-describe t7004-tag t1507-rev-parse-upstream t4201-shortlog \
               t0008-ignores t3700-add t3600-rm t7060-wtstatus t7064-wtstatus-pv2 t7061-wtstatus-ignore t7508-status \
               t4000-diff-format t4001-diff-rename t4002-diff-basic t4003-diff-rename-1 t4013-diff-various \
               t4015-diff-whitespace t4017-diff-retval t4033-diff-patience t4050-diff-histogram t4052-stat-output \
