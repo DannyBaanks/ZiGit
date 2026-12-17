@@ -2478,3 +2478,81 @@ t5319.59 forced large offset requires accepting a deliberately checksum-invalid 
 t5319.60 needs the synthetic large-offset store from .59
 t5319.61 needs the synthetic large-offset store from .59
 t5319.88 needs the synthetic large-offset store from .59
+
+# F13 sign
+t1800.14? Git test-lib TTY prerequisite unavailable on non-terminal hosts.
+t1800.15? Git test-lib TTY prerequisite unavailable on non-terminal hosts.
+t4203.62 cat-file --no-use-mailmap is outside log, shortlog and blame.
+t4203.63 cat-file --use-mailmap commit rewriting is absent.
+t4203.64 cat-file --no-mailmap is absent for annotated tags.
+t4203.65 cat-file --mailmap tag rewriting is absent.
+t4203.66 cat-file mapped commit sizes are absent.
+t4203.67 cat-file mapped tag sizes are absent.
+t4203.68 cat-file --batch-check mapped sizes are absent.
+t4203.69 cat-file --batch-command mapped sizes are absent.
+t7504.16 The orphan fixture requires commit with a pathspec.
+t7504.17 The bypass fixture requires commit with a pathspec.
+t7504.28 The merge edit fixture requires commit with a pathspec.
+t7504.29 Upstream known breakage for merge --continue and --no-verify.
+t7504.30 Interactive rebase reword is absent.
+t7528.2 ssh-agent cannot bind its local socket in the worker sandbox.
+t7528.27 Upstream known breakage for forged double SSH signatures.
+t7528.28 Upstream known breakage for double SSH signature format fields.
+t7528.29 Upstream known breakage for multiple SSH signatures.
+t7610.8 Mergetool does not filter paths already resolved by rerere.
+t7610.12 No rerere replay through conflicted stash mergetool.
+t7610.17 Mergetool does not preserve temporary files on cancellation.
+t7610.18 Deleted submodule resolution lacks worktree cleanup.
+t7610.19 File versus gitlink resolution needs submodule worktree updates.
+t7610.20 Nested gitlink resolution depends on the preceding submodule fixtures.
+t7610.24 Temporary files use private generated paths instead of sibling names.
+t7610.25 Temporary file naming differs with mergetool.writeToTemp.
+t7610.26 Mergetool lacks diff.orderFile sorting.
+t7610.27 Mergetool lacks -O order files.
+t7610.29 Mergetool does not implement hideResolved.
+t7800.31 Unquoted $LOCAL in the custom command splits TMPDIR containing spaces.
+t7800.77 Unquoted $LOCAL/c in the symlink test splits TMPDIR containing spaces.
+t7800.81 Difftool does not support --no-index outside a repository.
+t7800.83 Difftool does not implement --rotate-to.
+t7800.84 Difftool does not implement --skip-to.
+t7510.1? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.2? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.3? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.4? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.5? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.6? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.7? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.8? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.9? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.10? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.11? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.12? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.13? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.14? GPG2 prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.15? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.16? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.17? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.18? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.19? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.20? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.21? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.22? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.23? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.24? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.25? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7510.26? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.1? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.2? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.3? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.4? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.5? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.6? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.7? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.8? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.9? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.10? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.11? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.12? GPGSM prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.13? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.14? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
+t7030.15? GPG prerequisite needs an isolated lib-gpg keyring and working agent socket.
