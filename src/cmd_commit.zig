@@ -128,7 +128,7 @@ const Options = struct {
     }
 };
 
-fn cleanup(a: mem.Allocator, raw: Str, mode: Cleanup, comment: u8) !Str {
+pub fn cleanup(a: mem.Allocator, raw: Str, mode: Cleanup, comment: u8) !Str {
     if (mode == .verbatim) return raw;
     var lines = mem.splitScalar(u8, raw, '\n');
     var out: std.Io.Writer.Allocating = .init(a);

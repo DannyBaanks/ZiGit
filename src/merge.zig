@@ -126,6 +126,10 @@ fn duplicate(s: *State, idx: Index) !Index {
     return copy;
 }
 pub fn apply(b: *Batch, original: Index, left: Index, right: Index, labels: [3]Str) !Result {
+    return applyWithAutoTree(b, original, left, right, labels, true);
+}
+// Mail replay stores the two reconstructed trees, without an AUTO_MERGE tree.
+pub fn applyWithAutoTree(b: *Batch, original: Index, left: Index, right: Index, labels: [3]Str, write_auto: bool) !Result {
     const s = b.s;
     const a = s.ctx.gpa;
     const w = s.ctx.out;
@@ -193,7 +197,7 @@ pub fn apply(b: *Batch, original: Index, left: Index, right: Index, labels: [3]S
         } else if (chosen) |e| try result.put(a, e.*);
     }
     try replace(b, work, false);
-    const auto = try ci.writeTree(s, &.{});
+    const auto = if (write_auto) try ci.writeTree(s, &.{}) else Oid{ .algo = s.repo.algo };
     if (conflicts.items.len > 0) s.idx = result;
     return .{ .auto = auto, .paths = conflicts.items };
 }

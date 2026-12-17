@@ -83,6 +83,8 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
 
     if (std.mem.eql(u8, cmd, "init")) {
         @import("cmd_init.zig").run(&ctx, args);
+    } else if (@import("cmd_patch.zig").handles(cmd)) {
+        @import("cmd_patch.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "remote")) {
         @import("remote.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "pull")) {

@@ -2147,3 +2147,175 @@ t1091.68 check-rules non-cone mode outside the requested commands
 t1091.69 check-rules defaults outside the requested commands
 t1091.70 check-rules quoting outside the requested commands
 t1091.71 check-rules NUL termination outside the requested commands
+# F11 apply
+t4107.11  Inaccurate EOF with a whitespace-normalized preimage differs
+t4108.5  rerere conflict recordings unavailable
+t4111.7  Inside the Git directory, traditional names resolve against the worktree
+t4111.8  Inside the Git directory, traditional names resolve against the worktree
+t4111.9  Inside the Git directory, traditional names resolve against the worktree
+t4111.10  Inside the Git directory, traditional names resolve against the worktree
+t4114.2  Batch requires stable parent directories during file and directory transitions
+t4114.3  Batch requires stable parent directories during file and directory transitions
+t4114.4  Batch requires stable parent directories during file and directory transitions
+t4114.5  Batch requires stable parent directories during file and directory transitions
+t4114.11  Batch requires stable parent directories during file and directory transitions
+t4114.12  Batch requires stable parent directories during file and directory transitions
+t4120.4  Partially quoted traditional prefixes unsupported
+t4122.2  Replacing a symlink with a directory cannot be staged in one batch
+t4122.3  Replacing a symlink with a directory cannot be staged in one batch
+t4124.59  Whitespace fixing with missing trailing context or CRLF differs
+t4124.66  Whitespace fixing with missing trailing context or CRLF differs
+t4124.67  Whitespace fixing with missing trailing context or CRLF differs
+t4124.68  Whitespace fixing with missing trailing context or CRLF differs
+t4124.69  Whitespace fixing with missing trailing context or CRLF differs
+t4124.71  Whitespace fixing with missing trailing context or CRLF differs
+t4124.72  Whitespace fixing with missing trailing context or CRLF differs
+t4124.73  Whitespace fixing with missing trailing context or CRLF differs
+t4124.74  Whitespace fixing with missing trailing context or CRLF differs
+t4124.75  Whitespace fixing with missing trailing context or CRLF differs
+t4125.4  Reverse matching against whitespace-normalized context differs
+t4131.2  No --build-fake-ancestor output
+t4131.3  No --build-fake-ancestor output
+t4135.15  Quoted traditional filename is marked known breakage upstream
+t4135.20  Subversion single-sided diff header unsupported
+t4139.3  --unsafe-paths is deliberately unsupported, traversal stays blocked
+t4139.7  --unsafe-paths is deliberately unsupported, traversal stays blocked
+t4141.1  EXPENSIVE prerequisite disabled, generates a one GiB input
+# F11 format-patch
+t4014.16  Upstream TODO for quoting and encoding recipient addresses
+t4014.20  Upstream TODO for quoting and encoding recipient addresses
+t4014.21  Upstream TODO for quoting and encoding recipient addresses
+t4014.23  Upstream TODO for quoting and encoding recipient addresses
+t4014.24  Upstream TODO for quoting and encoding recipient addresses
+t4014.42  Non-pathname reroll count is rejected
+t4014.44  Message threading and reply headers unavailable
+t4014.45  Message threading and reply headers unavailable
+t4014.46  Message threading and reply headers unavailable
+t4014.47  Message threading and reply headers unavailable
+t4014.48  Message threading and reply headers unavailable
+t4014.49  Message threading and reply headers unavailable
+t4014.50  Message threading and reply headers unavailable
+t4014.51  Message threading and reply headers unavailable
+t4014.52  Message threading and reply headers unavailable
+t4014.53  Message threading and reply headers unavailable
+t4014.54  Message threading and reply headers unavailable
+t4014.55  Message threading and reply headers unavailable
+t4014.56  Message threading and reply headers unavailable
+t4014.60  Custom diff options or cover shortlog wrapping unavailable
+t4014.61  Custom diff options or cover shortlog wrapping unavailable
+t4014.62  Custom diff options or cover shortlog wrapping unavailable
+t4014.63  Long-subject fixture is created by the skipped cover-letter wrap case
+t4014.64  Subdirectory output path differs
+t4014.67  Reply headers unavailable
+t4014.69  Notes integration unavailable
+t4014.70  Notes integration unavailable
+t4014.71  Notes integration unavailable
+t4014.72  Notes integration unavailable
+t4014.73  Unsupported revision, path or diff option handling
+t4014.74  Unsupported revision, path or diff option handling
+t4014.75  Unsupported revision, path or diff option handling
+t4014.88  Signature file precedence differs
+t4014.89  Signature file precedence differs
+t4014.93  TTY prerequisite absent
+t4014.94  TTY prerequisite absent
+t4014.95  RFC header quoting, encoding or long-line wrapping differs
+t4014.96  RFC header quoting, encoding or long-line wrapping differs
+t4014.97  RFC header quoting, encoding or long-line wrapping differs
+t4014.98  RFC header quoting, encoding or long-line wrapping differs
+t4014.99  RFC header quoting, encoding or long-line wrapping differs
+t4014.100  RFC header quoting, encoding or long-line wrapping differs
+t4014.102  RFC header quoting, encoding or long-line wrapping differs
+t4014.103  RFC header quoting, encoding or long-line wrapping differs
+t4014.104  RFC header quoting, encoding or long-line wrapping differs
+t4014.105  RFC header quoting, encoding or long-line wrapping differs
+t4014.106  RFC header quoting, encoding or long-line wrapping differs
+t4014.107  RFC header quoting, encoding or long-line wrapping differs
+t4014.124  In-body author encoding differs
+t4014.125  Signoff placement in unusual message footers differs
+t4014.131  Signoff placement in unusual message footers differs
+t4014.134  Signoff placement in unusual message footers differs
+t4014.137  Signoff placement in unusual message footers differs
+t4014.138  Signoff placement in unusual message footers differs
+t4014.140  Signoff placement in unusual message footers differs
+t4014.141  Signoff placement in unusual message footers differs
+t4014.143  Relative diff paths unavailable
+t4014.144  Branch description and automatic cover letter policy unavailable
+t4014.145  Branch description and automatic cover letter policy unavailable
+t4014.146  Branch description and automatic cover letter policy unavailable
+t4014.147  Branch description and automatic cover letter policy unavailable
+t4014.148  Branch description and automatic cover letter policy unavailable
+t4014.149  Branch description and automatic cover letter policy unavailable
+t4014.150  Branch description and automatic cover letter policy unavailable
+t4014.151  Branch description and automatic cover letter policy unavailable
+t4014.152  Branch description and automatic cover letter policy unavailable
+t4014.153  Branch description and automatic cover letter policy unavailable
+t4014.154  Branch description and automatic cover letter policy unavailable
+t4014.155  Branch description and automatic cover letter policy unavailable
+t4014.156  Branch description and automatic cover letter policy unavailable
+t4014.157  Branch description and automatic cover letter policy unavailable
+t4014.158  Branch description and automatic cover letter policy unavailable
+t4014.159  Branch description and automatic cover letter policy unavailable
+t4014.160  Branch description and automatic cover letter policy unavailable
+t4014.161  Branch description and automatic cover letter policy unavailable
+t4014.162  Branch description and automatic cover letter policy unavailable
+t4014.163  Branch description and automatic cover letter policy unavailable
+t4014.164  Branch description and automatic cover letter policy unavailable
+t4014.166  Branch description and automatic cover letter policy unavailable
+t4014.176  Output file and directory option interactions differ
+t4014.177  Output file and directory option interactions differ
+t4014.178  Output file and directory option interactions differ
+t4014.181  Automatic base selection or invalid base diagnostics unavailable
+t4014.182  Automatic base selection or invalid base diagnostics unavailable
+t4014.185  Automatic base selection or invalid base diagnostics unavailable
+t4014.186  Automatic base selection or invalid base diagnostics unavailable
+t4014.190  MIME attachment formatting unavailable
+t4014.191  MIME attachment formatting unavailable
+t4014.192  MIME attachment formatting unavailable
+t4014.194  mboxrd formatting unavailable
+t4014.196  Interdiff unavailable
+t4014.197  Interdiff unavailable
+t4014.198  Interdiff unavailable
+t4014.199  Interdiff unavailable
+t4014.200  Interdiff unavailable
+t4014.202  format.noprefix unavailable
+# F11 mailinfo
+t5100.5  ISO-2022-JP conversion unavailable
+t5100.9  In-body author and header precedence differs
+t5100.11  Bare in-body subject without a header is retained as body
+t5100.12  Nested MIME body or header selection differs
+t5100.16  Malformed author fallback differs
+t5100.24  Hebrew character set conversion unavailable
+# F11 am
+t4150.8  No StGit input detection
+t4150.9  No StGit input reader
+t4150.10  No StGit series reader
+t4150.11  No Mercurial input detection
+t4150.12  No Mercurial input reader
+t4150.13  applypatch-msg hooks unavailable
+t4150.14  Failing applypatch-msg hooks unavailable
+t4150.16  pre-applypatch hooks unavailable
+t4150.17  Failing pre-applypatch hooks unavailable
+t4150.19  post-applypatch hooks unavailable
+t4150.20  Failing post-applypatch hooks unavailable
+t4150.54  Pine mailbox control message is treated as an empty patch
+t4150.70  No rerere conflict recordings
+t4150.75  Smudge filter and conflict-marker-size integration differs
+t4151.12  Unborn branch with untracked conflict file is blocked by checkout
+t4151.13  Depends on the unborn branch conflict from t4151.12
+# F11 interpret-trailers
+t7513.2  External trailer.cmd execution unavailable
+t7513.3  No positional substitution in trailer.cmd
+t7513.4  No sh -c trailer.cmd execution
+t7513.5  No script execution for trailer.cmd
+t7513.78  External trailer.command execution unavailable
+t7513.79  No trailer.command substitution of committer identity
+t7513.80  No trailer.command substitution of author identity
+t7513.82  No execution or precedence of cmd and command
+t7513.83  External trailer.command with $ARG unavailable
+t7513.84  Failing external trailer.command unavailable
+t7513.85  Empty token fixture expects a configured sign command
+t7513.86  Command without a configured key unavailable
+t7513.87  Fixture expects a separate sign command
+t7513.88  Scissors fixture depends on an external sign command
+t7513.89  --only-trailers with an external sign command unavailable
+t7513.90  Mixed trailer block with external sign command unavailable

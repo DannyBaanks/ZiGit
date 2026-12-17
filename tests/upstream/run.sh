@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -56,6 +56,16 @@ while test "$1" = -C; do
 done
 # Transport and F5 suites build fixtures with Git and route only their commands.
 case "$SUITE" in
+    t7513-*|t415[012]-*|t0030-*|t5100-*|t4204-*|t4014-*|t41[0-4][0-9]-*)
+        patch_target () {
+            while test "$1" = -c || test "$1" = -C; do shift 2; done
+            case "$SUITE:$1" in
+                t7513-*:interpret-trailers|t415[012]-*:am|t0030-*:stripspace|t5100-*:mailinfo|t5100-*:mailsplit|t4204-*:patch-id|t4014-*:format-patch|t41[0-4]*:apply) return 0 ;;
+            esac
+            return 1
+        }
+        if patch_target "$@"; then exec "$ZIGIT" "$@"; fi
+        exec "$BUILT_GIT" "$@" ;;
     t1006-*|t310[1-4]-*|t630[0-2]-*|t1500-*)
         if test "$1" = -c; then
             case "$3" in cat-file|ls-tree|for-each-ref|rev-parse)
@@ -173,6 +183,14 @@ fi
 
 status=0
 for script in t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-ascii t7001-mv t7300-clean t2400-worktree-add t2401-worktree-prune t2402-worktree-list t2403-worktree-move t2404-worktree-config t2405-worktree-submodule t2406-worktree-repair t2407-worktree-heads \
+              t7513-interpret-trailers t4150-am t4151-am-abort t4152-am-subjects t0030-stripspace t5100-mailinfo t4204-patch-id t4014-format-patch t4100-apply-stat t4101-apply-nonl t4102-apply-rename t4103-apply-binary t4104-apply-boundary \
+              t4105-apply-fuzz t4106-apply-stdin t4107-apply-ignore-whitespace t4108-apply-threeway t4109-apply-multifrag \
+              t4110-apply-scan t4111-apply-subdir t4112-apply-renames t4113-apply-ending t4114-apply-typechange \
+              t4115-apply-symlink t4116-apply-reverse t4117-apply-reject t4118-apply-empty-context t4119-apply-config \
+              t4120-apply-popt t4121-apply-diffs t4122-apply-symlink-inside t4123-apply-shrink t4124-apply-ws-rule \
+              t4125-apply-ws-fuzz t4126-apply-empty t4127-apply-same-fn t4128-apply-root t4129-apply-samemode \
+              t4130-apply-criss-cross-rename t4131-apply-fake-ancestor t4132-apply-removal t4133-apply-filenames t4135-apply-weird-filenames \
+              t4136-apply-check t4138-apply-ws-expansion t4139-apply-escape t4140-apply-ita t4141-apply-too-large \
               t0003-attributes t0020-crlf t0021-conversion t0027-auto-crlf t0012-help t0014-alias t0034-root-safe-directory t1305-config-include t1501-work-tree t1504-ceiling-dirs t5505-remote t5520-pull t5521-pull-options \
               t3101-ls-tree-dirname t3102-ls-tree-wildcards t3103-ls-tree-misc t3104-ls-tree-format \
               t6300-for-each-ref t6301-for-each-ref-errors t6302-for-each-ref-filter t1500-rev-parse t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
