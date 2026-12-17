@@ -115,3 +115,23 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
 - Resultado verificado en `8752991` (selfhost, CLI y plumbing): `zig build test` ok; `zig build diff` pass=1008 fail=0 known=4; `zig build faults` pass=250 fail=0; `zig build selfhost` PASS; `zig build upstream` 108 scripts, 4497 passed, 0 failed, 1999 skipped. `tests/fuzz_git.py` semillas 1-3 x 10000 entradas, 0 bugs.
 - Resultado verificado en `95b1dd6` (+ attr): diff pass=1042 fail=0 known=4; faults pass=250 fail=0; selfhost PASS; upstream 112 scripts, 7205 passed, 0 failed, 2014 skipped.  `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs.
 - Resultado verificado en `307bae8` (+ scale, F10 completa): `zig build test` ok; diff pass=1048 fail=0 known=4; faults pass=271 fail=0; selfhost PASS (stress repack + fsck); upstream 112 scripts, 7205 passed, 0 failed, 2014 skipped. `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs (stricter 2756/2866/2768).
+
+## 2026-12-17 · sesión 7 · noche autónoma: F11 (comandos que faltaban: tree, patch, hist, export)
+
+- Coordinador: Claude Opus 5.5 en Claude Code. Cuatro workers `codex:gpt-6.3-astra` vía swarm-ext, cada uno en su clon desde `4690324`, con tope de memoria `systemd-run MemoryHigh=3G MemoryMax=4G`; entregaron bundles porque su `.git` era de solo lectura.
+- Tokens de los workers (del `usage` de su log de swarm-ext):
+  - f11-tree (principaldanny): sin `turn.completed`; la cuenta llegó a su límite de uso tras dejar diff 1090/0 en verde. El coordinador commiteó `docs/f11/tree.md` y armó el bundle.
+  - f11-patch (herit): 22.797.616 de entrada (22.489.739 en caché), 76.524 de salida (4.135 de razonamiento).
+  - f11-hist (business): 22.965.235 de entrada (22.596.439 en caché), 82.257 de salida (5.072 de razonamiento).
+  - f11-export (herit): 27.051.635 de entrada (26.676.379 en caché), 82.413 de salida (6.437 de razonamiento).
+  - Tokens del coordinador: el agente no los ve; completar con `/cost`.
+- Merges: `d2f7c9a` tree (worktree, mv, clean, grep con regex propio, sparse-checkout), `e58e81c` patch (apply, am, format-patch, mailsplit/mailinfo, interpret-trailers, stripspace, patch-id), `9d3558b` hist (blame/annotate, bisect, notes, show-branch, cherry, fmt-merge-msg, merge-tree, mktag), `1188f3c` export (archive tar/zip, get-tar-commit-id, bundle, fast-import/export, replace, var, update-server-info, commit-graph).
+- Fallos de integración:
+  - patch y hist tocaron la misma API de merge: se dejó `Batch.lock` opcional de patch (`state_only` de hist pasa a `lock = null`), se conservó `atomic_refs` de hist y `applyTo` + `write_auto` comparten una función interna (`9d3558b`).
+  - `tests/faults.sh`: los bloques de patch y hist se insertaron en puntos distintos; `run.sh` combinado a mano y `skips.txt` recompuesto por conjuntos en cada merge (sin `merge-file --union`).
+  - El gate falló por un skip no listado, t0007.3 (`!AUTOIDENT`): solo corre donde git no deduce identidad del host. En el sandbox del worker corría; aquí test-lib lo salta (git var y ZiGit dan la misma identidad). `skips.txt` acepta ahora `tNNNN.M?` para skips que dependen del host (`39fca83`).
+  - El binario `zig-out/bin/zigit` del clon de compuertas estaba viejo (sin `var`); el fuzz se relanzó tras `zig build`.
+- Resultado verificado en `e58e81c` (tree + patch): diff pass=1175 fail=0 known=4; faults pass=289 fail=0; upstream 173 scripts, 8658 passed, 0 failed, 2282 skipped.
+- Resultado verificado en `1188f3c` (F11 completa): `zig build test` ok; diff pass=1356 fail=0 known=4; faults pass=356 fail=0; selfhost PASS (stress fsck); compila para x86_64-windows, aarch64-macos y aarch64-linux.
+- Resultado verificado en `39fca83` (solo cambia `run.sh`/`skips.txt`): upstream 202 scripts, 9915 passed, 0 failed, 2401 skipped. `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs (stricter 2756/2866/2768).
+- Abierto: sin fecha, ZiGit usa `+0000` en vez de la zona local (ya anotado en `commit-tree`); límites de cada área en `docs/f11/*.md`.

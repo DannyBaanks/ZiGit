@@ -76,6 +76,15 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
 - Totales de la última corrida en `LEDGER.md`.
 
+## Gates F11 (integrados 2026-12-17)
+
+- Árboles de trabajo: `worktree` (add/list/lock/unlock/move/remove/repair/prune), `mv`, `clean`, `grep` con BRE/ERE propio, `sparse-checkout` (`docs/f11/tree.md`).
+- Parches y correo: `apply` (binarios base85, `--3way`, `--reject`), `am`, `format-patch`, `mailsplit`, `mailinfo`, `interpret-trailers`, `stripspace`, `patch-id` (`docs/f11/patch.md`). Abierto: `format-patch --binary`, MIME, threading; `apply` no cambia archivo por directorio en un mismo lote.
+- Historia: `blame`/`annotate`, `bisect` (incluido `run`), `notes`, `show-branch`, `cherry`, `fmt-merge-msg`, `merge-tree`, `mktag` (`docs/f11/hist.md`). Abierto: bases virtuales recursivas en `merge-tree`, mailmap y userdiff en `blame`.
+- Exportación: `archive` (tar, tgz, zip), `get-tar-commit-id`, `bundle` v2/v3, `fast-import`, `fast-export`, `replace`, `var`, `update-server-info`, `commit-graph write/verify` (`docs/f11/export.md`). Abierto: bytes comprimidos distintos de zlib (mismo contenido extraído), commit-graph partido y filtros Bloom, detección de renombres en `fast-export`.
+- `tests/upstream/skips.txt` admite `tNNNN.M?` para skips que dependen del host (prerrequisitos como AUTOIDENT).
+- Totales de la última corrida en `LEDGER.md`.
+
 ## Gates F10 (integrados 2026-12-17)
 
 - Plumbing: `cat-file --batch`/`--batch-check`/`--batch-command` con formatos, `ls-tree` con `--format`, `for-each-ref` con formatos y filtros completos, `rev-parse` de t1500 (`docs/f10/plumbing.md`).
