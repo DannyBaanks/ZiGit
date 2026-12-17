@@ -1,3 +1,4 @@
+const net = @import("net.zig");
 const stream = @import("pack_stream.zig");
 const std = @import("std");
 const t = @import("transport.zig");
@@ -282,6 +283,7 @@ const object = @import("object.zig");
 const fs_path = std.fs.path;
 const Config = @import("config.zig").Config;
 const Options = struct {
+    family: ?Str = null,
     program: ?Str = null,
     branch: ?Str = null,
     quiet: bool = false,
@@ -313,6 +315,10 @@ const Options = struct {
             }
             if (eq(arg, "--")) {
                 flags = false;
+                continue;
+            }
+            if (!eq(cmd, "ls-remote") and (eq(arg, "-4") or eq(arg, "-6") or eq(arg, "--ipv4") or eq(arg, "--ipv6"))) {
+                opt.family = if (arg[arg.len - 1] == '4') "-4" else "-6";
                 continue;
             }
             const key_name = std.mem.sliceTo(arg, '=');
@@ -350,22 +356,27 @@ const RemoteRef = struct { name: Str, id: Oid, peeled: ?Oid = null };
 const Remote = struct {
     c: *Ctx,
     bundle: ?@import("export_bundle.zig").Bundle = null,
-    child: std.process.Child,
+    conn: net.Connection,
+    v2: bool = false,
     in: Input,
     w: *std.Io.Writer,
     caps: Str = "",
     head: ?Str = null,
     algo: object.Algo = .sha1,
     list: std.ArrayList(RemoteRef) = .empty,
-    fn start(c: *Ctx, url: Str, program: ?Str, push: bool) !Remote {
+    fn start(c: *Ctx, cfg: *const Config, endpoint: net.Endpoint, opt: Options, push: bool) !Remote {
         const a = c.gpa;
-        const file = try localPath(c, url);
-        if (!push and program == null) {
+        var ep = endpoint;
+        ep.check(c, cfg);
+        const local = eq(ep.scheme, "file");
+        if (local) ep.path = try localPath(c, ep.path);
+        const file = ep.path;
+        if (local and !push and opt.program == null) {
             if (std.Io.Dir.cwd().statFile(c.io, file, .{})) |st| {
                 if (st.kind == .file) {
                     const b = try @import("export_bundle.zig").Bundle.open(c, file);
                     errdefer b.close(c);
-                    var result = Remote{ .c = c, .bundle = b, .algo = b.algo, .child = undefined, .in = undefined, .w = undefined };
+                    var result = Remote{ .c = c, .bundle = b, .algo = b.algo, .conn = undefined, .in = undefined, .w = undefined };
                     // Bundle transport advertises refs in reverse header order.
                     for (0..b.heads.items.len) |i| {
                         const ref = b.heads.items[b.heads.items.len - 1 - i];
@@ -375,21 +386,15 @@ const Remote = struct {
                 }
             } else |_| {}
         }
-        const service = if (push) @as(Str, "receive-pack") else "upload-pack";
-        const argv: []const Str = if (program) |exe| &.{ exe, file } else &.{ try std.process.executablePathAlloc(c.io, a), service, file };
-        var env = try c.env.clone(a);
-        _ = env.swapRemove("GIT_DIR");
-        _ = env.swapRemove("GIT_WORK_TREE");
-        _ = env.swapRemove("GIT_PROTOCOL");
-        var child = try std.process.spawn(c.io, .{ .argv = argv, .stdin = .pipe, .stdout = .pipe, .environ_map = &env });
-        errdefer child.kill(c.io);
-        const reader = try a.create(std.Io.File.Reader);
-        reader.* = child.stdout.?.readerStreaming(c.io, try a.alloc(u8, 8192));
-        const writer = try a.create(std.Io.File.Writer);
-        writer.* = child.stdin.?.writerStreaming(c.io, try a.alloc(u8, 8192));
-        var self: Remote = .{ .c = c, .child = child, .in = .{ .c = c, .r = &reader.interface }, .w = &writer.interface };
+        var conn = try net.Connection.open(c, cfg, ep, opt.program, push, opt.family);
+        errdefer conn.close();
+        var self: Remote = .{ .c = c, .conn = conn, .in = .{ .c = c, .r = conn.r }, .w = conn.w };
         while (try self.in.next()) |line| {
             if (eq(line, "version 1")) continue;
+            if (eq(line, "version 2") and !push) {
+                try self.lsV2();
+                break;
+            }
             var split = std.mem.splitScalar(u8, line, 0);
             var fields = std.mem.splitScalar(u8, split.next().?, ' ');
             if (split.next()) |caps| {
@@ -413,15 +418,41 @@ const Remote = struct {
         }
         return self;
     }
+    fn command(self: *Remote, name: Str) !void {
+        try pkt.write(self.w, fmt(self.c, "command={s}\n", .{name}));
+        if (self.algo == .sha256) try pkt.write(self.w, "object-format=sha256\n");
+        try pkt.control(self.w, .delim);
+    }
+    fn lsV2(self: *Remote) !void {
+        self.v2 = true;
+        var unborn = false;
+        while (try self.in.next()) |cap| {
+            if (eq(cap, "object-format=sha256")) self.algo = .sha256;
+            if (eq(cap, "ls-refs=unborn")) unborn = true;
+        }
+        try self.command("ls-refs");
+        try pkt.write(self.w, "peel\n");
+        try pkt.write(self.w, "symrefs\n");
+        if (unborn) try pkt.write(self.w, "unborn\n");
+        try flush(self.w);
+        while (try self.in.next()) |line| {
+            var fields = std.mem.tokenizeScalar(u8, line, ' ');
+            const id = fields.next() orelse return error.InvalidOid;
+            const name = fields.next() orelse return error.BadRef;
+            if (!eq(name, "HEAD") and !(starts(name, "refs/") and refs.valid(name, false, false))) return error.BadRef;
+            var peeled: ?Oid = null;
+            while (fields.next()) |attr| {
+                if (starts(attr, "symref-target:") and eq(name, "HEAD") and refs.valid(attr[14..], false, false)) self.head = attr[14..];
+                if (starts(attr, "peeled:")) peeled = try Oid.parseHex(self.algo, attr[7..]);
+            }
+            if (!eq(id, "unborn")) try self.list.append(self.c.gpa, .{ .name = name, .id = try Oid.parseHex(self.algo, id), .peeled = peeled });
+        }
+    }
     fn closeInput(self: *Remote) !void {
-        try self.w.flush();
-        self.child.stdin.?.close(self.c.io);
-        self.child.stdin = null;
+        try self.conn.closeInput();
     }
     fn finish(self: *Remote) !void {
-        if (self.child.stdin != null) try self.closeInput();
-        const term = try self.child.wait(self.c.io);
-        if (term != .exited or term.exited != 0) return error.RemoteFailure;
+        try self.conn.finish();
     }
     fn find(self: *Remote, name: Str) ?RemoteRef {
         for (self.list.items) |ref| if (eq(ref.name, name)) return ref;
@@ -438,11 +469,20 @@ const Remote = struct {
         var sent = std.AutoHashMapUnmanaged(Oid, void).empty;
         for (wants) |id| {
             if (r.hasObject(&id) or (try sent.getOrPut(c.gpa, id)).found_existing) continue;
+            if (self.v2) {
+                if (sent.count() == 1) {
+                    try self.command("fetch");
+                    try pkt.write(w, "ofs-delta\n");
+                    try pkt.write(w, "no-progress\n");
+                }
+                try pkt.write(w, fmt(c, "want {s}\n", .{hex(c, id)}));
+                continue;
+            }
             if (!has(self.caps, "side-band-64k")) return error.MissingSideband;
             const caps = if (sent.count() == 1) fmt(c, " side-band-64k{s}{s}", .{ if (has(self.caps, "ofs-delta")) @as(Str, " ofs-delta") else "", if (has(self.caps, "no-progress")) @as(Str, " no-progress") else "" }) else "";
             try pkt.write(w, fmt(c, "want {s}{s}\n", .{ hex(c, id), caps }));
         }
-        try flush(w);
+        if (!self.v2 or sent.count() == 0) try flush(w);
         if (sent.count() == 0) {
             try self.finish();
             return null;
@@ -455,9 +495,10 @@ const Remote = struct {
             if (!(try haves.getOrPut(c.gpa, id)).found_existing and (try r.readHeader(&id)).kind == .commit) try pkt.write(w, fmt(c, "have {s}\n", .{hex(c, id)}));
         }
         try pkt.write(w, "done\n");
+        if (self.v2) try flush(w);
         try self.closeInput();
         const reply = try self.in.next() orelse return error.BadResponse;
-        if (!eq(reply, "NAK") and !starts(reply, "ACK ")) return error.BadResponse;
+        if (if (self.v2) !eq(reply, "packfile") else !eq(reply, "NAK") and !starts(reply, "ACK ")) return error.BadResponse;
         const data = try stream.Source.spool(c.io, r.commonDir(), r.algo);
         errdefer data.close();
         var buf: [65536]u8 = undefined;
@@ -547,7 +588,7 @@ fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
     if (clone and (pos.len == 0 or pos.len > 2)) return error.Usage;
     var fail: @import("repo.zig").OpenFailure = .{};
     var repo = if (clone) null else @import("repo.zig").open(c.io, c.gpa, c.env, &fail) catch null;
-    const cfg = if (repo) |*r| try refs.readConfig(r) else Config{};
+    const cfg = try @import("cmd_config.zig").read(c, if (repo) |*r| r else null);
     if (pos.len == 0) if (repo) |*r| {
         var s: refs.Store = .{ .repo = r };
         const head = try s.follow("HEAD");
@@ -564,8 +605,9 @@ fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
     const configured = cfg.get(section, "url");
     const url = if (push) cfg.get(section, "pushurl") orelse configured orelse name else configured orelse name;
     if (opt.url_only) return c.out.print("{s}\n", .{url});
-    var remote = try Remote.start(c, url, opt.program, push);
-    defer if (remote.bundle) |b| b.close(c) else remote.child.kill(c.io);
+    const ep = try net.Endpoint.parse(c, url);
+    var remote = try Remote.start(c, &cfg, ep, opt, push);
+    defer if (remote.bundle) |b| b.close(c) else remote.conn.close();
     if (eq(cmd, "ls-remote") and pos.len == 0 and !opt.quiet) try c.err.print("From {s}\n", .{url});
     if (eq(cmd, "ls-remote")) return ls(c, &remote, opt, rest);
     if (clone) return cloneRepo(c, &remote, opt, url, rest);
@@ -579,8 +621,10 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     const a = c.gpa;
     const cwd = std.Io.Dir.cwd();
     const original = try std.process.currentPathAlloc(c.io, a);
-    const file = try localPath(c, url);
-    const source = if (starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
+    const ep = try net.Endpoint.parse(c, url);
+    const local = eq(ep.scheme, "file");
+    const file = if (local) try localPath(c, url) else ep.path;
+    const source = if (!local or starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
     const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));
     const stem = if (remote.bundle != null and std.mem.endsWith(u8, base, ".bundle")) base[0 .. base.len - 7] else if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
     const dest = if (rest.len != 0) rest[0] else if (opt.bare) fmt(c, "{s}.git", .{stem}) else stem;
@@ -665,7 +709,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         // Like git: fill the index and work tree only; no ORIG_HEAD or reset reflog entry.
         try @import("cmd_checkout.zig").execute(&state, "read-tree", &.{ "--reset", "-u", "HEAD" }, root);
     }
-    if (!opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
+    if (local and !opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
 }
 const RefSpec = struct {
     src: Str,
