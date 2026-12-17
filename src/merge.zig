@@ -198,8 +198,8 @@ pub fn apply(b: *Batch, original: Index, left: Index, right: Index, labels: [3]S
 }
 
 pub fn make(s: *State, parents: []const Oid, author: ?commit.Ident, message: Str) !Oid {
-    const who = author orelse try ident.resolve(s.ctx, &s.cfg, "AUTHOR", null, null);
-    const committer = try ident.resolve(s.ctx, &s.cfg, "COMMITTER", null, null);
+    const who = author orelse (try ident.resolve(s.ctx, &s.cfg, "AUTHOR", null, null)).ident;
+    const committer = (try ident.resolve(s.ctx, &s.cfg, "COMMITTER", null, null)).ident;
     const bytes = try commit.build(s.ctx.gpa, try ci.writeTree(s, &.{}), parents, who, committer, message);
     return s.repo.writeObject(.commit, bytes);
 }

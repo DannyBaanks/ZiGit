@@ -210,7 +210,7 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
         } else {
             if (!o.no_commit and !try m.equal(s, s.idx, before)) return s.fatal("your local changes would be overwritten by {s}.", .{cmd});
             msg = try o.message(s, rec, parent);
-            if (sign) msg = try @import("cmd_commit.zig").signoff(s.ctx.gpa, msg, try @import("commit_ident.zig").resolve(s.ctx, &s.cfg, "COMMITTER", null, null));
+            if (sign) msg = try @import("cmd_commit.zig").signoff(s.ctx.gpa, msg, (try @import("commit_ident.zig").resolve(s.ctx, &s.cfg, "COMMITTER", null, null)).ident);
             const result = try replay(&b, rec, parent, o.revert);
             try b.state("AUTO_MERGE", line(s, result.auto));
             const empty = result.paths.len == 0 and !o.no_commit and !o.keep and try m.equal(s, s.idx, before) and !(o.allow_empty and try m.equal(s, try m.tree(s, parent), try m.tree(s, rec.tree)));
