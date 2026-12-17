@@ -73,3 +73,27 @@ pub fn tracking(c: *Ctx, r: *Repo, updates: []const refs.Update) !void {
         try c.err.print("   {s}..{s}  {s:<10} -> {s}\n", .{ refs.abbrev(r, a, 7, &left), refs.abbrev(r, b, 7, &right), dest[slash + 1 ..], dest });
     }
 }
+
+// Transition populated, active modules after superproject obstruction checks.
+// read-tree preserves local modifications on a normal two-tree transition.
+// Only a forced checkout or hard reset requests destructive replacement.
+pub fn checkout(s: *ci.State, target: @import("index.zig").Index, force: bool) !void {
+    var modules: ?sub.Modules = null;
+    for (target.entries.items) |entry| {
+        if (entry.stat.mode != 0o160000 or entry.stage != 0) continue;
+        if (modules == null) modules = try sub.Modules.load(s);
+        const m = modules.?.find(entry.path) orelse continue;
+        if (!try m.active(s)) continue;
+        try sub.checkPath(s, entry.path);
+        const actual = try @import("scale_gitlink.zig").head(s, entry.path) orelse continue;
+        if (!force and actual.eql(entry.oid)) continue;
+        const work = try s.workPath(entry.path);
+        const id = sub.hex(s, entry.oid);
+        const result = try sub.child(s, work, if (force)
+            &.{ "read-tree", "--recurse-submodules", "--reset", "-u", id }
+        else
+            &.{ "read-tree", "--recurse-submodules", "-m", "-u", "HEAD", id });
+        try sub.relay(s, result);
+        try sub.relay(s, try sub.child(s, work, &.{ "update-ref", "--no-deref", "HEAD", id }));
+    }
+}

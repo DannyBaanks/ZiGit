@@ -43,6 +43,7 @@ pub const Options = struct {
     remote: bool = false,
     no_fetch: bool = false,
     reset: bool = false,
+    by_name: bool = false,
     files: bool = false,
     limit: usize = std.math.maxInt(usize),
     method: ?Str = null,
@@ -62,6 +63,8 @@ pub const Options = struct {
             } else if (eq(v, "--")) {
                 i += 1;
                 break;
+            } else if (eq(o.op, "config-lookup") and eq(v, "--name")) {
+                o.by_name = true;
             } else if (!starts(v, "-")) break else if (eq(v, "-f") or eq(v, "--force")) o.force = true else if (eq(v, "--recursive")) o.recursive = true else if (eq(v, "--init")) o.init = true else if (eq(v, "--remote")) o.remote = true else if (eq(v, "--no-fetch") or eq(v, "-N")) o.no_fetch = true else if (eq(v, "--all")) o.all = true else if (eq(v, "--for-status")) continue else if (eq(v, "--files")) o.files = true else if (eq(v, "--default") or eq(v, "-d")) o.reset = true else if (eq(v, "--checkout") or eq(v, "--rebase") or eq(v, "--merge")) o.method = v[2..] else if (starts(v, "--branch=")) o.tracking = v[9..] else if (starts(v, "--name=")) o.name = v[7..] else if (eq(v, "--branch") or eq(v, "-b") or eq(v, "--name") or eq(v, "-n") or eq(v, "--summary-limit")) {
                 i += 1;
                 if (i == args.len) return error.Usage;
@@ -79,6 +82,7 @@ fn execute(s: *State, cmd: Str, args: Args) !void {
     const o = try Options.parse(args);
     s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
     try sub.loadIndex(s);
+    if (eq(cmd, "submodule--helper") and starts(o.op, "config-")) return sub.configHelper(s, o.op, o.args, o.by_name);
     const modules = try sub.Modules.load(s);
     if (eq(o.op, "summary")) return @import("sub_summary.zig").run(s, o);
     if (eq(o.op, "add")) return store.add(s, modules, o);

@@ -201,9 +201,11 @@ pub const Modules = struct {
         return null;
     }
     pub fn load(s: *State) !Modules {
+        const data = try moduleData(s) orelse return .{};
+        return parse(s, try cfg.parse(s.ctx.gpa, data));
+    }
+    pub fn parse(s: *State, parsed: cfg.Config) !Modules {
         var ms = Modules{};
-        const data = try read(s, try s.workPath(".gitmodules")) orelse return ms;
-        const parsed = try cfg.parse(s.ctx.gpa, data);
         for (parsed.entries.items) |e| {
             if (!std.ascii.startsWithIgnoreCase(e.section, "submodule.")) continue;
             const name = e.section[10..];
@@ -213,6 +215,7 @@ pub const Modules = struct {
             }
             const v = e.value;
             const same = std.ascii.eqlIgnoreCase;
+            if (e.implicit and (same(e.key, "path") or same(e.key, "url") or same(e.key, "ignore") or same(e.key, "update"))) return s.fatal("bad config value for '{s}'", .{e.name});
             if ((same(e.key, "path") or same(e.key, "url")) and starts(v, "-")) {
                 try s.ctx.err.print("warning: ignoring '{s}' which may be interpreted as a command-line option: {s}\n", .{ e.name, v });
                 continue;
@@ -302,4 +305,53 @@ pub fn relay(s: *State, r: std.process.RunResult) !void {
     try s.ctx.out.writeAll(r.stdout);
     try s.ctx.err.writeAll(r.stderr);
     if (!ok(r)) return error.Refused;
+}
+
+fn moduleData(s: *State) !?Str {
+    if (try read(s, try s.workPath(".gitmodules"))) |data| return data;
+    const id = if (s.idx.find(".gitmodules")) |entry| blk: {
+        if (entry.stage != 0) return null;
+        break :blk entry.oid;
+    } else @import("refs.zig").resolve(s.repo, "HEAD:.gitmodules", null) catch return null;
+    const obj = try s.repo.readObject(&id);
+    if (obj.kind != .blob) return error.InvalidGitmodules;
+    return obj.data;
+}
+
+pub fn configHelper(s: *State, op: Str, args: []const [:0]const u8, by_name: bool) !void {
+    const file = try s.workPath(".gitmodules");
+    if (eq(op, "config-writeable")) {
+        if (try kind(s, file) == null and try moduleData(s) != null) return error.Refused;
+        return;
+    }
+    if (eq(op, "config-lookup")) {
+        const refs = @import("refs.zig");
+        if (args.len % 2 != 0) return error.Usage;
+        var i: usize = 0;
+        while (i < args.len) : (i += 2) {
+            const ms = if (args[i].len == 0) try Modules.load(s) else blk: {
+                const rev = try refs.resolve(s.repo, args[i], null);
+                const id = try refs.treePath(s.repo, rev, ".gitmodules");
+                const blob = try s.repo.readObject(&id);
+                const parsed = try cfg.parsePrefix(s.ctx.gpa, blob.data);
+                if (parsed.bad_line) |line| try s.ctx.err.print("error: bad config line {d} in submodule-blob {s}:.gitmodules\n", .{ line, hex(s, rev) });
+                break :blk try Modules.parse(s, parsed);
+            };
+            for (ms.items.items) |m| {
+                if (!eq(if (by_name) m.name else m.path, args[i + 1])) continue;
+                try s.ctx.out.print("Submodule name: '{s}' for path '{s}'\n", .{ m.name, m.path });
+                break;
+            } else return error.Refused;
+        }
+        return;
+    }
+    if (args.len == 0 or !starts(args[0], "submodule.")) return error.Usage;
+    const key = args[0];
+    const dot = std.mem.lastIndexOfScalar(u8, key, '.') orelse return error.Usage;
+    if (dot <= 10 or dot + 1 == key.len or !validName(key[10..dot])) return error.Usage;
+    for (key[dot + 1 ..]) |ch| if (!cfg.nameChar(ch)) return error.Usage;
+    if (eq(op, "config-list")) {
+        const parsed = try cfg.parse(s.ctx.gpa, try moduleData(s) orelse return);
+        if (parsed.get(key[0..dot], key[dot + 1 ..])) |v| try s.ctx.out.print("{s}\n", .{v});
+    } else if (eq(op, "config-set") and args.len == 2) try set(s, file, key, args[1]) else if (eq(op, "config-unset")) try set(s, file, key, null) else return error.Usage;
 }

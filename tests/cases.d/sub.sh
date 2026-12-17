@@ -193,3 +193,21 @@ $G fetch --recurse-submodules=on-demand &&
 git -C d/x rev-parse origin/master && git rev-parse origin/master &&
 git fsck && git -C d/x fsck && cd .. && rm -rf copy
 '
+sub_versions="$sub_fixture"'
+git branch old && echo second >d/x/f && git -C d/x commit -qam second &&
+git add d/x && git commit -qm second
+'
+for sub_move in checkout switch reset read-tree; do
+    case $sub_move in
+        checkout) sub_args="checkout -q --recurse-submodules old" ;;
+        switch) sub_args="-c submodule.recurse=true switch -q old" ;;
+        reset) sub_args="reset --recurse-submodules --hard old" ;;
+        read-tree) sub_args="read-tree --reset -u --recurse-submodules old" ;;
+    esac
+    t "sub-recurse-$sub_move" exact "$sub_versions"'
+    $G '"$sub_args"' && git -C d/x status -sb && git -C d/x rev-parse HEAD && cat d/x/f
+    '
+done
+t sub-missing-modules exact "$sub_fixture"'
+rm .gitmodules && $G submodule status
+'

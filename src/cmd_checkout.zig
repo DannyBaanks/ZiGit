@@ -298,13 +298,15 @@ const Plan = struct {
     }
 };
 
-const Merge = struct { work: bool = false, reset: bool = false, ignore: bool = false, porcelain: bool = false, initial: bool = false };
+const Merge = struct { recurse: bool = false, work: bool = false, reset: bool = false, ignore: bool = false, porcelain: bool = false, initial: bool = false };
 fn readTree(s: *State, args: Args, initial: bool) !void {
     var opts = Merge{ .initial = initial };
     var m = false;
     var names: Paths = .empty;
     for (args) |arg| {
-        if (eq(arg, "--reset")) opts.reset = true else if (starts(arg, "-")) {
+        if (eq(arg, "--recurse-submodules") or eq(arg, "--no-recurse-submodules")) {
+            opts.recurse = eq(arg, "--recurse-submodules");
+        } else if (eq(arg, "--reset")) opts.reset = true else if (starts(arg, "-")) {
             for (arg[1..]) |c| switch (c) {
                 'm' => m = true,
                 'u' => opts.work = true,
@@ -434,10 +436,12 @@ fn merge(s: *State, base: ?Index, target: Index, opt: Merge) !void {
         try plan.set(s, path, n, opt.work and (i != null or n != null));
     }
     try blockers.reject(s, dirty);
+    if (opt.work and opt.recurse) try @import("sub_recurse.zig").checkout(s, plan.result, opt.reset);
     try plan.apply(s, true);
 }
 
 const Options = struct {
+    recurse: bool = false,
     stage: bool = false,
     work: bool = false,
     quiet: bool = false,
@@ -453,7 +457,7 @@ const Options = struct {
     sep: ?usize = null,
 };
 fn parse(s: *State, cmd: Str, args: Args) !Options {
-    var o = Options{};
+    var o = Options{ .recurse = ci.enabled(s.cfg.get("submodule", "recurse"), false) };
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -467,6 +471,10 @@ fn parse(s: *State, cmd: Str, args: Args) !Options {
         }
         if (eq(arg, "--quiet") or eq(arg, "-q")) {
             o.quiet = true;
+            continue;
+        }
+        if (eq(arg, "--recurse-submodules") or eq(arg, "--no-recurse-submodules")) {
+            o.recurse = eq(arg, "--recurse-submodules");
             continue;
         }
         if (eq(cmd, "restore")) {
@@ -603,13 +611,13 @@ fn resetHead(s: *State, o: Options) !?Action {
     const before = (try store_head.follow("HEAD")).value.oid;
     const id = branch.commit(s, name) catch {
         if (before == null and eq(name, "HEAD")) {
-            if (o.reset != .soft) try merge(s, null, .{}, .{ .reset = true, .work = o.reset == .hard });
+            if (o.reset != .soft) try merge(s, null, .{}, .{ .recurse = o.recurse, .reset = true, .work = o.reset == .hard });
             return null;
         }
         return s.fatal("Failed to resolve '{s}' as a valid revision.", .{name});
     };
     if (o.reset != .soft) {
-        try merge(s, null, try tree(s, name), .{ .reset = true, .work = o.reset == .hard });
+        try merge(s, null, try tree(s, name), .{ .recurse = o.recurse, .reset = true, .work = o.reset == .hard });
         if (o.reset == .mixed) try reportChanges(s, s.idx, true, o.quiet);
     } else for (s.idx.entries.items) |e| if (e.stage != 0) return s.fatal("Cannot do a soft reset in the middle of a merge.", .{});
     return .{ .opt = o, .id = id, .before = before, .name = name, .reset = true };
@@ -675,9 +683,9 @@ fn switchHead(s: *State, o: Options, checkout: bool) !?Action {
     if (o.orphan or (before == null and eq(name, "HEAD") and o.create != null)) {
         if (o.orphan and !checkout) {
             if (o.source != null) return s.fatal("invalid reference: {s}", .{name});
-            try merge(s, if (before == null) Index{} else try tree(s, "HEAD"), .{}, .{ .work = true, .reset = o.force, .porcelain = true });
+            try merge(s, if (before == null) Index{} else try tree(s, "HEAD"), .{}, .{ .recurse = o.recurse, .work = true, .reset = o.force, .porcelain = true });
         } else if (o.orphan and o.source != null) {
-            try merge(s, try tree(s, "HEAD"), try tree(s, name), .{ .work = true, .reset = o.force, .porcelain = true });
+            try merge(s, try tree(s, "HEAD"), try tree(s, name), .{ .recurse = o.recurse, .work = true, .reset = o.force, .porcelain = true });
         }
         try branch.update(s, "", &.{.{ .name = "HEAD", .target = branch.full(s, o.create.?) }});
         if (!o.quiet) try s.ctx.err.print("Switched to a new branch '{s}'\n", .{o.create.?});
@@ -699,7 +707,7 @@ fn switchHead(s: *State, o: Options, checkout: bool) !?Action {
     if (dest) |d| if (try branch.occupied(s, d)) |root| return s.fatal("'{s}' is already used by worktree at '{s}'", .{ d, root });
     const target = try tree(s, name);
     const base = if (before != null) try tree(s, "HEAD") else Index{};
-    try merge(s, base, target, .{ .work = true, .reset = o.force, .porcelain = true });
+    try merge(s, base, target, .{ .recurse = o.recurse, .work = true, .reset = o.force, .porcelain = true });
     try reportChanges(s, target, false, o.quiet);
     if (o.create == null and !o.detach and eq(name, "HEAD")) return null;
     return .{ .opt = o, .id = id, .before = before, .name = name, .cur = cur, .dest = dest, .previous = previous, .advice = cur != null and !o.detach and refs.boolean(s.cfg.get("advice", "detachedhead"), true) };
