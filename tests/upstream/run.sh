@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -60,6 +60,11 @@ elif test "$1" = --no-optional-locks && test "$2" = status; then
 fi
 case "$1" in
     init) exec "$ZIGIT" "$@" ;;
+    branch|checkout-index|checkout|switch|restore|reset)
+        case "$SUITE" in
+            t200*|t2014*|t2060*|t2070*|t7102*|t3200*) exec "$ZIGIT" "$@" ;;
+            *) exec "$BUILT_GIT" "$@" ;;
+        esac ;;
     commit|log|rev-list)
         case "$SUITE:$1" in
             t750*:commit|t420*:log|t600*:log|t600*:rev-list) exec "$ZIGIT" "$@" ;;
@@ -85,7 +90,9 @@ for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t14
               t6000-rev-list-misc t6006-rev-list-format \
               t0008-ignores t3700-add t3600-rm t7060-wtstatus t7064-wtstatus-pv2 t7061-wtstatus-ignore t7508-status \
               t4000-diff-format t4001-diff-rename t4002-diff-basic t4003-diff-rename-1 t4013-diff-various \
-              t4015-diff-whitespace t4017-diff-retval t4033-diff-patience t4050-diff-histogram t4052-stat-output; do
+              t4015-diff-whitespace t4017-diff-retval t4033-diff-patience t4050-diff-histogram t4052-stat-output \
+              t2000-conflict-when-checking-files-out t2006-checkout-index-basic t2007-checkout-symlink t2008-checkout-subdir t2009-checkout-statinfo \
+              t2014-checkout-switch t2060-switch t2070-restore t7102-reset t3200-branch; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \

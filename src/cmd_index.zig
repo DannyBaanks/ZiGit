@@ -158,13 +158,18 @@ pub fn lockFailed(s: *State, lock_path: Bytes) error{Reported} {
     return s.fatal("Unable to create '{s}': File exists.\n\nAnother git process seems to be running in this repository, e.g.\nan editor opened by 'git commit'. Please make sure all processes\nare terminated then try again. If it still fails, a git process\nmay have crashed in this repository earlier:\nremove the file manually to continue.", .{lock_path});
 }
 
-fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
+pub fn initState(ctx: *main.Ctx, repo: *Repo, cwd: Bytes) !State {
     const a = ctx.gpa;
-    const cwd = try std.process.currentPathAlloc(ctx.io, a);
     const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (repo.gitfile_root) |r| r else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
     const prefix = if (cwd.len > root.len and starts(cwd, root) and cwd[root.len] == '/') try std.mem.concat(a, u8, &.{ cwd[root.len + 1 ..], "/" }) else "";
     const cfg = repo.dir.readFileAlloc(ctx.io, "config", a, .unlimited) catch "";
-    var s = State{ .ctx = ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = try config.parse(a, cfg) };
+    return .{ .ctx = ctx, .repo = repo, .root = root, .prefix = prefix, .cfg = try config.parse(a, cfg) };
+}
+
+fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
+    const a = ctx.gpa;
+    const cwd = try std.process.currentPathAlloc(ctx.io, a);
+    var s = try initState(ctx, repo, cwd);
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ repo.path, "index" });
     const lock_path = try std.mem.concat(a, u8, &.{ path, ".lock" });
     var lock: ?index.Lock = null;

@@ -1214,3 +1214,120 @@ t4052.85  Width assertion targets format-patch, log, show or merge via built Git
 t4052.86  Width assertion targets format-patch, log, show or merge via built Git
 t4052.87  Width assertion targets format-patch, log, show or merge via built Git
 t4052.88  Width assertion targets format-patch, log, show or merge via built Git
+# F4 checkout
+t2000.5 Prefix symlink traversal is intentionally refused.
+t2006.5 Requires a case-insensitive filesystem.
+t2006.6 Requires a Unicode-normalizing filesystem.
+t2006.7 checkout-index --temp missing-blob diagnostics are unsupported.
+t2006.8 checkout-index --temp for submodules is unsupported.
+t2060.13 Remote branch guessing requires tracking config.
+t2060.15 No --track or autoSetupMerge inheritance.
+t2060.16 Detached bisect occupancy across several worktrees is unsupported.
+t2070.4 Setup needs cat-file first:./first.t relative revision paths.
+t2070.5 Setup needs cat-file first:./first.t relative revision paths.
+t2070.6 Setup needs cat-file first:./first.t relative revision paths.
+t2070.7 Setup needs cat-file :./first.t relative index paths.
+t2070.9 No --ignore-unmerged for conflicted stages.
+t2070.12 Three-way restore and conflict stages belong to F5.
+t2070.13 Restoring resolve-undo records requires F5.
+t2070.14 Restoring resolve-undo records requires F5.
+t2070.15 No diagnostics for incompatible three-way restore options.
+t7102.7 Commit summary does not transcode ISO-8859-1.
+t7102.14 Setup needs checkout -m three-way conflict stages (F5).
+t7102.28 No --refresh or --no-refresh override.
+t7102.36 No reset -N intent-to-add mode.
+t3200.9 Merge-base start points with ... require revision ranges.
+t3200.16 No dangling symref replacement.
+t3200.17 Rename cannot lock an ancestor and descendant together.
+t3200.18 Rename cannot lock a descendant and ancestor together.
+t3200.20 Checked-out branch D/F rename requires coordinated ref replacement.
+t3200.32 Rename does not rewrite linked worktree HEAD.
+t3200.33 Refuse the rename instead of rewriting some linked HEADs when a peer is locked.
+t3200.34 Rename from a linked worktree does not propagate to peers.
+t3200.39 Renaming an orphan in another linked worktree is unsupported.
+t3200.40 No upstream-aware merged checks with unborn HEAD.
+t3200.41 No upstream-aware merged checks with unborn HEAD.
+t3200.42 No upstream-aware merged checks with unborn HEAD.
+t3200.43 No upstream-aware merged checks with unborn HEAD.
+t3200.50 No --abbrev override in branch listings.
+t3200.51 No column formatting or column option handling.
+t3200.52 No column formatting or column option handling.
+t3200.53 No column formatting or column option handling.
+t3200.55 No column formatting or column option handling.
+t3200.57 Nested source and destination require D/F ref replacement.
+t3200.58 Rename does not migrate branch config sections.
+t3200.59 Rename does not migrate branch config sections.
+t3200.62 Branch copy does not duplicate config sections.
+t3200.63 Branch copy does not duplicate config sections.
+t3200.64 Branch copy does not duplicate config sections.
+t3200.65 Branch copy does not duplicate config sections.
+t3200.78 No branch config copy or overwrite.
+t3200.79 No branch config copy or overwrite.
+t3200.80 No special delete output for symbolic branches.
+t3200.81 Dangling symref deletion needs symbolic branch handling.
+t3200.82 Self-referential symref deletion needs symbolic branch handling.
+t3200.85 Symlinked refs directories are unsupported.
+t3200.86 Tracking setup and remote fetch mapping unsupported.
+t3200.87 Tracking setup and remote fetch mapping unsupported.
+t3200.89 Tracking setup and remote fetch mapping unsupported.
+t3200.90 Tracking setup and remote fetch mapping unsupported.
+t3200.91 Tracking setup and remote fetch mapping unsupported.
+t3200.92 Tracking setup and remote fetch mapping unsupported.
+t3200.93 Branch deletion does not edit tracking config.
+t3200.94 Branch deletion does not edit tracking config.
+t3200.96 Detached bisect occupancy is unsupported.
+t3200.97 No upstream config management or tracking diagnostics.
+t3200.101 No upstream config management or tracking diagnostics.
+t3200.104 No upstream config management or tracking diagnostics.
+t3200.105 No upstream config management or tracking diagnostics.
+t3200.106 No upstream config management or tracking diagnostics.
+t3200.107 No upstream config management or tracking diagnostics.
+t3200.108 No upstream config management or tracking diagnostics.
+t3200.109 No upstream config management or tracking diagnostics.
+t3200.110 No upstream config management or tracking diagnostics.
+t3200.111 No upstream config management or tracking diagnostics.
+t3200.112 No upstream config management or tracking diagnostics.
+t3200.113 No upstream config management or tracking diagnostics.
+t3200.114 No upstream config management or tracking diagnostics.
+t3200.115 No upstream config management or tracking diagnostics.
+t3200.116 No upstream config management or tracking diagnostics.
+t3200.117 No upstream config management or tracking diagnostics.
+t3200.119 No upstream config management or tracking diagnostics.
+t3200.124 Automatic tracking and autoSetupRebase unsupported.
+t3200.125 Automatic tracking and autoSetupRebase unsupported.
+t3200.126 Automatic tracking and autoSetupRebase unsupported.
+t3200.127 Automatic tracking and autoSetupRebase unsupported.
+t3200.128 Automatic tracking and autoSetupRebase unsupported.
+t3200.129 Automatic tracking and autoSetupRebase unsupported.
+t3200.130 Automatic tracking and autoSetupRebase unsupported.
+t3200.131 Automatic tracking and autoSetupRebase unsupported.
+t3200.132 Automatic tracking and autoSetupRebase unsupported.
+t3200.133 Automatic tracking and autoSetupRebase unsupported.
+t3200.134 Automatic tracking and autoSetupRebase unsupported.
+t3200.135 Automatic tracking and autoSetupRebase unsupported.
+t3200.136 Automatic tracking and autoSetupRebase unsupported.
+t3200.137 Automatic tracking and autoSetupRebase unsupported.
+t3200.138 Automatic tracking and autoSetupRebase unsupported.
+t3200.139 Automatic tracking and autoSetupRebase unsupported.
+t3200.140 Automatic tracking and autoSetupRebase unsupported.
+t3200.141 Automatic tracking and autoSetupRebase unsupported.
+t3200.142 Automatic tracking and autoSetupRebase unsupported.
+t3200.143 Automatic tracking and autoSetupRebase unsupported.
+t3200.144 Automatic tracking and autoSetupRebase unsupported.
+t3200.146 Automatic tracking and autoSetupRebase unsupported.
+t3200.147 Automatic tracking and autoSetupRebase unsupported.
+t3200.148 Deletion compares to HEAD only, ignoring upstream.
+t3200.149 Deletion compares to HEAD only, ignoring upstream.
+t3200.150 Deletion compares to HEAD only, ignoring upstream.
+t3200.151 Dangling branch deletion is unsupported.
+t3200.152 No branch description editor.
+t3200.154 No unborn branch description diagnostics.
+t3200.156 No rebase state in branch list.
+t3200.157 No rebase state in branch list.
+t3200.158 Remote fetch refspec tracking unsupported.
+t3200.159 No configurable branch sorting.
+t3200.160 No configurable branch sorting.
+t3200.161 No configurable branch sorting.
+t3200.162 No --track or autoSetupMerge inheritance.
+t3200.163 No --track or autoSetupMerge inheritance.
+t3200.164 No --track or autoSetupMerge inheritance.
