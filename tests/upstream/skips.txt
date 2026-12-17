@@ -2181,3 +2181,21 @@ t5100.11  Bare in-body subject without a header is retained as body
 t5100.12  Nested MIME body or header selection differs
 t5100.16  Malformed author fallback differs
 t5100.24  Hebrew character set conversion unavailable
+
+# F11 am
+t4150.8  No StGit input detection
+t4150.9  No StGit input reader
+t4150.10  No StGit series reader
+t4150.11  No Mercurial input detection
+t4150.12  No Mercurial input reader
+t4150.13  applypatch-msg hooks unavailable
+t4150.14  Failing applypatch-msg hooks unavailable
+t4150.16  pre-applypatch hooks unavailable
+t4150.17  Failing pre-applypatch hooks unavailable
+t4150.19  post-applypatch hooks unavailable
+t4150.20  Failing post-applypatch hooks unavailable
+t4150.54  Pine mailbox control message is treated as an empty patch
+t4150.70  No rerere conflict recordings
+t4150.75  Smudge filter and conflict-marker-size integration differs
+t4151.12  Unborn branch with untracked conflict file is blocked by checkout
+t4151.13  Depends on the unborn branch conflict from t4151.12

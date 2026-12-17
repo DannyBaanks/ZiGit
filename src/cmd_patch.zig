@@ -15,7 +15,7 @@ const Str = []const u8;
 const Args = []const [:0]const u8;
 const cwd = std.Io.Dir.cwd;
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "stripspace") or eq(cmd, "mailinfo") or eq(cmd, "mailsplit") or eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
+    return eq(cmd, "am") or eq(cmd, "stripspace") or eq(cmd, "mailinfo") or eq(cmd, "mailsplit") or eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
 }
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     const code = execute(c, cmd, args) catch |e| switch (e) {
@@ -208,12 +208,12 @@ const Apply = struct {
         }
         if (m.verbose and a.write) try m.msg("Applied patch {s} cleanly.\n", .{path});
     }
-    fn put(a: *Apply, path: Str, img: Image, stage: u2) !void {
+    fn put(a: *Apply, path: Str, img: Image, number: u2) !void {
         const s = a.s;
         const oid = try s.repo.writeObject(.blob, img.data);
-        try s.idx.put(s.ctx.gpa, .{ .path = path, .stat = .{ .mode = img.mode }, .oid = oid, .stage = stage });
+        try s.idx.put(s.ctx.gpa, .{ .path = path, .stat = .{ .mode = img.mode }, .oid = oid, .stage = number });
     }
-    fn publish(a: *Apply, b: *Batch) !void {
+    fn stage(a: *Apply, b: *Batch) !void {
         const s = a.s;
         for (a.changes.keys(), a.changes.values()) |path, ch| {
             if (a.indexed and !ch.reject) {
@@ -232,7 +232,6 @@ const Apply = struct {
                 try b.workBytes(path, data, image.mode, a.indexed and !ch.reject and ch.stages == null);
             } else if (try s.stat(path, null) != null) try b.workBytes(path, null, 0, false);
         }
-        try b.finish("", &.{});
     }
     fn process(a: *Apply, patches: []const patch.File) !u8 {
         const s = a.s;
@@ -262,7 +261,10 @@ const Apply = struct {
             try a.match.summary();
             return 128;
         }
-        if (a.write and a.changes.count() != 0) try a.publish(&b);
+        if (a.write and a.changes.count() != 0) {
+            try a.stage(&b);
+            try b.finish("", &.{});
+        }
         try a.stat.show(c, files.items, ci.enabled(s.cfg.get("core", "quotepath"), true));
         try a.match.summary();
         return @intFromBool(a.failed or a.partial);
@@ -290,6 +292,10 @@ fn execute(c: *Ctx, cmd: Str, args: Args) !u8 {
     if (eq(cmd, "mailinfo")) return @import("patch_mail.zig").mailinfo(&s, args);
     if (eq(cmd, "mailsplit")) return @import("patch_mail.zig").mailsplit(c, args);
     if (eq(cmd, "patch-id")) return @import("patch_id.zig").run(&s, args, r != null);
+    if (eq(cmd, "am")) {
+        if (r == null) _ = c.openRepo();
+        return @import("patch_am.zig").run(&s, args);
+    }
     if (eq(cmd, "format-patch")) {
         if (r == null) _ = c.openRepo();
         return @import("patch_format.zig").run(&s, args);
@@ -416,4 +422,77 @@ fn stripspace(s: *ci.State, args: Args) !u8 {
         }
     } else try c.out.writeAll(try @import("cmd_commit.zig").cleanup(c.gpa, raw, if (remove) .strip else .whitespace, ch));
     return 0;
+}
+
+// am holds its own batch through commit creation and the ref transaction.
+// Try direct application first, falling back to a synthetic ancestor made
+// from the patch's preimage IDs when requested.
+pub const MailResult = enum { clean, failed, conflict };
+pub fn stageMail(b: *Batch, data: Str, subject: Str, three: bool, quiet: bool, opts: patch.Options, match: Match) !MailResult {
+    const s = b.s;
+    const c = s.ctx;
+    const files = patch.parse(c, ".git/rebase-apply/patch", data, opts) catch |err| if (err == error.InvalidPatch) return .failed else return err;
+    var a: Apply = .{ .s = s, .repository = true, .indexed = true, .match = match };
+    for (files) |f| {
+        try a.checkPath(f.path(), f.new_mode);
+        try a.checkPath(f.old, f.old_mode);
+        try a.match.configure(s, f.path());
+        try a.match.whitespace(f);
+    }
+    if (a.match.stop()) {
+        try a.match.summary();
+        return .failed;
+    }
+    a.match.quiet = three;
+    for (files) |f| try a.plan(f, files);
+    a.match.quiet = false;
+    if (!a.failed) {
+        try a.stage(b);
+        try a.match.summary();
+        return .clean;
+    }
+    if (!three) return .failed;
+    if (!quiet) try c.out.writeAll("Using index info to reconstruct a base tree...\n");
+    const current = s.idx;
+    var ancestor: index.Index = .{ .version = current.version };
+    for (files) |f| {
+        if (f.create) continue;
+        const id = if (f.before.len == 0 and current.find(f.old) != null) current.find(f.old).?.oid else s.repo.resolve(f.before) catch {
+            try c.err.print("error: sha1 information is lacking or useless ({s}).\nerror: could not build fake ancestor\n", .{f.old});
+            return .failed;
+        };
+        if (!s.repo.hasObject(&id)) return .failed;
+        const mode = if (f.old_mode != 0) f.old_mode else 0o100644;
+        try ancestor.put(c.gpa, .{ .path = f.old, .stat = .{ .mode = mode }, .oid = id });
+        const e = current.find(f.old);
+        if (!quiet and !@import("cmd_checkout.zig").same(e, ancestor.find(f.old))) try c.out.print("{s}\t{s}\n", .{ if (e == null) "A" else "M", f.old });
+    }
+    s.idx = ancestor;
+    _ = try ci.writeTree(s, &.{});
+    ancestor = s.idx;
+    var theirs: index.Index = .{ .version = current.version };
+    try theirs.entries.appendSlice(c.gpa, ancestor.entries.items);
+    s.idx = theirs;
+    var fallback: Apply = .{ .s = s, .repository = true, .indexed = true, .cached = true, .match = match };
+    for (files) |f| try fallback.plan(f, files);
+    if (fallback.failed) {
+        s.idx = current;
+        return .failed;
+    }
+    try fallback.stage(b);
+    _ = try ci.writeTree(s, &.{});
+    theirs = s.idx;
+    s.idx = current;
+    if (!quiet) try c.out.writeAll("Falling back to patching base and 3-way merge...\n");
+    var discarded: std.Io.Writer.Allocating = .init(c.gpa);
+    const output = c.out;
+    defer c.out = output;
+    if (quiet) c.out = &discarded.writer;
+    const result = try @import("merge.zig").applyWithAutoTree(b, ancestor, current, theirs, .{ "HEAD", "constructed merge base", subject }, false);
+    if (result.paths.len != 0) {
+        try b.state("rebase-apply/patch-merge-index", try theirs.encode(c.gpa, s.repo.algo));
+        try c.err.writeAll("error: Failed to merge in the changes.\n");
+        return .conflict;
+    }
+    return .clean;
 }
