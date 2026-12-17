@@ -162,6 +162,8 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         std.mem.eql(u8, cmd, "diff-index") or std.mem.eql(u8, cmd, "diff-files"))
     {
         @import("cmd_diff.zig").run(&ctx, cmd, args);
+    } else if (@import("cmd_wire.zig").handles(cmd)) {
+        @import("cmd_wire.zig").run(&ctx, cmd, args) catch |e| ctx.die("{s}: {t}", .{ cmd, e });
     } else if (@import("cmd_net.zig").handles(cmd)) {
         @import("cmd_net.zig").run(&ctx, cmd, args) catch |e| ctx.die("{s}: {t}", .{ cmd, e });
     } else if (@import("cmd_transport.zig").handles(cmd)) {

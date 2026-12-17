@@ -1146,6 +1146,10 @@ t1050.27 Archive or fsck runs in Git
 t1050.28 Archive or fsck runs in Git
 t1050.29 Archive or fsck runs in Git
 # F7 transport
+t5400.8 Shell fragments as receive-pack commands unsupported
+t5400.12 Receiver does not run auto-gc
+t5400.16 Alternate .have trace and shell receive-pack unsupported
+t5500.65 Unadvertised hidden tip wants unsupported
 t5500.8 Requires Trace2 negotiation counters or packet trace
 t5500.9 Requires a shallow repository or depth negotiation
 t5500.10 Requires a shallow repository or depth negotiation
@@ -1182,7 +1186,6 @@ t5500.43 Requires Trace2 negotiation counters or packet trace
 t5500.44 Requires Trace2 negotiation counters or packet trace
 t5500.45 Requires a shallow repository or depth negotiation
 t5500.46 Requires a shallow repository or depth negotiation
-t5500.63 Requires fetch --all and non-commit tag selection
 t5500.64 Requires a shallow repository or depth negotiation
 t5500.146 Platform prerequisite MINGW
 t5500.147 Platform prerequisite MINGW
