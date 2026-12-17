@@ -165,7 +165,11 @@ fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
             else => return s.fatal("Unable to create '{s}': {t}", .{ lock_path, err }),
         };
     }
-    const raw = Dir.cwd().readFileAlloc(ctx.io, path, a, .unlimited) catch |err| switch (err) {
+    // A plain read-tree replaces the entire snapshot, even a damaged one.
+    const replace = eq(cmd, "read-tree") and for (args) |arg| {
+        if (starts(arg, "--prefix")) break false;
+    } else true;
+    const raw = if (replace) null else Dir.cwd().readFileAlloc(ctx.io, path, a, .unlimited) catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
     };
@@ -173,7 +177,16 @@ fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
         error.ShortIndex => return s.fatal("{s}: index file smaller than expected", .{ctx.env.get("GIT_INDEX_FILE") orelse ".git/index"}),
         else => return err,
     };
-    if (eq(cmd, "ls-files")) try list(&s, args) else try update(&s, args);
+    var result: ?Oid = null;
+    if (eq(cmd, "ls-files")) {
+        try list(&s, args);
+    } else if (eq(cmd, "update-index")) {
+        try update(&s, args);
+    } else if (eq(cmd, "read-tree")) {
+        try readTree(&s, args);
+    } else {
+        result = try writeTree(&s, args);
+    }
     if (s.dirty) {
         // Git defers reporting contention for update-index until a write
         // becomes necessary (read-only options may still succeed).
@@ -187,6 +200,10 @@ fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
         if (s.idx.version == 0) s.idx.version = try s.initialVersion();
         const bytes = try s.idx.encode(a, repo.algo);
         lock.?.commit(ctx.io, bytes) catch return error.WriteIndex;
+    }
+    if (result) |oid| {
+        var hex: [64]u8 = undefined;
+        try ctx.out.print("{s}\n", .{oid.hex(&hex)});
     }
     return s.code;
 }
@@ -605,4 +622,158 @@ fn others(s: *State, l: Listing, prefix: Bytes, names: *std.ArrayList(Bytes)) an
             try others(s, l, try std.mem.concat(a, u8, &.{ path, "/" }), names);
         } else if (l.matches(path)) try names.append(a, path);
     }
+}
+
+const BuildMode = enum { write, missing_ok, prime };
+const Built = struct { oid: Oid, cache: index.Cache, empty: bool };
+
+/// Entries under a directory form a contiguous range in index order. The
+/// serialized tree is ordered by tree.build, the cache children by length.
+/// Priming a cache during read-tree must never create new tree objects.
+fn buildTree(s: *State, entries: []const Entry, prefix: Bytes, name: Bytes, mode: BuildMode, depth: usize) anyerror!Built {
+    if (depth > 1024) return error.TooDeep;
+    const a = s.ctx.gpa;
+    var items: std.ArrayList(tree.Entry) = .empty;
+    var cache = index.Cache{ .name = name };
+    var valid = true;
+    var i: usize = 0;
+    while (i < entries.len) {
+        const e = entries[i];
+        const rest = e.path[prefix.len..];
+        i += 1;
+        if (std.mem.indexOfScalar(u8, rest, '/')) |slash| {
+            const dir = e.path[0 .. prefix.len + slash + 1];
+            const start = i - 1;
+            while (i < entries.len and starts(entries[i].path, dir)) i += 1;
+            const sub = try buildTree(s, entries[start..i], dir, rest[0..slash], mode, depth + 1);
+            if (sub.cache.oid == null) valid = false;
+            try cache.children.append(a, sub.cache);
+            if (!sub.empty) try items.append(a, .{ .mode = 0o040000, .name = sub.cache.name, .oid = sub.oid });
+        } else if (e.flags & index.intent != 0) {
+            valid = false;
+        } else {
+            if (mode == .write and e.stat.mode != 0o160000 and !s.repo.hasObject(&e.oid)) {
+                var hex: [64]u8 = undefined;
+                try s.ctx.err.print("error: invalid object {o} {s} for '{s}'\n", .{ e.stat.mode, e.oid.hex(&hex), e.path });
+                return s.fatal("git-write-tree: error building trees", .{});
+            }
+            try items.append(a, .{ .mode = e.stat.mode, .name = rest, .oid = e.oid });
+        }
+    }
+    cache.sort();
+    const bytes = try tree.build(a, items.items);
+    const oid = if (mode == .prime) object.hash(s.repo.algo, .tree, bytes) else try s.repo.writeObject(.tree, bytes);
+    if (valid and (mode != .prime or bytes.len == 0 or s.repo.hasObject(&oid))) {
+        cache.oid = oid;
+        cache.count = @intCast(entries.len);
+    }
+    return .{ .oid = oid, .cache = cache, .empty = items.items.len == 0 };
+}
+
+fn writeTree(s: *State, args: Args) !Oid {
+    var prefix: Bytes = "";
+    var mode: BuildMode = .write;
+    for (args) |arg| {
+        if (eq(arg, "--missing-ok")) {
+            mode = .missing_ok;
+        } else if (starts(arg, "--prefix=")) {
+            prefix = arg["--prefix=".len..];
+        } else return s.usage("write-tree");
+    }
+    var unmerged = false;
+    for (s.idx.entries.items) |e| {
+        if (e.stage != 0) {
+            var hex: [64]u8 = undefined;
+            try s.ctx.err.print("{s}: unmerged ({s})\n", .{ e.path, e.oid.hex(&hex) });
+            unmerged = true;
+        }
+    }
+    if (unmerged) return s.fatal("git-write-tree: error building trees", .{});
+    var root: ?Oid = null;
+    if (s.idx.cache) |cache| {
+        if (cache.oid) |oid| {
+            if (cache.count == s.idx.entries.items.len and (cache.count == 0 or s.repo.hasObject(&oid))) root = oid;
+        }
+    }
+    if (root == null) {
+        const built = try buildTree(s, s.idx.entries.items, "", "", mode, 0);
+        s.idx.cache = built.cache;
+        root = built.oid;
+        s.dirty = true;
+    }
+    var node = &s.idx.cache.?;
+    var parts = std.mem.tokenizeScalar(u8, prefix, '/');
+    while (parts.next()) |part| {
+        node = node.child(part) orelse return s.fatal("git-write-tree: prefix {s} not found", .{prefix});
+    }
+    return if (node == &s.idx.cache.?) root.? else node.oid orelse s.fatal("git-write-tree: prefix {s} not found", .{prefix});
+}
+
+/// Peel through loose tag/commit headers without accepting revision syntax.
+/// Errors unwind the lock before the CLI reports failure.
+fn treeObject(repo: *Repo, start: Oid) !Bytes {
+    var oid = start;
+    for (0..64) |_| {
+        if (oid.eql(object.hash(repo.algo, .tree, ""))) return "";
+        const obj = try repo.readObject(&oid);
+        const key: Bytes = switch (obj.kind) {
+            .tree => return obj.data,
+            .tag => "object ",
+            .commit => "tree ",
+            .blob => return error.NotTree,
+        };
+        if (!starts(obj.data, key) or obj.data.len < key.len + repo.algo.hexLen()) return error.NotTree;
+        oid = try Oid.parseHex(repo.algo, obj.data[key.len..][0..repo.algo.hexLen()]);
+    }
+    return error.NotTree;
+}
+
+fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void {
+    if (depth > 1024) return error.TooDeep;
+    var it = tree.iterate(s.repo.algo, data);
+    while (try it.next()) |e| {
+        const path = try std.mem.concat(s.ctx.gpa, u8, &.{ prefix, e.name });
+        if (!index.validPath(path, e.mode) or std.mem.indexOfScalar(u8, e.name, '/') != null) {
+            try s.ctx.err.print("error: invalid path '{s}'\n", .{path});
+            return error.Reported;
+        }
+        if (e.isTree()) {
+            const sub = try s.repo.readObject(&e.oid);
+            if (sub.kind != .tree) return error.NotTree;
+            try unpack(s, sub.data, try std.mem.concat(s.ctx.gpa, u8, &.{ path, "/" }), depth + 1);
+        } else {
+            const overlap = if (s.idx.find(path) != null) path else try conflict(s, path, 0);
+            if (overlap) |other| {
+                try s.ctx.err.print("error: Entry '{s}' overlaps with '{s}'.  Cannot bind.\n", .{ other, path });
+                return error.Reported;
+            }
+            try s.idx.put(s.ctx.gpa, .{ .path = path, .oid = e.oid, .stat = .{ .mode = canonical(e.mode) } });
+        }
+    }
+}
+
+fn readTree(s: *State, args: Args) !void {
+    var empty = false;
+    var prefix: Bytes = "";
+    var name: ?Bytes = null;
+    for (args) |arg| {
+        if (eq(arg, "--empty")) {
+            empty = true;
+        } else if (starts(arg, "--prefix=")) {
+            prefix = arg["--prefix=".len..];
+            if (prefix.len != 0 and prefix[prefix.len - 1] != '/') prefix = try std.mem.concat(s.ctx.gpa, u8, &.{ prefix, "/" });
+        } else if (starts(arg, "-") or name != null) {
+            return s.usage("read-tree");
+        } else name = arg;
+    }
+    if (empty and name != null) return s.fatal("passing trees as arguments contradicts --empty", .{});
+    if (name == null and !empty) try s.ctx.err.writeAll("warning: read-tree: emptying the index with no arguments is deprecated; use --empty\n");
+    if (prefix.len == 0) s.idx = .{};
+    if (name) |n| {
+        const oid = s.repo.resolve(n) catch return s.fatal("Not a valid object name {s}", .{n});
+        const data = treeObject(s.repo, oid) catch return s.fatal("failed to unpack tree object {s}", .{n});
+        try unpack(s, data, prefix, 0);
+    }
+    s.idx.cache = (try buildTree(s, s.idx.entries.items, "", "", .prime, 0)).cache;
+    s.dirty = true;
 }

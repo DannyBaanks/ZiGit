@@ -78,7 +78,9 @@ pub fn main(init: std.process.Init) !void {
         cmdMktree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit-tree")) {
         cmdCommitTree(&ctx, args);
-    } else if (std.mem.eql(u8, cmd, "update-index") or std.mem.eql(u8, cmd, "ls-files")) {
+    } else if (std.mem.eql(u8, cmd, "update-index") or std.mem.eql(u8, cmd, "ls-files") or
+        std.mem.eql(u8, cmd, "write-tree") or std.mem.eql(u8, cmd, "read-tree"))
+    {
         @import("cmd_index.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});

@@ -87,3 +87,38 @@ t index.short exact 'git init -q && touch .git/index && $G ls-files'
 # Git verifies checksums in fsck. Ordinary readers often skip verification.
 t index.checksum exact 'git init -q && touch f && git add f && git commit -qm f && flip .git/index -1 &&
 	if [ "$G" = git ]; then git fsck --no-progress; else $G ls-files; fi'
+
+# Compare the entire TREE payload and trailer by generating a reference in
+# the same sandbox. No stat normalization is needed for read-tree.
+compare_tree_index() {
+	GIT_INDEX_FILE=.git/expected git read-tree "$1" && cmp .git/index .git/expected
+}
+t index.write-empty exact 'git init -q && $G write-tree && git write-tree'
+t index.write-tree exact 'git init -q && mkdir -p abc/d z && touch abc/d/f abc/y abc.x z/x zzz && echo foo >a &&
+	git add . && cp .git/index .git/ref && $G write-tree && GIT_INDEX_FILE=.git/ref git write-tree &&
+	cmp .git/index .git/ref && $G write-tree --prefix=abc/d/ && git write-tree'
+t index.write-sha256 exact 'git init -q --object-format=sha256 && mkdir -p sub/d && touch sub/d/z sub.a && git add . &&
+	$G write-tree && $G write-tree --prefix=sub/ && git write-tree'
+t index.tree-invalidate exact 'git init -q && mkdir a b && touch a/f b/g && git add . && git write-tree &&
+	echo hi >b/g && cp .git/index .git/ref && $G update-index b/g && GIT_INDEX_FILE=.git/ref git update-index b/g &&
+	cmp .git/index .git/ref && $G write-tree && GIT_INDEX_FILE=.git/ref git write-tree && cmp .git/index .git/ref'
+t index.write-intent exact 'git init -q && touch a && echo hi >b && git add a && git add -N b && $G write-tree && git write-tree'
+t index.write-unmerged exact 'history && printf "100644 %s 1\tf\n100755 %s 2\tf\n" "$b1" "$b2" | git update-index --index-info && $G write-tree'
+t index.write-absent exact 'git init -q && git update-index --add --cacheinfo 100644,$(printf "%040d" 1),d/f && $G write-tree'
+t index.write-missing-ok exact 'git init -q && git update-index --add --cacheinfo 100644,$(printf "%040d" 1),d/f &&
+	$G write-tree --missing-ok && $G write-tree && git write-tree'
+t index.write-gitlink exact 'git init -q && git update-index --add --cacheinfo 160000,$(printf "%040d" 1),module && $G write-tree && git write-tree'
+t index.write-prefix-bad exact 'git init -q && touch a && git add . && $G write-tree --prefix=no/'
+t index.read-empty exact 'git init -q && touch a && git add . && $G read-tree --empty && compare_tree_index --empty && git ls-files && git write-tree'
+t index.read-tree exact 'history && $G read-tree "$tr1" && compare_tree_index "$tr1" && git ls-files --debug && git write-tree && git status --porcelain'
+t index.read-sha256 exact 'history . sha256 && GIT_INDEX_VERSION=4 $G read-tree "$tr1" &&
+	GIT_INDEX_VERSION=4 compare_tree_index "$tr1" && git ls-files -s && $G write-tree'
+t index.read-short exact 'history && git add hello.txt && $G read-tree "${tr1:0:8}" && git ls-files -s && git write-tree'
+t index.read-commit exact 'history && $G read-tree "$c1" && git ls-files -s && $G read-tree "$tg" && git write-tree'
+t index.read-prefix exact 'history && git add hello.txt && cp .git/index .git/ref && $G read-tree --prefix=dir/ "$tr1" &&
+	GIT_INDEX_FILE=.git/ref git read-tree --prefix=dir/ "$tr1" && cmp .git/index .git/ref && git ls-files -s &&
+	$G write-tree --prefix=dir/sub/ && git write-tree'
+t index.read-overlap exact 'history && git read-tree --prefix=dir/ "$tr1" && $G read-tree --prefix=dir/ "$tr1"'
+t index.read-invalid exact 'history && $G read-tree --prefix=.git/ "$tr1"'
+t index.read-blob exact 'history && $G read-tree "$b1"'
+t index.read-bad exact 'git init -q && $G read-tree deadbeef'
