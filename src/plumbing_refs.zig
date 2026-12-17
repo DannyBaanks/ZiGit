@@ -87,7 +87,7 @@ const Filters = struct {
     }
 };
 
-fn versionOrder(a: Str, b: Str) std.math.Order {
+pub fn versionOrder(a: Str, b: Str) std.math.Order {
     var i: usize = 0;
     while (i < a.len and i < b.len) : (i += 1) {
         if (std.ascii.isDigit(a[i]) and std.ascii.isDigit(b[i])) {

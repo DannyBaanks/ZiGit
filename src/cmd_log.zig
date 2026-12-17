@@ -39,6 +39,7 @@ const Command = struct {
     store: refs.Store,
     walker: log.Walker,
     list: bool,
+    notes: @import("hist2_notes.zig").Display = .{},
     showing: bool = false,
     diff: display_mod.Diff = .{},
     date_set: bool = false,
@@ -112,6 +113,8 @@ const Command = struct {
             } else if (end_options) {
                 explicit = true;
                 try c.revision(&set, v);
+            } else if (!c.list and try c.notes.option(ctx.gpa, v)) {
+                continue;
             } else if (eq(v, "--end-of-options")) {
                 end_options = true;
             } else if (eq(v, "--no-commit-header") and c.list) {
@@ -251,6 +254,7 @@ const Command = struct {
             return ctx.out.print("{d}\t{d}\n", .{ left, records.len - left });
         }
         if (c.count) return ctx.out.print("{d}\n", .{records.len});
+        if (!c.list) try c.notes.prepare(ctx, &c.store, c.cfg, mem.indexOf(u8, c.template, "%N") != null);
         for (records, 0..) |record, j| {
             var display = record.*;
             // Keep the original bytes available to commit --amend.
@@ -272,6 +276,7 @@ const Command = struct {
                 const long = c.format != .ids and c.format != .oneline and c.format != .reference;
                 if (!c.list and long and j > 0) try ctx.out.writeByte(c.separator);
                 try c.builtin(rec);
+                if (!c.list) try c.notes.write(&c.store, ctx.out, rec.oid, false, c.format == .oneline);
                 if (c.list and long) try ctx.out.writeByte(if (c.header) 0 else '\n');
             }
             try c.diff.emit(ctx, rec, c.showing, c.filter.paths, c.separator == 0, c.format != .oneline and (c.format != .custom or c.template.len != 0));
@@ -384,7 +389,6 @@ const Command = struct {
                 'H', 'h' => try w.writeAll(try c.hex(rec.oid, ch == 'h')),
                 'T', 't' => try w.writeAll(try c.hex(rec.tree, ch == 't')),
                 'P', 'p' => try c.parents(w, rec, ch == 'p'),
-                'N' => try w.writeAll(try display_mod.notes(&c.store, rec.oid)),
                 'C' => {
                     const rest = t[i + 1 ..];
                     if (starts(rest, "(")) {
@@ -400,6 +404,7 @@ const Command = struct {
                         }
                     } else try w.writeAll("%C");
                 },
+                'N' => if (c.list) try w.writeAll(try display_mod.notes(&c.store, rec.oid)) else if (c.notes.enabled == false) try w.writeAll("%N") else try c.notes.write(&c.store, w, rec.oid, true, false),
                 'm' => try w.writeByte(c.mark(rec)),
                 's' => try w.writeAll(msg.subject),
                 'b' => try w.writeAll(msg.body),

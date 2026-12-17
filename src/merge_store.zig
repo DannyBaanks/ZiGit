@@ -28,6 +28,7 @@ pub const Batch = struct {
     dirs: std.ArrayList(Str) = .empty,
     done: bool = false,
     force_log: bool = false,
+    atomic_refs: bool = false,
     reset_log: ?@import("object.zig").Oid = null,
 
     pub fn begin(s: *State) !Batch {
@@ -161,7 +162,7 @@ pub const Batch = struct {
             lock.committed = true;
         }
         if (tx) |*t| {
-            if (b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
+            if (b.atomic_refs or b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
         }
         b.done = true;
     }

@@ -2319,3 +2319,35 @@ t7513.87  Fixture expects a separate sign command
 t7513.88  Scissors fixture depends on an external sign command
 t7513.89  --only-trailers with an external sign command unavailable
 t7513.90  Mixed trailer block with external sign command unavailable
+# F11 history
+t8001.23 Legacy info/grafts ancestry overrides are not read by the history walker.
+t8001.90 Function ranges use default hunk headers, without a Fortran userdiff driver.
+t8002.23 Legacy info/grafts ancestry overrides are not read by the history walker.
+t8002.90 Function ranges use default hunk headers, without a Fortran userdiff driver.
+t3301.11 Interactive notes edit is outside the requested -m/-F edit mode.
+t3301.12 Treeish lookup expects the editor-created b3 revision from t3301.11.
+t3301.14 Refusal check compares the preserved b3 note from t3301.11.
+t3301.25 format-patch is exercised by the patch worker, outside history routing.
+t3301.26 format-patch --show-notes is outside history routing.
+t3301.108 No copy --for-rewrite hook configuration.
+t3301.109 No enabled notes.rewrite hook processing.
+t3301.110 No disabled notes.rewrite hook processing.
+t3301.111 No --for-rewrite overwrite mode.
+t3301.112 No --for-rewrite ignore mode.
+t3301.113 No --for-rewrite append mode.
+t3301.114 No multi-source --for-rewrite append mode.
+t3301.115 No empty-source --for-rewrite append mode.
+t3301.116 GIT_NOTES_REWRITE_MODE requires --for-rewrite.
+t3301.117 GIT_NOTES_REWRITE_REF requires --for-rewrite.
+t3301.118 Rewrite environment overrides require --for-rewrite.
+t3301.146 Interactive notes edit is outside the requested -m/-F edit mode.
+t3301.147 Editor-created empty notes are outside the requested -m/-F edit mode.
+t3302.4 Upstream EXPENSIVE prerequisite for 100 commits is disabled.
+t3302.5 Needs the EXPENSIVE 100-commit fixture.
+t3302.6 Needs the EXPENSIVE 100-commit timing fixture.
+t3302.7 Upstream EXPENSIVE prerequisite for 1000 commits is disabled.
+t3302.8 Needs the EXPENSIVE 1000-commit fixture.
+t3302.9 Needs the EXPENSIVE 1000-commit timing fixture.
+t3302.10 Upstream EXPENSIVE prerequisite for 10000 commits is disabled.
+t3302.11 Needs the EXPENSIVE 10000-commit fixture.
+t3302.12 Needs the EXPENSIVE 10000-commit timing fixture.

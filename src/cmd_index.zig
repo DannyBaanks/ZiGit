@@ -48,6 +48,7 @@ pub const State = struct {
     idx: index.Index = .{},
     attrs: ?*@import("attr.zig").Store = null,
     dirty: bool = false,
+    report_missing_tree: bool = false,
     code: u8 = 0,
 
     pub fn fatal(s: *State, comptime fmt: Bytes, args: anytype) error{Reported} {
@@ -774,7 +775,13 @@ pub fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void
             return error.Reported;
         }
         if (e.isTree()) {
-            const sub = try s.repo.readObject(&e.oid);
+            const sub = s.repo.readObject(&e.oid) catch |err| {
+                if (s.report_missing_tree and err == error.MissingObject) {
+                    var buf: [64]u8 = undefined;
+                    return s.fatal("unable to read tree {s}", .{e.oid.hex(&buf)});
+                }
+                return err;
+            };
             if (sub.kind != .tree) return error.NotTree;
             try unpack(s, sub.data, try std.mem.concat(s.ctx.gpa, u8, &.{ path, "/" }), depth + 1);
         } else {

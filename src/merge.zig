@@ -106,7 +106,7 @@ pub const Result = struct {
     }
 };
 // Normalize a one-sided rename before comparing the three versions.
-fn moves(s: *State, old: Index, new: Index, out: output.Output) ![]output.Change {
+pub fn moves(s: *State, old: Index, new: Index, out: output.Output) ![]output.Change {
     var queue: std.ArrayList(output.Change) = .empty;
     for (try co.unionPaths(s, &.{ old, new })) |path| {
         const c = output.Change{ .old = file(s, old, path), .new = file(s, new, path) };
@@ -114,7 +114,7 @@ fn moves(s: *State, old: Index, new: Index, out: output.Output) ![]output.Change
     }
     return @import("diff_rename.zig").detect(out, s.ctx.err, queue.items, .{ .mode = .rename, .empty = false });
 }
-fn relocate(s: *State, idx: *Index, src: Str, dest: Str) !void {
+pub fn relocate(s: *State, idx: *Index, src: Str, dest: Str) !void {
     var e = idx.find(src).?.*;
     _ = idx.remove(src);
     e.path = dest;
@@ -125,12 +125,29 @@ fn duplicate(s: *State, idx: Index) !Index {
     try copy.entries.appendSlice(s.ctx.gpa, idx.entries.items);
     return copy;
 }
+pub const Favor = @FieldType(merge_file.Options, "favor");
+pub const Notice = struct { path: Str, other: ?Str = null, third: ?Str = null, kind: Str, text: Str };
+pub const Notices = std.ArrayList(Notice);
+fn notice(s: *State, list: ?*Notices, path: Str, kind: Str, comptime format: Str, args: anytype) !void {
+    if (list) |items| {
+        try items.append(s.ctx.gpa, .{ .path = path, .kind = kind, .text = fmt(s, format, args) });
+    } else try s.ctx.out.print(format, args);
+}
+
 pub fn apply(b: *Batch, original: Index, left: Index, right: Index, labels: [3]Str) !Result {
-    return applyWithAutoTree(b, original, left, right, labels, true);
+    return applyFull(b.s, b, original, left, right, labels, .normal, null, true);
 }
 // Mail replay stores the two reconstructed trees, without an AUTO_MERGE tree.
 pub fn applyWithAutoTree(b: *Batch, original: Index, left: Index, right: Index, labels: [3]Str, write_auto: bool) !Result {
-    const s = b.s;
+    return applyFull(b.s, b, original, left, right, labels, .normal, null, write_auto);
+}
+
+// With no batch the caller owns a private index. Only objects are published.
+pub fn applyTo(s: *State, batch: ?*Batch, original: Index, left: Index, right: Index, labels: [3]Str, favor: Favor, notices: ?*Notices) !Result {
+    return applyFull(s, batch, original, left, right, labels, favor, notices, true);
+}
+
+fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right: Index, labels: [3]Str, favor: Favor, notices: ?*Notices, write_auto: bool) !Result {
     const a = s.ctx.gpa;
     const w = s.ctx.out;
     var base = try duplicate(s, original);
@@ -163,7 +180,7 @@ pub fn applyWithAutoTree(b: *Batch, original: Index, left: Index, right: Index, 
                 chosen = x orelse y;
                 const deleted = if (x == null) labels[0] else labels[2];
                 const modified = if (x == null) labels[2] else labels[0];
-                try w.print("CONFLICT (modify/delete): {s} deleted in {s} and modified in {s}.  Version {s} of {s} left in tree.\n", .{ path, deleted, modified, modified, path });
+                try notice(s, notices, path, "CONFLICT (modify/delete)", "CONFLICT (modify/delete): {s} deleted in {s} and modified in {s}.  Version {s} of {s} left in tree.\n", .{ path, deleted, modified, modified, path });
             } else {
                 merged = x.?.*;
                 if (ancestor != null and ancestor.?.stat.mode == merged.stat.mode) merged.stat.mode = y.?.stat.mode;
@@ -175,14 +192,14 @@ pub fn applyWithAutoTree(b: *Batch, original: Index, left: Index, right: Index, 
                     const driver = (try @import("attr.zig").lookup(s, path)).get("merge");
                     if (driver == .unset or driver.is("binary") or diff.binary(l) or diff.binary(r) or diff.binary(orig)) {
                         conflict = true;
-                        try w.print("warning: Cannot merge binary files: {s} ({s} vs. {s})\n", .{ path, labels[0], labels[2] });
+                        try notice(s, notices, path, "CONFLICT (binary)", "warning: Cannot merge binary files: {s} ({s} vs. {s})\n", .{ path, labels[0], labels[2] });
                     } else {
-                        const m = try merge_file.merge(a, l, orig, r, .{ .labels = labels, .favor = if (driver.is("union")) .both else .normal, .style = merge_file.style(s.cfg.get("merge", "conflictstyle")), .algorithm = .{ .algorithm = .histogram } });
+                        const m = try merge_file.merge(a, l, orig, r, .{ .labels = labels, .favor = if (driver.is("union")) .both else favor, .style = merge_file.style(s.cfg.get("merge", "conflictstyle")), .algorithm = .{ .algorithm = .histogram } });
                         merged.oid = try s.repo.writeObject(.blob, m.data);
                         conflict = m.conflicts != 0;
                     }
-                    try w.print("Auto-merging {s}\n", .{path});
-                    if (conflict) try w.print("CONFLICT ({s}): Merge conflict in {s}\n", .{ if (ancestor == null) "add/add" else "content", path });
+                    try notice(s, notices, path, "Auto-merging", "Auto-merging {s}\n", .{path});
+                    if (conflict) try notice(s, notices, path, "CONFLICT (contents)", "CONFLICT ({s}): Merge conflict in {s}\n", .{ if (ancestor == null) "add/add" else "content", path });
                 }
                 chosen = &merged;
             }
@@ -196,7 +213,7 @@ pub fn applyWithAutoTree(b: *Batch, original: Index, left: Index, right: Index, 
             try @import("merge_tree.zig").stages(s, &result, .{ ancestor, x, y });
         } else if (chosen) |e| try result.put(a, e.*);
     }
-    try replace(b, work, false);
+    if (batch) |b| try replace(b, work, false) else s.idx = work;
     const auto = if (write_auto) try ci.writeTree(s, &.{}) else Oid{ .algo = s.repo.algo };
     if (conflicts.items.len > 0) s.idx = result;
     return .{ .auto = auto, .paths = conflicts.items };

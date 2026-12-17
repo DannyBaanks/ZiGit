@@ -82,7 +82,7 @@ pub fn binary(data: Bytes) bool {
     return std.mem.indexOfScalar(u8, data[0..@min(8000, data.len)], 0) != null;
 }
 
-fn split(a: Allocator, data: Bytes) !Lines {
+pub fn split(a: Allocator, data: Bytes) !Lines {
     var result: std.ArrayList(Bytes) = .empty;
     var rest = data;
     while (rest.len > 0) {
