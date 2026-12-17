@@ -274,3 +274,5 @@ t1300.216  includeIf.hasconfig:remote.*.url is unsupported
 t1300.217  includeIf.hasconfig:remote.*.url is unsupported
 t1300.218  includeIf.hasconfig:remote.*.url is unsupported
 t1300.219  includeIf.hasconfig:remote.*.url is unsupported
+t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing
+t1400.173  Linked worktree gitfiles and per-worktree refs require shared repository discovery

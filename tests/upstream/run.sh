@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^t(100[67]|1300)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^t(100[67]|1300|140[0-3]|1503)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -34,7 +34,8 @@ while test "$1" = -C; do
     shift 2
 done
 case "$1" in
-    init|hash-object|cat-file|mktree|commit-tree|config) exec "$ZIGIT" "$@" ;;
+    init) shift; exec "$ZIGIT" init -b "$GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME" "$@" ;;
+    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse|for-each-ref|config) exec "$ZIGIT" "$@" ;;
     *) exec "$BUILT_GIT" "$@" ;;
 esac
 WRAPPER
@@ -47,7 +48,7 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t1006-cat-file t1007-hash-object t1300-config; do
+for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \
