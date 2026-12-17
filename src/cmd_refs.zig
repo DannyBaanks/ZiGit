@@ -101,6 +101,8 @@ pub fn update(ctx: *Ctx, args: Args) !void {
     var deleting = false;
     var force = false;
     var direct = false;
+    var stdin = false;
+    var nul = false;
     var msg: Str = "";
     var positional: std.ArrayList(Str) = .empty;
     var options = true;
@@ -111,6 +113,10 @@ pub fn update(ctx: *Ctx, args: Args) !void {
             try positional.append(ctx.gpa, a);
         } else if (eq(a, "--")) {
             options = false;
+        } else if (eq(a, "--stdin")) {
+            stdin = true;
+        } else if (eq(a, "-z")) {
+            nul = true;
         } else if (eq(a, "-d")) {
             deleting = true;
         } else if (eq(a, "--no-deref") or eq(a, "--deref")) {
@@ -125,6 +131,13 @@ pub fn update(ctx: *Ctx, args: Args) !void {
         } else ctx.usage(usage);
     }
     const p = positional.items;
+    if (stdin) {
+        if (p.len != 0 or deleting) ctx.usage(usage);
+        var batch = try transaction(ctx, &r, msg, force);
+        @import("refs_stdin.zig").run(ctx, &batch, nul, direct) catch |e| ctx.die("{s}", .{if (batch.detail.len == 0) @errorName(e) else batch.detail});
+        return;
+    }
+    if (nul) ctx.usage(usage);
     const min: usize = if (deleting) 1 else 2;
     if (p.len < min or p.len > min + 1) ctx.usage(usage);
     const zero: Oid = .{ .algo = r.algo };

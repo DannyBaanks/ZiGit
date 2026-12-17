@@ -391,12 +391,13 @@ const Lock = struct {
     name: Str,
     dir: Dir,
     path: Str,
-    file: std.Io.File,
+    file: ?std.Io.File,
+    via_head: ?Str = null,
     action: enum { hold, replace, remove } = .hold,
     published: bool = false,
 
     fn write(l: *Lock, io: std.Io, data: Str) !void {
-        try l.file.writeStreamingAll(io, data);
+        try l.file.?.writeStreamingAll(io, data);
         l.action = .replace;
     }
 
@@ -436,10 +437,12 @@ pub const Transaction = struct {
     msg: Str = "",
     force_log: bool = false,
     detail: Str = "",
+    dirs: std.StringHashMapUnmanaged(Dir) = .empty,
     locks: std.ArrayList(*Lock) = .empty,
     created: std.ArrayList(Str) = .empty,
     packed_lock: ?*Lock = null,
     committed: bool = false,
+    aborted: bool = false,
 
     fn fail(tx: *Transaction, comptime format: Str, args: anytype) error{RefFailure} {
         tx.detail = tx.store.fmt(format, args);
@@ -449,12 +452,17 @@ pub const Transaction = struct {
     pub fn deinit(tx: *Transaction) void {
         const r = tx.store.repo;
         for (tx.locks.items) |l| {
-            l.file.close(r.io);
+            if (l.file) |f| f.close(r.io);
             if (!l.published) l.dir.deleteFile(r.io, l.path) catch {};
-            if (std.fs.path.dirname(l.name) != null) l.dir.close(r.io);
             if (tx.committed and l.action == .remove) prune(r, l.name);
         }
-        while (tx.created.pop()) |path| r.dir.deleteDir(r.io, path) catch {};
+        var dirs = tx.dirs.valueIterator();
+        while (dirs.next()) |d| d.close(r.io);
+        while (tx.created.pop()) |path| {
+            // A successful explicit abort leaves the prepared ref directories.
+            if (tx.aborted and mem.startsWith(u8, path, "refs/")) continue;
+            r.dir.deleteDir(r.io, path) catch {};
+        }
     }
 
     fn prune(r: *const Repo, name: Str) void {
@@ -472,6 +480,8 @@ pub const Transaction = struct {
     // Pin the parent and refuse symlink traversal while creating the lock.
     fn parentDir(tx: *Transaction, name: Str) !Dir {
         const r = tx.store.repo;
+        const parent_path = std.fs.path.dirname(name) orelse return r.dir;
+        if (tx.dirs.get(parent_path)) |d| return d;
         var dir = r.dir;
         var owned = false;
         errdefer if (owned) dir.close(r.io);
@@ -491,15 +501,20 @@ pub const Transaction = struct {
             owned = true;
             dir = next;
         }
+        try tx.dirs.put(r.gpa, parent_path, dir);
         return dir;
     }
 
     fn lock(tx: *Transaction, name: Str, via: ?Str) !*Lock {
         const r = tx.store.repo;
         if (!safe(name)) return error.InvalidRef;
-        for (tx.locks.items) |l| if (eq(l.name, name)) return tx.fail("multiple updates for ref '{s}' not allowed", .{name});
+        for (tx.locks.items) |l| {
+            if (!eq(l.name, name)) continue;
+            if (l.via_head) |branch| return tx.fail("multiple updates for 'HEAD' (including one via its referent '{s}') are not allowed", .{branch});
+            if (via) |sym| if (!eq(sym, name)) return tx.fail("multiple updates for '{s}' (including one via symref '{s}') are not allowed", .{ name, sym });
+            return tx.fail("multiple updates for ref '{s}' not allowed", .{name});
+        }
         const dir = try tx.parentDir(name);
-        errdefer if (std.fs.path.dirname(name) != null) dir.close(r.io);
         const path = tx.store.fmt("{s}.lock", .{std.fs.path.basename(name)});
         const l = try r.gpa.create(Lock);
         try tx.locks.ensureUnusedCapacity(r.gpa, 1);
@@ -612,7 +627,12 @@ pub const Transaction = struct {
             if (dest.value.oid) |id| try tx.log(name, old, id);
             return;
         }
-        const new = u.new orelse return;
+        // A verify has no direct write, but Git records the indirect
+        // log-only update with a null new oid and no update message.
+        const new = u.new orelse zero;
+        const msg = tx.msg;
+        defer tx.msg = msg;
+        if (u.new == null) tx.msg = "";
         if (deleting) {
             if (tx.packed_lock == null) tx.packed_lock = try tx.lock("packed-refs", null);
             l.action = .remove;
@@ -621,7 +641,7 @@ pub const Transaction = struct {
                 const log_lock = try tx.lock(path, null);
                 log_lock.action = .remove;
             } else |_| {}
-        } else if (!new.eql(old) or value.target != null) {
+        } else if (u.new != null and (!new.eql(old) or value.target != null)) {
             const hex = new.hex(&a);
             const hdr = r.readHeader(&new) catch return tx.fail("cannot update ref '{s}': trying to write ref '{s}' with nonexistent object {s}", .{ name, name, hex });
             if ((eq(name, "HEAD") or mem.startsWith(u8, name, "refs/heads/")) and hdr.kind != .commit)
@@ -634,7 +654,8 @@ pub const Transaction = struct {
             const head = tx.store.raw("HEAD") catch return;
             if (head.target) |target| {
                 if (eq(target, name) or eq(target, u.name)) {
-                    _ = try tx.lock("HEAD", "HEAD");
+                    const head_lock = try tx.lock("HEAD", "HEAD");
+                    head_lock.via_head = name;
                     try tx.log("HEAD", old, new);
                 }
             }
@@ -642,7 +663,17 @@ pub const Transaction = struct {
     }
 
     pub fn prepare(tx: *Transaction, updates: []const Update) !void {
-        for (updates) |u| try tx.stage(u);
+        for (updates) |u| {
+            const begin = tx.locks.items.len;
+            try tx.stage(u);
+            // The directory entry keeps the lock alive. Release descriptors
+            // as we go, leaving only the packed rewrite open until the end.
+            for (tx.locks.items[begin..]) |item| {
+                if (item == tx.packed_lock) continue;
+                item.file.?.close(tx.store.repo.io);
+                item.file = null;
+            }
+        }
         const l = tx.packed_lock orelse return;
         // Re-read under packed-refs.lock and remove both the record and its
         // optional peeled line, preserving unrelated entries and header traits.
