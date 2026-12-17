@@ -19,3 +19,7 @@ t cli.trusted exact 'git init -q && GIT_TEST_ASSUME_DIFFERENT_OWNER=1 $G -c safe
 t cli.git-dir exact 'git init -q r && $G --git-dir=r/.git --work-tree=r --namespace=abc rev-parse --git-dir'
 t cli.common exact 'git init -q r && mkdir admin && cp r/.git/HEAD admin && GIT_COMMON_DIR=r/.git GIT_DIR=admin $G rev-parse --git-common-dir'
 t cli.worktree exact 'git init -q r && GIT_DIR=r/.git GIT_WORK_TREE=r $G rev-parse --is-inside-work-tree --show-toplevel'
+t cli.include-gitdir exact 'git init -q Foo && cd Foo && echo "[x] y=match" >.git/extra && git config includeIf.gitdir/i:foo/.path extra && $G config x.y'
+t cli.include-branch exact 'git init -q -b feat/x && echo "[x] y=match" >.git/extra && git config includeIf.onbranch:feat/.path extra && $G config x.y'
+t cli.include-url exact 'git init -q && echo "[x] y=match" >.git/extra && git config "includeIf.hasconfig:remote.*.url:https://example/**.path" extra && git remote add o https://example/team/repo && $G config x.y'
+t cli.include-command exact 'echo "[x] y=match" >extra && $G -c include.path="$PWD/extra" config x.y'

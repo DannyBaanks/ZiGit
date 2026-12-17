@@ -121,11 +121,22 @@ pub const Matcher = struct {
         return null;
     }
 
-    fn lower(m: *Matcher, c: u8) u8 {
+    pub fn glob(m: *Matcher, pat: Str, text: Str) !bool {
+        var g: Glob = .{ .allocator = m.s.ctx.gpa, .fold = m.fold, .scratch = m.scratch };
+        defer m.scratch = g.scratch;
+        return g.glob(pat, text);
+    }
+};
+
+pub const Glob = struct {
+    allocator: mem.Allocator,
+    fold: bool = false,
+    scratch: []bool = &.{},
+    fn lower(m: *Glob, c: u8) u8 {
         return if (m.fold) std.ascii.toLower(c) else c;
     }
 
-    fn characterClass(m: *Matcher, name: Str, c: u8) bool {
+    fn characterClass(m: *Glob, name: Str, c: u8) bool {
         const ascii = std.ascii;
         if (mem.eql(u8, name, "digit")) return ascii.isDigit(c);
         if (mem.eql(u8, name, "xdigit")) return ascii.isHex(c);
@@ -148,7 +159,7 @@ pub const Matcher = struct {
         return colon + 1;
     }
 
-    fn bracket(m: *Matcher, pat: Str, c: u8) bool {
+    fn bracket(m: *Glob, pat: Str, c: u8) bool {
         const invert = pat[0] == '!' or pat[0] == '^';
         var i: usize = @intFromBool(invert);
         while (i < pat.len) : (i += 1) {
@@ -170,10 +181,10 @@ pub const Matcher = struct {
 
     // reachable[j] means that the pattern so far consumed j bytes. Stars
     // propagate forward, single-byte tokens backward, without backtracking.
-    pub fn glob(m: *Matcher, pat: Str, text: Str) !bool {
+    pub fn glob(m: *Glob, pat: Str, text: Str) !bool {
         if (mem.indexOfAny(u8, pat, "*?[\\") == null)
             return if (m.fold) std.ascii.eqlIgnoreCase(pat, text) else mem.eql(u8, pat, text);
-        if (m.scratch.len <= text.len) m.scratch = try m.s.ctx.gpa.alloc(bool, 2 * (text.len + 1));
+        if (m.scratch.len <= text.len) m.scratch = try m.allocator.alloc(bool, 2 * (text.len + 1));
         const reachable = m.scratch[0 .. text.len + 1];
         @memset(reachable, false);
         reachable[0] = true;
