@@ -1436,42 +1436,9 @@ t5601.104 Requires partial clone or on-demand fetching
 t5601.105 Requires partial clone or on-demand fetching
 
 # F5 merge
+t4200.34  F5 merges divergent renames as clean and produces no stage-1-only conflict.
 t6403.9 Upstream test_expect_failure for missing final LF, counted separately by test-lib.
 t6403.10 Upstream test_expect_failure for the resulting LF, depends on case 9.
-t4200.1  rerere recording and reuse of resolutions are outside F5.
-t4200.2  rerere recording and reuse of resolutions are outside F5.
-t4200.3  rerere recording and reuse of resolutions are outside F5.
-t4200.4  rerere recording and reuse of resolutions are outside F5.
-t4200.5  rerere recording and reuse of resolutions are outside F5.
-t4200.6  rerere recording and reuse of resolutions are outside F5.
-t4200.7  rerere recording and reuse of resolutions are outside F5.
-t4200.8  rerere recording and reuse of resolutions are outside F5.
-t4200.9  rerere recording and reuse of resolutions are outside F5.
-t4200.10  rerere recording and reuse of resolutions are outside F5.
-t4200.11  rerere recording and reuse of resolutions are outside F5.
-t4200.12  rerere recording and reuse of resolutions are outside F5.
-t4200.13  rerere recording and reuse of resolutions are outside F5.
-t4200.14  rerere recording and reuse of resolutions are outside F5.
-t4200.15  rerere recording and reuse of resolutions are outside F5.
-t4200.16  rerere recording and reuse of resolutions are outside F5.
-t4200.17  rerere recording and reuse of resolutions are outside F5.
-t4200.18  rerere recording and reuse of resolutions are outside F5.
-t4200.19  rerere recording and reuse of resolutions are outside F5.
-t4200.20  rerere recording and reuse of resolutions are outside F5.
-t4200.21  rerere recording and reuse of resolutions are outside F5.
-t4200.22  rerere recording and reuse of resolutions are outside F5.
-t4200.23  rerere recording and reuse of resolutions are outside F5.
-t4200.24  rerere recording and reuse of resolutions are outside F5.
-t4200.25  rerere recording and reuse of resolutions are outside F5.
-t4200.26  rerere recording and reuse of resolutions are outside F5.
-t4200.27  rerere recording and reuse of resolutions are outside F5.
-t4200.28  rerere recording and reuse of resolutions are outside F5.
-t4200.29  rerere recording and reuse of resolutions are outside F5.
-t4200.30  rerere recording and reuse of resolutions are outside F5.
-t4200.31  rerere recording and reuse of resolutions are outside F5.
-t4200.32  rerere recording and reuse of resolutions are outside F5.
-t4200.33  rerere recording and reuse of resolutions are outside F5.
-t4200.34  rerere recording and reuse of resolutions are outside F5.
 t1000.83  Four tree arguments require multiple ancestor trees.
 t6400.2  Directory/file obstruction relocation and conflict names are unsupported.
 t6400.3  Directory/file obstruction relocation and conflict names are unsupported.

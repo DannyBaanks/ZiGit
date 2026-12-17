@@ -165,5 +165,8 @@ pub const Batch = struct {
             if (b.atomic_refs or b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
         }
         b.done = true;
+        // Release backup links before a follow-up transaction (e.g. rerere).
+        b.deinit();
+        b.lock = null;
     }
 };

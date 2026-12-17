@@ -509,7 +509,6 @@ pub fn stageMail(b: *Batch, data: Str, subject: Str, three: bool, quiet: bool, o
     const result = try @import("merge.zig").applyWithAutoTree(b, ancestor, current, theirs, .{ "HEAD", "constructed merge base", subject }, false);
     if (result.paths.len != 0) {
         try b.state("rebase-apply/patch-merge-index", try theirs.encode(c.gpa, s.repo.algo));
-        try c.err.writeAll("error: Failed to merge in the changes.\n");
         return .conflict;
     }
     return .clean;

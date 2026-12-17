@@ -1,0 +1,44 @@
+# Oracle setup leaves the same three stages in both fixtures.
+rr_start() {
+    merge_history && git config rerere.enabled true &&
+    test_must_conflict git merge side >/dev/null 2>&1
+}
+test_must_conflict() {
+    "$@"
+    test $? = 1
+}
+rr_dump() {
+    if test -f .git/MERGE_RR; then od -An -tx1 .git/MERGE_RR; fi
+    find .git/rr-cache -type f | sort | while read -r file; do echo "$file"; cat "$file"; done
+    cat f && git ls-files -s
+}
+t merge2.record exact 'merge_history && git config rerere.enabled true &&
+    test_must_conflict $G merge side && rr_dump'
+t merge2.inspect exact 'rr_start && $G rerere status && $G rerere remaining &&
+    $G rerere diff && echo fixed >f && $G rerere diff &&
+    git add f && $G rerere remaining && $G rerere status'
+t merge2.clear exact 'rr_start && $G rerere clear && rr_dump'
+t merge2.expire exact 'rr_start && touch -d "16 days ago" .git/rr-cache/*/preimage &&
+    $G rerere gc && rr_dump'
+t merge2.resolve exact 'rr_start && echo fixed >f && $G rerere && rr_dump &&
+    $G rerere status && $G rerere remaining'
+t merge2.forget exact 'rr_start && echo fixed >f && git rerere && $G rerere forget f &&
+    rr_dump && $G rerere status && $G rerere && rr_dump'
+for flag in --rerere-autoupdate --no-rerere-autoupdate; do
+    t "merge2.reuse$flag" exact 'rr_start && echo fixed >f && git rerere &&
+        git reset -q --hard && test_must_conflict $G merge '"$flag"' side && rr_dump'
+done
+t merge2.autoupdate exact 'rr_start && echo fixed >f && git rerere &&
+    git reset -q --hard && git config rerere.autoupdate true &&
+    test_must_conflict $G merge side && rr_dump'
+t merge2.continue exact 'rr_start && echo fixed >f && git add f &&
+    GIT_EDITOR=true $G merge --continue && rr_dump && git log -1 --format=raw'
+t merge2.abort exact 'rr_start && $G merge --abort && rr_dump'
+t merge2.pick exact 'merge_history && git config rerere.enabled true &&
+    test_must_conflict $G cherry-pick side && rr_dump && $G cherry-pick --abort && rr_dump'
+t merge2.revert exact 'merge_history && git config rerere.enabled true &&
+    test_must_conflict $G revert side && rr_dump'
+t merge2.rebase exact 'merge_history && git config rerere.enabled true &&
+    test_must_conflict $G rebase side && rr_dump && $G rebase --abort && rr_dump'
+t merge2.am exact 'merge_history && git format-patch -1 side --stdout >box &&
+    git config rerere.enabled true && $G am -3 box; echo $?; rr_dump; $G am --abort && rr_dump'

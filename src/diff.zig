@@ -12,6 +12,7 @@ pub const Options = struct {
     context: usize = 3,
     inter: usize = 0,
     indent: bool = true,
+    function_context: bool = true,
     space: Space = .exact,
     algorithm: enum { myers, minimal, patience, histogram } = .myers,
 };
@@ -50,7 +51,7 @@ pub const Script = struct {
                 }
             }
             searched = left;
-            if (function.len != 0) try w.print(" {s}", .{function});
+            if (opt.function_context and function.len != 0) try w.print(" {s}", .{function});
             try w.writeByte('\n');
             var pos = first[1] - before;
             for (s.edits[i..j]) |edit| {

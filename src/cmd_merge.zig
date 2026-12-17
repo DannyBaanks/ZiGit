@@ -53,6 +53,7 @@ fn resumeMerge(s: *State, abort: bool) !void {
     const head = try base.resolve(s.repo, "HEAD");
     try m.clear(&b, files);
     if (abort) {
+        try b.state("MERGE_RR", null);
         try m.replace(&b, try m.tree(s, head), true);
         return b.finish("reset: moving to HEAD", &.{.{ .name = "HEAD", .old = head, .new = head }});
     }
@@ -62,6 +63,7 @@ fn resumeMerge(s: *State, abort: bool) !void {
     const id = try m.make(s, &.{ head, side }, null, msg);
     try b.state("COMMIT_EDITMSG", msg);
     try b.finish(fmt(s, "commit (merge): {s}", .{std.mem.sliceTo(msg, '\n')}), &.{.{ .name = "HEAD", .old = head, .new = id }});
+    try @import("merge2.zig").run(s, "", &.{}, null);
     try m.summary(s, id, false, false);
 }
 fn squashMessage(s: *State, head: Oid, side: Oid) !Str {
@@ -100,8 +102,10 @@ fn merge(s: *State, args: Args) !void {
     var shortlog = refs.boolean(s.cfg.get("merge", "log"), false);
     var i: usize = 0;
     if (args.len == 1 and (eq(args[0], "--abort") or eq(args[0], "--continue"))) return resumeMerge(s, eq(args[0], "--abort"));
+    var rr_auto: ?bool = null;
     while (i < opts.items.len) : (i += 1) {
         const arg = opts.items[i];
+        if (@import("merge2.zig").option(arg, &rr_auto)) continue;
         if (eq(arg, "--ff-only")) {
             ff = .only;
             continue;
@@ -246,6 +250,7 @@ fn merge(s: *State, args: Args) !void {
                     if (!quiet) try w.writeAll("Squash commit -- not updating HEAD\n");
                 }
                 try b.finish("", &.{});
+                try @import("merge2.zig").run(s, "", &.{}, rr_auto);
                 try w.writeAll("Automatic merge failed; fix conflicts and then commit the result.\n");
                 return error.Refused;
             }

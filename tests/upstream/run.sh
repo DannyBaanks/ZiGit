@@ -138,6 +138,11 @@ case "$SUITE" in
             ls-remote|clone|fetch|push|upload-pack|receive-pack) exec "$ZIGIT" "$@" ;;
             *) exec "$BUILT_GIT" "$@" ;;
         esac ;;
+    t4200-*)
+        case "$1" in
+            rerere|merge|-c) exec "$ZIGIT" "$@" ;;
+            *) exec "$BUILT_GIT" "$@" ;;
+        esac ;;
     # F5 suites exercise their command with built Git for fixture setup.
     t6010*|t640[023]*|t7600*|t1000*|t350[158]*|t340[03]*)
         if test "$1" = -c; then

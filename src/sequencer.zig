@@ -49,6 +49,7 @@ pub fn replay(b: *Batch, rec: log.Record, parent: ?Oid, revert: bool) !m.Result 
 const Action = enum { start, proceed, skip, abort };
 const Options = struct {
     revert: bool,
+    rr_auto: ?bool = null,
     no_commit: bool = false,
     origin: bool = false,
     mainline: ?usize = null,
@@ -112,6 +113,7 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
+        if (@import("merge2.zig").option(arg, &o.rr_auto)) continue;
         if (eq(arg, "--signoff") or eq(arg, "-s")) {
             sign = true;
         } else if (eq(arg, "--allow-empty-message")) {
@@ -192,6 +194,7 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
             const dest = if (o.action == .abort) start else head;
             try m.replace(&b, try m.tree(s, dest), true);
             try m.clear(&b, &.{ o.marker(), "MERGE_MSG", "AUTO_MERGE" });
+            try b.state("MERGE_RR", null);
             try b.state("ORIG_HEAD", line(s, head));
             if (multiple) try o.save(&b, start, dest, if (o.action == .abort) &.{} else rest);
             try b.finish(fmt(s, "reset: moving to {s}", .{m.hex(s, dest)}), &.{.{ .name = "HEAD", .old = head, .new = dest }});
@@ -221,7 +224,10 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
                 if (multiple) try o.save(&b, start, head, if (stop) ids.items[k..] else rest);
                 try b.finish("", &.{});
                 if (stop) {
-                    if (empty) try s.ctx.err.writeAll("The previous cherry-pick is now empty, possibly due to conflict resolution.\n") else try o.report(s, rec);
+                    if (empty) try s.ctx.err.writeAll("The previous cherry-pick is now empty, possibly due to conflict resolution.\n") else {
+                        try o.report(s, rec);
+                        try @import("merge2.zig").run(s, "", &.{}, o.rr_auto);
+                    }
                     return error.Refused;
                 }
                 continue;
@@ -234,6 +240,7 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
         const action: Str = if (continuing) (if (o.revert) "commit" else "commit (cherry-pick)") else cmd;
         const message = fmt(s, "{s}: {s}", .{ action, std.mem.sliceTo(msg, '\n') });
         try b.finish(message, &.{.{ .name = "HEAD", .old = head, .new = next }});
+        if (continuing) try @import("merge2.zig").run(s, "", &.{}, null);
         head = next;
         if (!fast) try m.summary(s, next, !continuing or !o.revert, true);
     }
