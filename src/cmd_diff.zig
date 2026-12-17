@@ -10,6 +10,7 @@ const Config = @import("config.zig").Config;
 const Oid = @import("object.zig").Oid;
 const Work = @import("cmd_index.zig").State;
 const List = std.ArrayList(File);
+const rename = @import("diff_rename.zig");
 const output = @import("diff_output.zig");
 const File = output.File;
 const Change = output.Change;
@@ -57,6 +58,7 @@ const State = struct {
     delimiter: bool = false,
     ignore_missing: bool = false,
     work: Work = undefined,
+    moves: rename.Options = .{},
 
     fn defaults(s: *State, cfg: Config) void {
         const o = &s.out;
@@ -66,7 +68,10 @@ const State = struct {
             o.raw_len = o.abbrev;
         }
         o.lines.indent = refs.boolean(cfg.get("diff", "indentheuristic"), true);
+        if (cfg.get("diff", "renamelimit")) |n| s.moves.limit = number(n) catch 1000;
         if (!eq(s.cmd, "diff")) return;
+        const policy = cfg.get("diff", "renames");
+        s.moves.mode = if (std.ascii.eqlIgnoreCase(policy orelse "", "copies")) .copy else if (refs.boolean(policy, true)) .rename else .off;
         if (cfg.get("diff", "context")) |n| o.lines.context = number(n) catch 3;
         if (cfg.get("diff", "interhunkcontext")) |n| o.lines.inter = number(n) catch 0;
         if (cfg.get("diff", "statnamewidth")) |n| o.stat.names = number(n) catch 0;
@@ -88,7 +93,13 @@ const State = struct {
         }
         o.ellipsis = refs.boolean(s.ctx.env.get("GIT_PRINT_SHA1_ELLIPSIS"), false);
         var literal = false;
+        var limit_arg = false;
         for (args) |arg| {
+            if (limit_arg) {
+                s.moves.limit = try number(arg);
+                limit_arg = false;
+                continue;
+            }
             if (literal) {
                 try s.paths.append(s.ctx.gpa, arg);
                 continue;
@@ -118,8 +129,22 @@ const State = struct {
                 s.exit_code = true;
             } else if (eq(arg, "--exit-code")) {
                 s.exit_code = true;
-            } else if (eq(arg, "--no-color") or eq(arg, "--color=never") or eq(arg, "--no-renames")) {
+            } else if (eq(arg, "--no-color") or eq(arg, "--color=never")) {
                 continue;
+            } else if (eq(arg, "--no-renames")) {
+                s.moves.mode = .off;
+            } else if (eq(arg, "--find-renames")) {
+                try s.moves.enable(false, "");
+            } else if (value(arg, "--find-renames=")) |v| {
+                try s.moves.enable(false, v);
+            } else if (eq(arg, "--find-copies")) {
+                try s.moves.enable(true, "");
+            } else if (value(arg, "--find-copies=")) |v| {
+                try s.moves.enable(true, v);
+            } else if (eq(arg, "--find-copies-harder")) {
+                s.moves.mode = .harder;
+            } else if (eq(arg, "--no-rename-empty") or eq(arg, "--rename-empty")) {
+                s.moves.empty = eq(arg, "--rename-empty");
             } else if (eq(arg, "--default-prefix")) {
                 o.src = "a/";
                 o.dst = "b/";
@@ -165,6 +190,14 @@ const State = struct {
                 o.raw_len = o.abbrev;
             } else if (arg[1] != '-') {
                 for (arg[1..], 2..) |c, next| switch (c) {
+                    'M', 'C' => {
+                        try s.moves.enable(c == 'C', arg[next..]);
+                        break;
+                    },
+                    'l' => {
+                        if (next == arg.len) limit_arg = true else s.moves.limit = try number(arg[next..]);
+                        break;
+                    },
                     'r' => s.recurse = true,
                     't' => {
                         s.recurse = true;
@@ -249,6 +282,7 @@ const State = struct {
                 o.fmt.patch = true;
             } else return error.Usage;
         }
+        if (limit_arg) return error.Usage;
         if (o.fmt.names and o.fmt.status) s.ctx.die("options '--name-only', '--name-status', '--check', and '-s' cannot be used together", .{});
         if (s.ctx.env.get("GIT_DIFF_OPTS")) |opts| {
             if (value(opts, "--unified=") orelse value(opts, "-u")) |n| o.lines.context = number(n) catch o.lines.context;
@@ -286,7 +320,7 @@ const State = struct {
     }
 
     fn equivalent(s: *State, c: *Change) !bool {
-        if (c.old.mode != c.new.mode or c.old.mode == 0o40000) return false;
+        if (c.move != .none or c.old.mode != c.new.mode or c.old.mode == 0o40000) return false;
         const x = try c.old.load(s.out.repo);
         const y = try c.new.load(s.out.repo);
         if (!s.out.text and (diff.binary(x) or diff.binary(y))) return false;
@@ -311,7 +345,7 @@ const State = struct {
         if (changes.len == 0) return;
         s.different = true;
         if (s.quiet) return;
-        if (s.reverse) for (changes) |*c| std.mem.swap(File, &c.old, &c.new);
+
         try s.out.show(changes);
     }
 
@@ -331,6 +365,7 @@ const State = struct {
             const paths = s.operands.items;
             if (paths.len != 2) return error.Usage;
             var c = Change{ .old = try s.disk(paths[0]), .new = try s.disk(paths[1]) };
+            if (s.reverse) std.mem.swap(File, &c.old, &c.new);
             if (!c.same()) try s.display((&c)[0..1]);
             return;
         }
@@ -519,13 +554,15 @@ const State = struct {
             if (order != .lt) j += 1;
             // Plumbing reports a tentative difference when the working file
             // changed relative to the index, even if it matches the tree.
-            if (!c.same() or (c.new.working and !eq(s.cmd, "diff"))) try changes.append(s.ctx.gpa, c);
+            if (s.moves.mode == .harder or !c.same() or (c.new.working and !eq(s.cmd, "diff"))) try changes.append(s.ctx.gpa, c);
         }
-        if (header != null and !s.hide_id and changes.items.len != 0) {
+        if (s.reverse) for (changes.items) |*c| std.mem.swap(File, &c.old, &c.new);
+        const queue = if (s.moves.mode == .off) changes.items else try rename.detect(s.out, s.ctx.err, changes.items, s.moves);
+        if (header != null and !s.hide_id and queue.len != 0) {
             var buf: [64]u8 = undefined;
             try s.out.w.writeAll(header.?.hex(&buf));
             try s.out.w.writeByte(s.out.term());
         }
-        try s.display(changes.items);
+        try s.display(queue);
     }
 };

@@ -34,12 +34,14 @@ fn pairName(o: Output, x: Bytes, y: Bytes) !Bytes {
         if (x[i] == '/') start = i + 1;
     }
     var tail: usize = 0;
-    for (1..@min(x.len, y.len) - start + 1) |i| {
+    // A shared slash can delimit both parts when only one path
+    // has a middle component, e.g. d/{ => f}/e.
+    for (1..@min(x.len, y.len) - (start -| 1) + 1) |i| {
         if (x[x.len - i] != y[y.len - i]) break;
         if (x[x.len - i] == '/') tail = i;
     }
     if (start + tail == 0) return std.fmt.allocPrint(o.a, "{s} => {s}", .{ left, right });
-    return std.fmt.allocPrint(o.a, "{s}{{{s} => {s}}}{s}", .{ x[0..start], x[start .. x.len - tail], y[start .. y.len - tail], x[x.len - tail ..] });
+    return std.fmt.allocPrint(o.a, "{s}{{{s} => {s}}}{s}", .{ x[0..start], x[start..@max(start, x.len - tail)], y[start..@max(start, y.len - tail)], x[x.len - tail ..] });
 }
 
 fn note(c: Change) Bytes {
@@ -202,6 +204,12 @@ pub fn summary(o: Output, changes: []Change) !bool {
     for (changes) |c| {
         const x = c.old.mode;
         const y = c.new.mode;
+        if (c.move != .none) {
+            try o.w.print(" {t} {s} ({d}%)\n", .{ c.move, try pairName(o, c.old.path, c.new.path), c.score });
+            if (x != y) try o.w.print(" mode change {o:0>6} => {o:0>6}\n", .{ x, y });
+            emitted = true;
+            continue;
+        }
         if (x == y) continue;
         if (x == 0) {
             try o.w.print(" create mode {o:0>6} ", .{y});

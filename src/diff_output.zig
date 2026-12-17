@@ -43,8 +43,12 @@ pub const File = struct {
 pub const Change = struct {
     old: File,
     new: File,
+    move: enum { none, rename, copy } = .none,
+    score: usize = 0,
+    suppressed: bool = false,
 
     pub fn status(c: Change) u8 {
+        if (c.move != .none) return if (c.move == .rename) 'R' else 'C';
         if (c.old.mode == 0) return 'A';
         if (c.new.mode == 0) return 'D';
         if (c.old.mode >> 12 != c.new.mode >> 12) return 'T';
@@ -54,7 +58,7 @@ pub const Change = struct {
         return if (c.old.mode == 0) c.new.path else c.old.path;
     }
     pub fn same(c: Change) bool {
-        return c.old.mode == c.new.mode and c.old.oid.eql(c.new.oid);
+        return c.move == .none and c.old.mode == c.new.mode and c.old.oid.eql(c.new.oid);
     }
 };
 
@@ -118,8 +122,13 @@ pub const Output = struct {
                 try w.print(":{o:0>6} {o:0>6} {s} {s} ", .{ c.old.mode, c.new.mode, o.hex(c.old, true, &l), o.hex(c.new, true, &r) });
             }
             try w.writeByte(c.status());
+            if (c.move != .none) try w.print("{d:0>3}", .{c.score});
             try w.writeByte(if (o.zero) 0 else '\t');
             try o.name(c.path());
+            if (c.move != .none) {
+                try w.writeByte(if (o.zero) 0 else '\t');
+                try o.name(c.new.path);
+            }
         }
         try w.writeByte(o.term());
     }
@@ -148,6 +157,9 @@ pub const Output = struct {
         } else if (c.old.mode != c.new.mode) {
             try w.print("old mode {o}\nnew mode {o}\n", .{ c.old.mode, c.new.mode });
         }
+        if (c.move != .none) {
+            try w.print("similarity index {d}%\n{t} from {s}\n{t} to {s}\n", .{ c.score, c.move, try o.label("", c.old.path), c.move, try o.label("", c.new.path) });
+        }
         if (c.old.oid.eql(c.new.oid)) return;
         if (!((c.old.stdin and c.new.mode == 0) or (c.new.stdin and c.old.mode == 0))) {
             var l: [64]u8 = undefined;
@@ -165,11 +177,12 @@ pub const Output = struct {
             try w.print("Binary files {s} and {s} differ\n", .{ from, to });
             return;
         }
-        try header(w, "---", from);
-        try header(w, "+++", to);
         var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer scratch.deinit();
         const script = try diff.compare(scratch.allocator(), x, y, o.lines);
+        if (script.edits.len == 0) return;
+        try header(w, "---", from);
+        try header(w, "+++", to);
         try script.unified(w, o.lines);
     }
 
