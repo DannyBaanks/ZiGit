@@ -124,5 +124,25 @@ for cmd in hash-object mktree commit-tree; do
 	done
 done
 
+# Exercise the index lock without tracing. Force a write failure with a
+# file size limit, and a rename failure with a directory as destination.
+setup "$ROOT/index-lock"
+git add f && cp .git/index original && mkdir target || exit 2
+args=(update-index --add --cacheinfo "100644,$BLOB,extra")
+(trap '' XFSZ; ulimit -f 0; "$ZIGIT" "${args[@]}") 2>/dev/null
+if [ $? -eq 128 ] && cmp original .git/index && [ ! -e .git/index.lock ] &&
+	"$ZIGIT" "${args[@]}" && [ "$(git rev-parse :extra)" = "$BLOB" ]; then
+	pass=$((pass + 1))
+else
+	fail=$((fail + 1)); failed+=("index/write")
+fi
+GIT_INDEX_FILE=target "$ZIGIT" read-tree --empty 2>/dev/null
+if [ $? -eq 128 ] && [ -d target ] && [ ! -e target.lock ] && rmdir target &&
+	GIT_INDEX_FILE=target "$ZIGIT" read-tree "$TREE" && [ "$(GIT_INDEX_FILE=target git write-tree)" = "$TREE" ]; then
+	pass=$((pass + 1))
+else
+	fail=$((fail + 1)); failed+=("index/rename")
+fi
+
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
