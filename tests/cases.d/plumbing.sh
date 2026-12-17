@@ -40,3 +40,9 @@ t plumb.each-describe exact "$plumb_refs"' && git commit --allow-empty -qm next 
 t plumb.each-trailers exact "$plumb_refs"' && git commit --allow-empty -qm next -m "Acked-by: A
   Person
 Signed-off-by: Another" && $G for-each-ref --format="%(trailers:unfold,separator=%x2C) %(contents:trailers:key=Acked-by,valueonly)" refs/heads'
+t plumb.files-magic exact "$plumb_tree"' && $G ls-files ":(glob)dir/*.c" && $G ls-files ":(glob)**/*.c" ":!dir/sub/*" && cd dir && $G ls-files ":(top,icase)TOP.C"'
+t plumb.files-unmatched exact "$plumb_tree"' && cd dir && $G ls-files --error-unmatch "*.c" "*.missing" "../absent*"'
+t plumb.batch-format-error exact 'git init -q && $G cat-file --batch-check="%(objectname" </dev/null'
+t plumb.tree-top exact "$plumb_tree"' && cd dir/sub && $G ls-tree --abbrev=0 HEAD :/top.c && $G ls-tree --full-name HEAD ..'
+t plumb.batch-relative exact "$plumb_tree"' && cd dir && printf "HEAD:./a.c\nHEAD:../top.c\n:./a.c\n" | $G cat-file --batch-check'
+t plumb.rev-verify-default exact "$plumb_tree"' && $G rev-parse --verify HEAD --default HEAD && $G rev-parse --verify HEAD -- && $G rev-parse --sq :top.c'

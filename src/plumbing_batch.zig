@@ -46,10 +46,32 @@ fn parse(ctx: *Ctx, args: Args) Options {
             }
             o.mode = if (eq(key, "--batch")) .batch else if (eq(key, "--batch-check")) .check else .command;
             if (key.len < arg.len) o.format = arg[key.len + 1 ..];
-        } else if (eq(arg, "--batch-all-objects")) o.all = true else if (eq(arg, "--unordered")) o.unordered = true else if (eq(arg, "--buffer")) o.buffer = true else if (eq(arg, "--no-buffer")) o.buffer = false else if (eq(arg, "--follow-symlinks")) o.follow = true else if (eq(arg, "-z")) o.input = 0 else if (eq(arg, "-Z")) {
+            {}
+        } else if (eq(arg, "--batch-all-objects")) {
+            o.all = true;
+        } else if (eq(arg, "--unordered")) {
+            o.unordered = true;
+        } else if (eq(arg, "--buffer")) {
+            o.buffer = true;
+        } else if (eq(arg, "--no-buffer")) {
+            o.buffer = false;
+        } else if (eq(arg, "--follow-symlinks")) {
+            o.follow = true;
+        } else if (eq(arg, "-z")) {
+            o.input = 0;
+        } else if (eq(arg, "-Z")) {
             o.input = 0;
             o.output = 0;
-        } else if (eq(key, "--path")) usage(ctx, "fatal: '--path=<path|tree-ish>' needs '--filters' or '--textconv'", .{}) else if (eq(arg, "--allow-unknown-type")) ctx.die("invalid object type", .{}) else if (starts(arg, "-")) other = arg else extra = true;
+            {}
+        } else if (eq(key, "--path")) {
+            usage(ctx, "fatal: '--path=<path|tree-ish>' needs '--filters' or '--textconv'", .{});
+        } else if (eq(arg, "--allow-unknown-type")) {
+            ctx.die("invalid object type", .{});
+        } else if (starts(arg, "-")) {
+            other = arg;
+        } else {
+            extra = true;
+        }
     }
     if (other) |v| {
         if (o.all) usage(ctx, "error: {s} is incompatible with --batch-all-objects", .{v});
@@ -116,7 +138,17 @@ const Batch = struct {
         return dirs.items[dirs.items.len - 1];
     }
 
-    fn resolve(b: Batch, name: Str) !?Oid {
+    fn resolve(b: Batch, input: Str) !?Oid {
+        var name = input;
+        if (mem.indexOfScalar(u8, input, ':')) |colon| {
+            const path = input[colon + 1 ..];
+            if (starts(path, "./") or starts(path, "../")) {
+                const a = b.ctx.gpa;
+                var state = try @import("cmd_index.zig").initState(b.ctx, b.r, try std.process.currentPathAlloc(b.ctx.io, a));
+                const relative = state.normalize(path) catch b.ctx.exit(128);
+                name = try mem.concat(a, u8, &.{ input[0 .. colon + 1], relative });
+            }
+        }
         if (b.o.follow) if (mem.indexOfScalar(u8, name, ':')) |i| {
             if (i > 0) return b.follow(name, i);
         };
@@ -173,7 +205,19 @@ const Batch = struct {
             .literal => |v| try w.writeAll(v),
             .byte => |v| try w.writeByte(v),
             .atom => |a| {
-                if (eq(a, "objectname")) try w.writeAll(id.hex(&buf)) else if (eq(a, "objecttype")) try w.writeAll(@tagName(h.kind)) else if (eq(a, "objectsize")) try w.print("{d}", .{h.size}) else if (eq(a, "rest")) try w.writeAll(rest) else if (eq(a, "deltabase")) try w.writeAll((try p.storage(r, actual)).base.hex(&buf)) else try w.print("{d}", .{(try p.storage(r, actual)).disk});
+                if (eq(a, "objectname")) {
+                    try w.writeAll(id.hex(&buf));
+                } else if (eq(a, "objecttype")) {
+                    try w.writeAll(@tagName(h.kind));
+                } else if (eq(a, "objectsize")) {
+                    try w.print("{d}", .{h.size});
+                } else if (eq(a, "rest")) {
+                    try w.writeAll(rest);
+                } else if (eq(a, "deltabase")) {
+                    try w.writeAll((try p.storage(r, actual)).base.hex(&buf));
+                } else {
+                    try w.print("{d}", .{(try p.storage(r, actual)).disk});
+                }
             },
         };
         try w.writeByte(sep);

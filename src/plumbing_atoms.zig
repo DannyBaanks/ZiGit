@@ -159,7 +159,8 @@ fn date(q: *Session, raw: Str, arg: Str) !Str {
         return out.written();
     }
     const key = if (mem.endsWith(u8, arg, "-local")) arg[0 .. arg.len - 6] else arg;
-    const mode: dates.Mode = if (key.len == 0 or eq(key, "local")) .default else if (eq(key, "iso8601")) .iso else if (eq(key, "iso8601-strict")) .@"iso-strict" else if (eq(key, "rfc2822")) .rfc else std.meta.stringToEnum(dates.Mode, key) orelse q.ctx.die("unknown date format {s}", .{arg});
+    const mode: dates.Mode =
+        if (key.len == 0 or eq(key, "local")) .default else if (eq(key, "iso8601")) .iso else if (eq(key, "iso8601-strict")) .@"iso-strict" else if (eq(key, "rfc2822")) .rfc else std.meta.stringToEnum(dates.Mode, key) orelse q.ctx.die("unknown date format {s}", .{arg});
     const formatted = dates.format(q.ctx, text, mode) catch return "";
     return if (local and mode == .default) formatted[0 .. formatted.len - 6] else formatted;
 }

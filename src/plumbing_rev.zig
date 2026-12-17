@@ -84,7 +84,27 @@ fn any(key: Str, items: []const Str) bool {
 }
 
 fn extended(args: Args) bool {
-    for (args) |v| if (any(mem.sliceTo(v, '='), &.{ "--show-cdup", "--git-common-dir", "--path-format", "--show-object-format", "--is-shallow-repository", "--show-superproject-working-tree", "--bisect", "--since", "--until", "--after", "--before", "--sq", "--default", "--revs-only", "--no-revs", "--flags", "--no-flags", "--disambiguate", "--" })) return true;
+    for (args) |v| if (any(mem.sliceTo(v, '='), &.{
+        "--show-cdup",
+        "--git-common-dir",
+        "--path-format",
+        "--show-object-format",
+        "--is-shallow-repository",
+        "--show-superproject-working-tree",
+        "--bisect",
+        "--since",
+        "--until",
+        "--after",
+        "--before",
+        "--sq",
+        "--default",
+        "--revs-only",
+        "--no-revs",
+        "--flags",
+        "--no-flags",
+        "--disambiguate",
+        "--",
+    })) return true;
     return false;
 }
 
@@ -154,12 +174,14 @@ pub fn run(ctx: *Ctx, args: Args) !void {
     var paths = false;
     var verify = false;
     var quiet = false;
+    var verified: ?hist.Tip = null;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const v = args[i];
         const k = mem.sliceTo(v, '=');
         const value: Str = if (k.len < v.len) v[k.len + 1 ..] else "";
         if (paths or eq(v, "--")) {
+            if (verify) break;
             paths = true;
             try o.fallback();
             if (o.other and o.args) try o.emit(v);
@@ -174,17 +196,25 @@ pub fn run(ctx: *Ctx, args: Args) !void {
                 path = args[i];
             }
             var text = try old.repoInfo(ctx, &s, v, path);
-            if (style == .absolute) text = try std.fs.path.resolve(ctx.gpa, &.{ cwd, text }) else if ((style == .relative or (eq(v, "--git-common-dir") and r.common == null and r.gitfile_root == null and ctx.env.get("GIT_DIR") == null)) and !eq(v, "--absolute-git-dir")) {
+            if (style == .absolute) {
+                text = try std.fs.path.resolve(ctx.gpa, &.{ cwd, text });
+            } else if ((style == .relative or (eq(v, "--git-common-dir") and r.common == null and r.gitfile_root == null and ctx.env.get("GIT_DIR") == null)) and !eq(v, "--absolute-git-dir")) {
                 const target = try std.fs.path.resolve(ctx.gpa, &.{ cwd, text });
                 text = try std.fs.path.relativePosix(ctx.gpa, cwd, cwd, target);
-                if (text.len == 0) text = "./" else if (eq(text, "..") or mem.endsWith(u8, text, "/..")) text = s.fmt("{s}/", .{text});
+                if (text.len == 0) text = if (style == .normal) "." else "./" else if (eq(text, "..") or mem.endsWith(u8, text, "/..")) text = s.fmt("{s}/", .{text});
             }
             try ctx.out.print("{s}\n", .{text});
         } else if (eq(v, "--show-cdup")) {
+            if (!eq(try old.repoInfo(ctx, &s, "--is-inside-work-tree", null), "true")) continue;
             const prefix = try old.repoInfo(ctx, &s, "--show-prefix", null);
             for (prefix) |c| if (c == '/') try ctx.out.writeAll("../");
             try ctx.out.writeByte('\n');
-        } else if (any(v, &.{ "--show-prefix", "--is-bare-repository", "--is-inside-work-tree", "--is-inside-git-dir" })) try ctx.out.print("{s}\n", .{try old.repoInfo(ctx, &s, v, null)}) else if (eq(v, "--show-superproject-working-tree")) try superproject(ctx, &r) else if (eq(v, "--is-shallow-repository")) {
+            {}
+        } else if (any(v, &.{ "--show-prefix", "--is-bare-repository", "--is-inside-work-tree", "--is-inside-git-dir" })) {
+            try ctx.out.print("{s}\n", .{try old.repoInfo(ctx, &s, v, null)});
+        } else if (eq(v, "--show-superproject-working-tree")) {
+            try superproject(ctx, &r);
+        } else if (eq(v, "--is-shallow-repository")) {
             const st = r.commonDir().statFile(ctx.io, "shallow", .{}) catch null;
             try ctx.out.print("{s}\n", .{if (st != null and st.?.size > 0) "true" else "false"});
         } else if (eq(k, "--show-object-format")) {
@@ -194,7 +224,24 @@ pub fn run(ctx: *Ctx, args: Args) !void {
             i += 1;
             if (i == args.len) ctx.die("--default requires an argument", .{});
             o.default = args[i];
-        } else if (eq(v, "--flags")) o.args = false else if (eq(v, "--no-flags")) o.flags = false else if (eq(v, "--revs-only")) o.other = false else if (eq(v, "--no-revs")) o.revs = false else if (eq(v, "--sq")) o.sq = true else if (eq(v, "--symbolic")) o.symbolic = true else if (eq(v, "--verify")) verify = true else if (eq(v, "-q") or eq(v, "--quiet")) quiet = true else if (eq(k, "--short")) {
+            {}
+        } else if (eq(v, "--flags")) {
+            o.args = false;
+        } else if (eq(v, "--no-flags")) {
+            o.flags = false;
+        } else if (eq(v, "--revs-only")) {
+            o.other = false;
+        } else if (eq(v, "--no-revs")) {
+            o.revs = false;
+        } else if (eq(v, "--sq")) {
+            o.sq = true;
+        } else if (eq(v, "--symbolic")) {
+            o.symbolic = true;
+        } else if (eq(v, "--verify")) {
+            verify = true;
+        } else if (eq(v, "-q") or eq(v, "--quiet")) {
+            quiet = true;
+        } else if (eq(k, "--short")) {
             verify = true;
             o.width = std.fmt.parseInt(usize, value, 10) catch 7;
         } else if (eq(v, "--symbolic-full-name") or eq(v, "--abbrev-ref")) {
@@ -218,7 +265,25 @@ pub fn run(ctx: *Ctx, args: Args) !void {
                     flag = s.fmt("--{s}-age={d}", .{ if (eq(k, "--since") or eq(k, "--after")) "max" else "min", time });
                 } else |_| {}
             }
-            const rev = any(mem.sliceTo(flag, '='), &.{ "--max-count", "--max-age", "--min-age", "--no-merges", "--merges", "--topo-order", "--date-order", "--parents", "--objects", "--objects-edge", "--pretty", "--header", "--dense", "--sparse", "--bisect", "--unpacked", "-n" }) or starts(flag, "-n");
+            const rev = any(mem.sliceTo(flag, '='), &.{
+                "--max-count",
+                "--max-age",
+                "--min-age",
+                "--no-merges",
+                "--merges",
+                "--topo-order",
+                "--date-order",
+                "--parents",
+                "--objects",
+                "--objects-edge",
+                "--pretty",
+                "--header",
+                "--dense",
+                "--sparse",
+                "--bisect",
+                "--unpacked",
+                "-n",
+            }) or starts(flag, "-n");
             const show = o.flags and (if (rev) o.revs else o.other);
             if (show) try o.emit(flag);
             if (eq(v, "-n") and i + 1 < args.len) {
@@ -227,7 +292,10 @@ pub fn run(ctx: *Ctx, args: Args) !void {
             }
         } else {
             set.tips.clearRetainingCapacity();
-            set.parse(v) catch {
+            var stage: ?u2 = null;
+            if (old.indexRevision(ctx, &r, v, &stage) catch null) |id| {
+                try set.tips.append(ctx.gpa, .{ .name = v, .id = id, .negative = set.negate });
+            } else set.parse(v) catch {
                 if (verify) {
                     if (quiet) ctx.exit(128);
                     ctx.die("Needed a single revision", .{});
@@ -240,10 +308,18 @@ pub fn run(ctx: *Ctx, args: Args) !void {
                 }
                 continue;
             };
-            for (set.tips.items) |t| try o.tip(t);
+            for (set.tips.items) |t| {
+                if (verify) {
+                    if (verified != null) {
+                        if (quiet) ctx.exit(128);
+                        ctx.die("Needed a single revision", .{});
+                    }
+                    verified = t;
+                } else try o.tip(t);
+            }
         }
     }
-    try o.fallback();
+    if (verified) |t| try o.tip(t) else try o.fallback();
     if (verify and o.count != 1) {
         if (quiet) ctx.exit(128);
         ctx.die("Needed a single revision", .{});

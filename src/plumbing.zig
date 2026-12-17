@@ -23,7 +23,11 @@ pub const Format = struct {
         }
         f.rest = text[1..];
         if (starts(f.rest, "(")) {
-            const end = mem.indexOfScalar(u8, text, ')') orelse ctx.die("bad format: {s}", .{text});
+            const end = mem.indexOfScalar(u8, text, ')') orelse switch (f.mode) {
+                .tree => ctx.die("bad ls-tree format: element '{s}' does not end in ')'", .{f.rest}),
+                .batch => ctx.die("format element '{s}' does not end in ')'", .{f.rest}),
+                .ref => ctx.die("bad format: {s}", .{text}),
+            };
             f.rest = text[end + 1 ..];
             return .{ .atom = text[2..end] };
         }
@@ -43,29 +47,105 @@ pub const Format = struct {
     }
 };
 
-pub const Globs = struct {
-    patterns: std.ArrayList(@import("config_regex.zig").Regex) = .empty,
+const State = @import("cmd_index.zig").State;
+const Matcher = @import("ignore.zig").Matcher;
 
-    pub fn prepare(g: *Globs, s: *@import("cmd_index.zig").State, specs: []const Str, check: bool) !void {
-        for (specs) |spec| {
-            if (mem.indexOfAny(u8, spec, "*?[") != null) {
-                if (@import("history.zig").glob(s.ctx.gpa, spec)) |re| {
-                    try g.patterns.append(s.ctx.gpa, re);
-                    if (check) {
-                        for (s.idx.entries.items) |e| {
-                            if (re.matches(e.path)) break;
-                        } else try @import("worktree.zig").checkTracked(s, &.{spec});
-                    }
-                    continue;
-                } else |e| if (e != error.InvalidPattern) return e;
+pub const Globs = struct {
+    const Spec = struct {
+        original: Str,
+        path: Str,
+        exclude: bool,
+        regex: ?@import("config_regex.zig").Regex = null,
+        glob: bool = false,
+        fold: bool = false,
+
+        fn matches(spec: Spec, m: *Matcher, path: Str) !bool {
+            const prefix = if (spec.fold) std.ascii.startsWithIgnoreCase(path, spec.path) else starts(path, spec.path);
+            if (spec.path.len == 0 or (prefix and (path.len == spec.path.len or path[spec.path.len] == '/'))) return true;
+            if (spec.glob) {
+                m.fold = spec.fold;
+                return m.glob(spec.path, path);
             }
-            if (check) try @import("worktree.zig").checkTracked(s, &.{spec});
+            if (spec.regex) |re| return re.matches(if (spec.fold) try std.ascii.allocLowerString(m.s.ctx.gpa, path) else path);
+            return false;
         }
+    };
+    specs: std.ArrayList(Spec) = .empty,
+    has_positive: bool = false,
+    matcher: *Matcher = undefined,
+
+    pub fn add(g: *Globs, s: *State, original: Str) !void {
+        var text = original;
+        var spec = Spec{ .original = original, .path = "", .exclude = false };
+        var top = false;
+        var literal = false;
+        if (starts(text, ":(")) {
+            const end = mem.indexOfScalar(u8, text, ')') orelse return s.fatal("Missing ')' at the end of pathspec magic in '{s}'", .{original});
+            var parts = mem.splitScalar(u8, text[2..end], ',');
+            while (parts.next()) |part| {
+                if (eq(part, "top")) {
+                    top = true;
+                } else if (eq(part, "icase")) {
+                    spec.fold = true;
+                } else if (eq(part, "glob")) {
+                    spec.glob = true;
+                } else if (eq(part, "literal")) {
+                    literal = true;
+                } else if (eq(part, "exclude") or eq(part, "!")) {
+                    spec.exclude = true;
+                } else return s.fatal("Invalid pathspec magic '{s}' in '{s}'", .{ part, original });
+            }
+            text = text[end + 1 ..];
+        } else if (starts(text, ":/") or starts(text, ":!") or starts(text, ":^")) {
+            top = text[1] == '/';
+            spec.exclude = !top;
+            text = text[2..];
+        }
+        if (spec.glob and literal) return s.fatal("'literal' and 'glob' are incompatible", .{});
+        var state = s.*;
+        if (top) state.prefix = "";
+        spec.path = mem.trimEnd(u8, try state.normalize(text), "/");
+        // Ordinary git pathspec wildcards can span slashes. Explicit glob
+        // magic instead uses the pathname-aware matcher shared with ignore.
+        if (!literal and !spec.glob and mem.indexOfAny(u8, spec.path, "*?[") != null) {
+            const pattern = if (spec.fold) try std.ascii.allocLowerString(s.ctx.gpa, spec.path) else spec.path;
+            spec.regex = @import("history.zig").glob(s.ctx.gpa, pattern) catch |e| switch (e) {
+                error.InvalidPattern => null,
+                else => return e,
+            };
+        }
+        try g.specs.append(s.ctx.gpa, spec);
+        if (!spec.exclude) g.has_positive = true;
     }
 
-    pub fn matches(g: Globs, path: Str) bool {
-        for (g.patterns.items) |re| if (re.matches(path)) return true;
-        return false;
+    pub fn prepare(g: *Globs, s: *State, check: bool) !void {
+        g.matcher = try s.ctx.gpa.create(Matcher);
+        g.matcher.* = .{ .s = s, .common = &.{}, .fold = false };
+        if (check) {
+            for (g.specs.items) |spec| {
+                if (spec.exclude) continue;
+                for (s.idx.entries.items) |e| {
+                    if (try spec.matches(g.matcher, e.path)) break;
+                } else {
+                    try s.ctx.err.print("error: pathspec '{s}' did not match any file(s) known to git\n", .{spec.original});
+                    s.code = 1;
+                }
+            }
+            if (s.code != 0) try s.ctx.err.writeAll("Did you forget to 'git add'?\n");
+        }
+        if (!g.has_positive and s.prefix.len != 0) try g.add(s, ".");
+    }
+
+    pub fn matches(g: Globs, path: Str) !bool {
+        var found = !g.has_positive;
+        for (g.specs.items) |spec| {
+            if (found and !spec.exclude) continue;
+            if (try spec.matches(g.matcher, path)) {
+                if (spec.exclude) return false;
+                found = true;
+            }
+        }
+        return found;
     }
 };
 

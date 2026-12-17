@@ -40,7 +40,13 @@ const Listing = struct {
             .literal => |v| try w.writeAll(v),
             .byte => |v| try w.writeByte(v),
             .atom => |a| {
-                if (eq(a, "objectmode")) try w.print("{o:0>6}", .{e.mode}) else if (eq(a, "objecttype")) try w.writeAll(e.kindName()) else if (eq(a, "objectname")) try w.writeAll(refs.abbrev(s.repo, e.oid, l.abbrev, &buf)) else if (eq(a, "objectsize") or eq(a, "objectsize:padded")) {
+                if (eq(a, "objectmode")) {
+                    try w.print("{o:0>6}", .{e.mode});
+                } else if (eq(a, "objecttype")) {
+                    try w.writeAll(e.kindName());
+                } else if (eq(a, "objectname")) {
+                    try w.writeAll(refs.abbrev(s.repo, e.oid, l.abbrev, &buf));
+                } else if (eq(a, "objectsize") or eq(a, "objectsize:padded")) {
                     const size: Str = if (!eq(e.kindName(), "blob")) "-" else if (s.repo.readHeader(&e.oid)) |h| try std.fmt.bufPrint(&buf, "{d}", .{h.size}) else |_| "BAD";
                     if (eq(a, "objectsize:padded")) try w.print("{s:>7}", .{size}) else try w.writeAll(size);
                 } else if (eq(a, "path")) {
@@ -91,12 +97,35 @@ pub fn lsTree(ctx: *Ctx, args: Args) !void {
                 name = arg;
                 continue;
             }
-            const raw = if (eq(arg, ".") or mem.endsWith(u8, arg, "/.")) try mem.concat(ctx.gpa, u8, &.{ arg, "/" }) else arg;
-            try l.specs.append(ctx.gpa, s.normalize(raw) catch ctx.exit(128));
+            var base = s;
+            var path: Str = arg;
+            if (starts(arg, ":/") or starts(arg, ":(top)")) {
+                base.prefix = "";
+                path = arg[if (starts(arg, ":/")) @as(usize, 2) else 6..];
+            }
+            const raw = if (eq(path, ".") or eq(path, "..") or mem.endsWith(u8, path, "/.") or mem.endsWith(u8, path, "/..")) try mem.concat(ctx.gpa, u8, &.{ path, "/" }) else path;
+            try l.specs.append(ctx.gpa, base.normalize(raw) catch ctx.exit(128));
         } else if (eq(arg, "--")) paths = true else if (eq(arg, "--full-tree")) {
             s.prefix = "";
             l.full = true;
-        } else if (eq(arg, "--full-name")) l.full = true else if (eq(arg, "--no-full-name")) l.full = false else if (eq(arg, "--name-only") or eq(arg, "--name-status")) l.select("%(path)") else if (eq(arg, "--object-only")) l.select("%(objectname)") else if (eq(arg, "--long")) l.select(long) else if (eq(arg, "--abbrev")) l.abbrev = std.fmt.parseInt(usize, s.cfg.get("core", "abbrev") orelse "7", 10) catch 7 else if (starts(arg, "--abbrev=")) l.abbrev = std.fmt.parseInt(usize, arg[9..], 10) catch ctx.usage(usage) else if (starts(arg, "--format=")) l.select(arg[9..]) else if (eq(arg, "--format") and i + 1 < args.len) {
+            {}
+        } else if (eq(arg, "--full-name")) {
+            l.full = true;
+        } else if (eq(arg, "--no-full-name")) {
+            l.full = false;
+        } else if (eq(arg, "--name-only") or eq(arg, "--name-status")) {
+            l.select("%(path)");
+        } else if (eq(arg, "--object-only")) {
+            l.select("%(objectname)");
+        } else if (eq(arg, "--long")) {
+            l.select(long);
+        } else if (eq(arg, "--abbrev")) {
+            l.abbrev = std.fmt.parseInt(usize, s.cfg.get("core", "abbrev") orelse "7", 10) catch 7;
+        } else if (starts(arg, "--abbrev=")) {
+            l.abbrev = std.fmt.parseInt(usize, arg[9..], 10) catch ctx.usage(usage);
+        } else if (starts(arg, "--format=")) {
+            l.select(arg[9..]);
+        } else if (eq(arg, "--format") and i + 1 < args.len) {
             i += 1;
             l.select(args[i]);
         } else for (arg[1..]) |c| switch (c) {
@@ -108,6 +137,7 @@ pub fn lsTree(ctx: *Ctx, args: Args) !void {
             else => ctx.usage(usage),
         };
     }
+    if (l.abbrev == 0) l.abbrev = 64;
     if (l.dirs and l.recursive) l.trees = true;
     if (l.specs.items.len == 0 and s.prefix.len > 0) try l.specs.append(ctx.gpa, s.prefix);
     const rev = name orelse ctx.usage(usage);

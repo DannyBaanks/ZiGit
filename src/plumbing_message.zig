@@ -13,7 +13,17 @@ pub fn describe(q: *Session, arg: Str, oid: ?@import("object.zig").Oid) !Str {
     var opt = names.Opt{ .allow_empty = true };
     var parts = mem.tokenizeScalar(u8, arg, ',');
     while (parts.next()) |part| {
-        if (eq(part, "tags")) opt.tags = true else if (starts(part, "abbrev=")) opt.width = std.fmt.parseInt(usize, part[7..], 10) catch q.ctx.die("invalid abbrev: {s}", .{part}) else if (starts(part, "match=")) try opt.patterns.append(a, try history.glob(a, part[6..])) else if (starts(part, "exclude=")) try opt.exclude.append(a, try history.glob(a, part[8..])) else q.ctx.die("unrecognized %(describe) argument: {s}", .{arg[part.ptr - arg.ptr ..]});
+        if (eq(part, "tags")) {
+            opt.tags = true;
+        } else if (starts(part, "abbrev=")) {
+            opt.width = std.fmt.parseInt(usize, part[7..], 10) catch q.ctx.die("invalid abbrev: {s}", .{part});
+        } else if (starts(part, "match=")) {
+            try opt.patterns.append(a, try history.glob(a, part[6..]));
+        } else if (starts(part, "exclude=")) {
+            try opt.exclude.append(a, try history.glob(a, part[8..]));
+        } else {
+            q.ctx.die("unrecognized %(describe) argument: {s}", .{arg[part.ptr - arg.ptr ..]});
+        }
     }
     const id = @import("refs.zig").peel(q.s.repo, oid orelse return "", .commit) catch return "";
     var out = Writer.init(a);
