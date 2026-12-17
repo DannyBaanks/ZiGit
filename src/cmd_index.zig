@@ -68,7 +68,7 @@ pub const State = struct {
         return 2;
     }
 
-    fn normalize(s: *State, arg: Bytes) !Bytes {
+    pub fn normalize(s: *State, arg: Bytes) !Bytes {
         const abs = try std.fs.path.resolve(s.ctx.gpa, &.{ s.root, s.prefix, arg });
         if (eq(abs, s.root)) return "";
         if (!starts(abs, s.root) or abs[s.root.len] != '/') return s.fatal("'{s}' is outside repository at '{s}'", .{ arg, s.root });

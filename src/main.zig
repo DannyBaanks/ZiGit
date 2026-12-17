@@ -103,6 +103,10 @@ pub fn main(init: std.process.Init) !void {
         @import("cmd_index.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "check-ignore") or std.mem.eql(u8, cmd, "add") or std.mem.eql(u8, cmd, "rm") or std.mem.eql(u8, cmd, "status")) {
         @import("cmd_worktree.zig").run(&ctx, cmd, args);
+    } else if (std.mem.eql(u8, cmd, "diff") or std.mem.eql(u8, cmd, "diff-tree") or
+        std.mem.eql(u8, cmd, "diff-index") or std.mem.eql(u8, cmd, "diff-files"))
+    {
+        @import("cmd_diff.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {

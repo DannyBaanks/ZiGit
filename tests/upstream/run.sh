@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -33,6 +33,14 @@ while test "$1" = -C; do
     cd "$2" || exit 1
     shift 2
 done
+# Diff suites build their histories with Git, including unsupported
+# setup operations such as read-tree --reset.
+if test "${SUITE#t40}" != "$SUITE"; then
+    case "$1" in
+        diff|diff-tree|diff-files|diff-index) exec "$ZIGIT" "$@" ;;
+        *) exec "$BUILT_GIT" "$@" ;;
+    esac
+fi
 # Keep the previous suites' Git setup (including gitlinks and index.skipHash).
 # t0008 also needs a real empty template and an embedded repo in its fixture.
 case "$ZIGIT_TEST" in
@@ -75,7 +83,9 @@ for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t14
               t1003-read-tree-prefix t3006-ls-files-long \
               t0001-init t7501-commit-basic-functionality t7502-commit-porcelain t4202-log t4205-log-pretty-formats \
               t6000-rev-list-misc t6006-rev-list-format \
-              t0008-ignores t3700-add t3600-rm t7060-wtstatus t7064-wtstatus-pv2 t7061-wtstatus-ignore t7508-status; do
+              t0008-ignores t3700-add t3600-rm t7060-wtstatus t7064-wtstatus-pv2 t7061-wtstatus-ignore t7508-status \
+              t4000-diff-format t4001-diff-rename t4002-diff-basic t4003-diff-rename-1 t4013-diff-various \
+              t4015-diff-whitespace t4017-diff-retval t4033-diff-patience t4050-diff-histogram t4052-stat-output; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \
