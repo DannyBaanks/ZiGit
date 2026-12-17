@@ -4,40 +4,75 @@ const Writer = std.Io.Writer;
 const flate = std.compress.flate;
 const Crc = std.hash.Crc32;
 
-pub fn compress(w: *Writer, data: Str, level: u8) !void {
+fn options(level: u8) flate.Compress.Options {
     const opts = flate.Compress.Options;
     const levels = [_]opts{ opts.level_1, opts.level_2, opts.level_3, opts.level_4, opts.level_5, opts.level_6, opts.level_7, opts.level_8, opts.level_9 };
+    return levels[level - 1];
+}
+
+fn compress(w: *Writer, data: Str, level: u8) !void {
     var window: [flate.max_window_len]u8 = undefined;
-    var z = try flate.Compress.init(w, &window, .raw, levels[level - 1]);
+    var z = try flate.Compress.init(w, &window, .raw, options(level));
     try z.writer.writeAll(data);
     try z.finish();
 }
 
-pub fn gzip(w: *Writer, data: Str, level: u8) !void {
-    try w.writeAll("\x1f\x8b\x08\x00\x00\x00\x00\x00");
-    try w.writeByte(if (level == 9) 2 else if (level < 2) 4 else 0);
-    try w.writeByte(3);
-    if (level == 0) {
-        var rest = data;
-        while (rest.len > 0) {
-            const n: u16 = @intCast(@min(65535, rest.len));
-            try w.writeByte(@intFromBool(n == rest.len));
-            try w.writeInt(u16, n, .little);
-            try w.writeInt(u16, ~n, .little);
-            try w.writeAll(rest[0..n]);
-            rest = rest[n..];
-        }
-    } else try compress(w, data, level);
-    try w.writeInt(u32, Crc.hash(data), .little);
-    try w.writeInt(u32, @truncate(data.len), .little);
-}
+/// Keep a single compression window. For level zero, Git's 10 KiB tar
+/// writes reach the stored-block threshold on the fourth write.
+pub const Gzip = struct {
+    output: *Writer,
+    window: [flate.max_window_len]u8 = undefined,
+    stored: Writer = undefined,
+    compressed: ?flate.Compress = null,
+    hash: flate.Container.Hasher = .init(.gzip),
 
-fn dosTime(secs: u64) u32 {
-    const epoch: std.time.epoch.EpochSeconds = .{ .secs = @as(u32, @truncate(secs)) };
+    pub fn start(g: *Gzip, level: u8) !*Writer {
+        const w = g.output;
+        if (level == 0) {
+            try w.writeAll("\x1f\x8b\x08\x00\x00\x00\x00\x00\x04\x03");
+            g.stored = .{ .buffer = g.window[0..40960], .vtable = &.{ .drain = drain } };
+            return &g.stored;
+        }
+        // Keep the gzip header in the output buffer to set XFL by level.
+        try w.rebase(0, 10);
+        g.compressed = try flate.Compress.init(w, &g.window, .gzip, options(level));
+        w.buffer[w.end - 2] = if (level == 9) 2 else if (level == 1) 4 else 0;
+        return &g.compressed.?.writer;
+    }
+    fn block(g: *Gzip, last: bool) Writer.Error!void {
+        const w = &g.stored;
+        const n: u16 = @intCast(w.end);
+        g.hash.update(w.buffered());
+        try g.output.writeByte(@intFromBool(last));
+        try g.output.writeInt(u16, n, .little);
+        try g.output.writeInt(u16, ~n, .little);
+        try g.output.writeAll(w.buffered());
+        w.end = 0;
+    }
+    fn drain(w: *Writer, data: []const Str, splat: usize) Writer.Error!usize {
+        const g: *Gzip = @fieldParentPtr("stored", w);
+        const before = w.end;
+        _ = w.fixedDrain(data, splat) catch {};
+        const n = w.end - before;
+        try g.block(false);
+        return n;
+    }
+    pub fn finish(g: *Gzip) !void {
+        if (g.compressed) |*z| return z.finish();
+        if (g.stored.end == g.stored.buffer.len) try g.block(false);
+        try g.block(true);
+        try g.hash.writeFooter(g.output);
+    }
+};
+
+pub fn dosTime(secs: u64, offset: i32) u32 {
+    const local = @as(i64, @as(u32, @truncate(secs))) + offset;
+    const epoch: std.time.epoch.EpochSeconds = .{ .secs = @intCast(if (local < 0) local + 146097 * 86400 else local) };
     const y = epoch.getEpochDay().calculateYearDay();
     const m = y.calculateMonthDay();
     const d = epoch.getDaySeconds();
-    const date = (@as(u32, y.year) -% 1980) *% 512 +% @as(u32, m.month.numeric()) * 32 +% (m.day_index + 1);
+    const year = y.year - @as(u16, if (local < 0) 400 else 0);
+    const date = (@as(u32, year) -% 1980) *% 512 +% @as(u32, m.month.numeric()) * 32 +% (m.day_index + 1);
     return (date << 16) | (@as(u32, d.getHoursIntoDay()) << 11) | (@as(u32, d.getMinutesIntoHour()) << 5) | (d.getSecondsIntoMinute() / 2);
 }
 
@@ -47,6 +82,7 @@ pub const Zip = struct {
     count: u32 = 0,
     pos: u32 = 0,
     time: u64,
+    dos: u32,
     level: u8,
 
     pub fn add(z: *Zip, path: Str, mode: u32, data: Str, text: bool) !void {
@@ -69,7 +105,7 @@ pub const Zip = struct {
             try w.writeInt(u16, 10, .little);
             try w.writeInt(u16, if (utf8) 2048 else 0, .little);
             try w.writeInt(u16, if (deflated) 8 else 0, .little);
-            try w.writeInt(u32, dosTime(z.time), .little);
+            try w.writeInt(u32, z.dos, .little);
             try w.writeInt(u32, crc, .little);
             try w.writeInt(u32, @intCast(body.len), .little);
             try w.writeInt(u32, @intCast(data.len), .little);
@@ -86,7 +122,7 @@ pub const Zip = struct {
             try w.writeInt(u32, @truncate(z.time), .little);
             if (i == 0) try w.writeAll(body);
         }
-        z.pos = std.math.cast(u32, z.pos + 39 + path.len + body.len) orelse return error.ArchiveTooLarge;
+        z.pos = std.math.cast(u32, @as(u64, z.pos) + 39 + path.len + body.len) orelse return error.ArchiveTooLarge;
         z.count += 1;
     }
 

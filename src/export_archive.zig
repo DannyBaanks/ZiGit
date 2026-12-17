@@ -266,9 +266,15 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
         out = l.file.writerStreaming(c.io, &buf);
         break :blk &out.interface;
     } else c.out;
-    var plain: Io.Writer.Allocating = .init(c.gpa);
-    var tar = @import("export_tar.zig").Tar{ .a = c.gpa, .w = if (gz) &plain.writer else w, .mask = mask, .time = mtime };
-    var z = zip.Zip{ .w = w, .central = .init(c.gpa), .time = mtime, .level = level orelse 6 };
+    var gzip = zip.Gzip{ .output = w };
+    var tar = @import("export_tar.zig").Tar{ .a = c.gpa, .w = if (gz) try gzip.start(level orelse 6) else w, .mask = mask, .time = mtime };
+    var z = zip.Zip{
+        .w = w,
+        .central = .init(c.gpa),
+        .time = mtime,
+        .dos = if (zipped) zip.dosTime(mtime, @import("export_time.zig").offset(c, mtime)) else 0,
+        .level = level orelse 6,
+    };
     if (!zipped) try tar.start(comment);
     var described = false;
     // Release each inflation window and payload before loading the next entry.
@@ -297,7 +303,7 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
         if (zipped) try z.add(e.path, e.mode, data, !(binary orelse (mem.indexOfScalar(u8, data[0..@min(8000, data.len)], 0) != null))) else try tar.add(e.path, tr.hex(c, e.oid), e.mode, data);
     }
     if (zipped) try z.finish(comment) else try tar.finish();
-    if (gz) try zip.gzip(w, plain.written(), level orelse 6);
+    if (gz) try gzip.finish();
     try w.flush();
     if (lock) |*l| try l.commit(c.io, "");
 }

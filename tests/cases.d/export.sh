@@ -213,3 +213,19 @@ t export.graph-small exact "$export_fixture"'echo bad >.git/objects/info/commit-
 t export.graph-bad-input exact "$export_fixture"'echo HEAD | $G commit-graph write --stdin-commits'
 t export.graph-checksum exact "$export_fixture"'git commit-graph write --reachable && chmod u+w .git/objects/info/commit-graph &&
 printf x >>.git/objects/info/commit-graph && $G commit-graph verify'
+
+t export.gzip-store-blocks exact "$export_fixture"'
+head -c 70000 /dev/zero >large && $G archive --format=tgz -0 --add-file=large HEAD'
+t export.gzip-stream exact "$export_fixture"'
+head -c 500000 /dev/zero >large && $G archive --format=tgz -1 --add-file=large HEAD >stream && gzip -dc stream'
+t export.fast-rfc-day exact '
+git init -q --bare dest &&
+printf "commit refs/heads/master\ncommitter Name <n@example.com> 7 Apr 2005 15:27:00 -0700\ndata 1\nx\ndone\n" |
+$G -C dest fast-import --quiet --date-format=rfc2822 &&
+git -C dest cat-file commit master'
+t export.zip-local exact "$export_fixture"'TZ=America/Mexico_City $G archive --format=zip -0 HEAD'
+t export.fast-now exact '
+git init -q --bare dest &&
+printf "commit refs/heads/master\ncommitter Name <n@example.com> now\ndata 1\nx\ndone\n" |
+TZ=America/Mexico_City $G -C dest fast-import --quiet --date-format=now &&
+git -C dest cat-file commit master | sed -E "s/> [0-9]+ /> time /"'

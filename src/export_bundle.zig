@@ -305,7 +305,10 @@ fn complete(c: *Ctx, r: *const Repo, src: Source) !void {
 
 pub fn date(c: *Ctx, raw: Str) !u64 {
     const text = std.mem.trimStart(u8, raw, "@");
-    if (std.fmt.parseInt(u64, std.mem.sliceTo(text, ' '), 10)) |n| return n else |_| {}
+    const seconds = std.mem.sliceTo(text, ' ');
+    if (seconds.len == text.len or (text.len == seconds.len + 6 and std.mem.indexOfScalar(u8, "+-", text[seconds.len + 1]) != null)) {
+        if (std.fmt.parseInt(u64, seconds, 10)) |n| return n else |_| {}
+    }
     const calendar = @import("refs_date.zig");
     if (calendar.parse(text)) |t| return t else |_| {}
     var parts = std.mem.tokenizeAny(u8, text, ". ,");

@@ -107,7 +107,7 @@ const Import = struct {
         var who = try @import("log.zig").identity(text);
         if (eq(p.dates, "now")) {
             if (!eq(who.date, "now")) return error.BadDate;
-            who.date = fmt(c, "{d} +0000", .{@import("log_date.zig").now(c)});
+            who.date = @import("export_time.zig").now(c);
         } else if (eq(p.dates, "rfc2822")) {
             const zone = mem.lastIndexOfScalar(u8, who.date, ' ') orelse return error.BadDate;
             who.date = fmt(c, "{d} {s}", .{ try @import("export_bundle.zig").date(c, who.date), who.date[zone + 1 ..] });
