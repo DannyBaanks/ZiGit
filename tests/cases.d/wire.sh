@@ -147,3 +147,32 @@ for v in 0 2; do
         git -C sink fsck --strict && rm -rf sink'
     done
 done
+
+t wire.archive-writer exact "$net_setup"'
+printf "0012argument HEAD\n0000" | $G upload-archive--writer source'
+t wire.archive-writer-deny exact "$net_setup"'
+printf "0013argument HEAD^\n0000" | $G upload-archive--writer source'
+t wire.archive-peer exact "$net_setup"'
+export PEER=$G &&
+printf "#!/bin/sh\nexec \"\$PEER\" upload-archive \"\$@\"\n" >serve && chmod +x serve &&
+git archive --exec=./serve --remote=source --prefix=out/ HEAD'
+t wire.archive-file exact "$net_setup"'
+$G archive --remote="file://$PWD/source" -o a.zip HEAD && cat a.zip'
+t wire.archive-ssh exact "$net_setup"'
+cat >fake <<\END &&
+#!/bin/sh
+while test $# -gt 2; do shift; done
+exec sh -c "$2"
+END
+chmod +x fake &&
+GIT_SSH="$PWD/fake" GIT_SSH_VARIANT=ssh $G archive --remote=fake:source HEAD file'
+t wire.archive-exec exact "$net_setup"'
+printf "#!/bin/sh\necho called >&2\nexec git-upload-archive \"\$@\"\n" >serve && chmod +x serve &&
+$G archive --remote=source --exec=./serve --format=zip HEAD'
+t wire.archive-daemon exact "$net_setup"'
+cat >proxy <<\END &&
+#!/bin/sh
+exec "$PEER" daemon --inetd --export-all --enable=upload-archive --base-path="$PWD"
+END
+chmod +x proxy && export GIT_PROXY_COMMAND="$PWD/proxy" PEER=$G &&
+$G archive --remote=git://fake/source HEAD'

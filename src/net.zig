@@ -156,14 +156,15 @@ pub const Connection = struct {
 
     pub fn open(c: *Ctx, cfg: *const Config, ep: Endpoint, program: ?Str, push: bool, family: ?Str, verbose: bool, cmd: Str) !Connection {
         const a = c.gpa;
-        const service: Str = if (push) "receive-pack" else "upload-pack";
+        const archive = eq(cmd, "upload-archive");
+        const service: Str = if (archive) "upload-archive" else if (push) "receive-pack" else "upload-pack";
         if (eq(ep.scheme, "http") or eq(ep.scheme, "https")) {
             const session = try @import("net_http.zig").Session.open(c, cfg, ep.path, fmt(c, "git-{s}", .{service}), version(c, cfg, push));
             return .{ .c = c, .http = session, .r = &session.response, .w = &session.request.writer };
         }
         if (eq(ep.scheme, "git")) {
             if (std.mem.indexOfAny(u8, ep.path, "\n\r") != null) c.die("newline is forbidden in git:// repositories", .{});
-            const proto = version(c, cfg, push);
+            const proto = if (archive) "" else version(c, cfg, push);
             const port = if (ep.port) |p| try std.fmt.parseInt(u16, p, 10) else 9418;
             var conn = if (c.env.get("GIT_PROXY_COMMAND")) |proxy|
                 try pipes(c, &.{ proxy, ep.host, fmt(c, "{d}", .{port}) }, c.env)
@@ -184,7 +185,7 @@ pub const Connection = struct {
             const protocol = if (eq(c.env.get("GIT_TEST_PROTOCOL_VERSION") orelse "2", "") and cfg.get("protocol", "version") == null) "version=2" else version(c, cfg, push);
             if (protocol.len > 0) try env.put("GIT_PROTOCOL", protocol);
         }
-        const argv: []const Str = if (eq(ep.scheme, "ssh")) try ssh(c, cfg, ep, program orelse fmt(c, "git-{s}", .{service}), &env, version(c, cfg, push), family) else if (program) |exe| &.{ exe, ep.path } else &.{ try std.process.executablePathAlloc(c.io, a), service, ep.path };
+        const argv: []const Str = if (eq(ep.scheme, "ssh")) try ssh(c, cfg, ep, program orelse fmt(c, "git-{s}", .{service}), &env, if (archive) "" else version(c, cfg, push), family) else if (program) |exe| &.{ exe, ep.path } else &.{ try std.process.executablePathAlloc(c.io, a), service, ep.path };
         return pipes(c, argv, &env);
     }
     fn tcp(c: *Ctx, ep: Endpoint, port: u16, verbose: bool) !Connection {

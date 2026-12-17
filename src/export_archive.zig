@@ -141,20 +141,17 @@ fn virtual(c: *Ctx, value: Str) !Entry {
     return .{ .path = name, .mode = 0o100644, .data = value[end + 1 ..], .oid = undefined };
 }
 
-fn remoteRepo(c: *Ctx, name: Str) !Repo {
-    var fail: @import("repo.zig").OpenFailure = .{};
-    var local: ?Repo = @import("repo.zig").open(c.io, c.gpa, c.env, &fail) catch null;
-    const cfg = try @import("cmd_config.zig").read(c, if (local) |*r| r else null);
-    const url = cfg.get(fmt(c, "remote.{s}", .{name}), "url") orelse name;
-    const path = try @import("cmd_transport.zig").localPath(c, url);
-    if (eq(path, ".") and local != null) return local.?;
-    return tr.open(c, fmt(c, "{s}/.git", .{path})) catch tr.open(c, path);
+pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
+    for (args) |arg| {
+        if (eq(arg, "--")) break;
+        if (eq(arg, "--remote") or starts(arg, "--remote=")) return @import("wire_archive.zig").client(c, args);
+    }
+    return generate(c, args, null);
 }
 
-pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
+pub fn generate(c: *Ctx, args: []const [:0]const u8, remote: ?Repo) !void {
     var output: ?Str = null;
     var format: ?Str = null;
-    var remote: ?Str = null;
     var prefix: Str = "";
     var time: ?u64 = null;
     var work = false;
@@ -186,16 +183,16 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
                 break :blk args[i];
             };
             if (eq(key, "-o") or eq(key, "--output")) {
+                if (remote != null) return error.UnsupportedRemoteOption;
                 output = val;
             } else if (eq(key, "--format")) {
                 format = val;
             } else if (eq(key, "--prefix")) {
                 prefix = val;
-            } else if (eq(key, "--remote")) {
-                remote = val;
             } else if (eq(key, "--mtime")) time = timestamp(val) catch c.die("Not a valid timestamp: {s}", .{val}) else if (eq(key, "--add-virtual-file")) {
                 try extra.append(c.gpa, try virtual(c, val));
             } else if (eq(key, "--add-file")) {
+                if (remote != null) return error.UnsupportedRemoteOption;
                 const st = Io.Dir.cwd().statFile(c.io, val, .{}) catch c.die("File not found: {s}", .{val});
                 if (st.kind != .file) c.die("Not a regular file: {s}", .{val});
                 const data = try Io.Dir.cwd().readFileAlloc(c.io, val, c.gpa, .unlimited);
@@ -211,7 +208,7 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
     const zipped = eq(kind, "zip");
     if (!zipped and !gz and !eq(kind, "tar")) c.die("Unknown archive format '{s}'", .{kind});
     if (eq(kind, "tar") and level != null) c.die("Argument not supported for format 'tar': -{d}", .{level.?});
-    var r = if (remote) |name| try remoteRepo(c, name) else c.openRepo();
+    var r = remote orelse c.openRepo();
     var s = try ci.initState(c, &r, try std.process.currentPathAlloc(c.io, c.gpa));
     s.cfg = try @import("cmd_config.zig").read(c, &r);
     const rev = words.items[0];

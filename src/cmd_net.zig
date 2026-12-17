@@ -68,8 +68,8 @@ const Options = struct {
     base: Str = "",
     all: bool = false,
     informative: bool = false,
-    enabled: [2]bool = .{ true, false },
-    override: [2]bool = .{ true, true },
+    enabled: [3]bool = .{ true, false, false },
+    override: [3]bool = .{ true, true, true },
     roots: std.ArrayList(Str) = .empty,
     interpolate: ?Str = null,
     fn deny(opt: Options, c: *Ctx, reason: Str, path: Str) !void {
@@ -85,7 +85,8 @@ const Options = struct {
         const request_line = std.mem.trimEnd(u8, it.next().?, "\n");
         const service = std.mem.sliceTo(request_line, ' ');
         const push = eq(service, "git-receive-pack");
-        if ((!push and !eq(service, "git-upload-pack")) or request_line.len <= service.len) return error.BadService;
+        const archive = eq(service, "git-upload-archive");
+        if ((!push and !archive and !eq(service, "git-upload-pack")) or request_line.len <= service.len) return error.BadService;
         const path = request_line[service.len + 1 ..];
         var proto: Str = "";
         var host: Str = "";
@@ -106,9 +107,10 @@ const Options = struct {
         defer repo.deinit();
         if (!opt.all and !exported(c, &repo)) return opt.deny(c, "repository not exported", path);
         const cfg = try refs.readConfig(&repo);
-        const idx = @intFromBool(push);
-        const enabled = if (opt.override[idx]) refs.boolean(cfg.get("daemon", if (push) "receivepack" else "uploadpack"), opt.enabled[idx]) else opt.enabled[idx];
+        const idx: usize = if (archive) 2 else @intFromBool(push);
+        const enabled = if (opt.override[idx]) refs.boolean(cfg.get("daemon", if (archive) "uploadarchive" else if (push) "receivepack" else "uploadpack"), opt.enabled[idx]) else opt.enabled[idx];
         if (!enabled) return opt.deny(c, "service not enabled", path);
+        if (archive) return @import("wire_archive.zig").upload(c, repo.path, r);
         try @import("cmd_transport.zig").serveRepo(c, &repo, r, push, proto, false, false);
     }
 };
@@ -125,7 +127,7 @@ fn daemon(c: *Ctx, args: Args) !void {
         if (eq(arg, "--inetd")) inetd = true else if (eq(arg, "--reuseaddr")) reuse = true else if (eq(arg, "--verbose")) verbose = true else if (eq(arg, "--export-all")) opt.all = true else if (eq(arg, "--informative-errors")) opt.informative = true else if (eq(key, "--listen")) {
             if (!eq(val, "127.0.0.1")) return error.LoopbackOnly;
         } else if (eq(key, "--port")) port = try std.fmt.parseInt(u16, val, 10) else if (eq(key, "--base-path") and val.len != 0) opt.base = val else if (eq(key, "--interpolated-path")) opt.interpolate = val else if (eq(key, "--pid-file")) pidfile = val else if (eq(key, "--enable") or eq(key, "--disable") or eq(key, "--allow-override") or eq(key, "--forbid-override")) {
-            const idx: usize = if (eq(val, "receive-pack")) 1 else if (eq(val, "upload-pack")) 0 else return error.BadService;
+            const idx: usize = if (eq(val, "receive-pack")) 1 else if (eq(val, "upload-pack")) 0 else if (eq(val, "upload-archive")) 2 else return error.BadService;
             if (std.mem.endsWith(u8, key, "override")) opt.override[idx] = eq(key, "--allow-override") else opt.enabled[idx] = eq(key, "--enable");
         } else if (!starts(arg, "-")) try opt.roots.append(c.gpa, arg) else return error.UnsupportedOption;
     }
