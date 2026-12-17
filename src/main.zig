@@ -87,6 +87,8 @@ pub fn main(init: std.process.Init) !void {
         @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
         cmdHashObject(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "ls-tree")) {
+        try @import("cmd_plumbing.zig").lsTree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "cat-file")) {
         cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {

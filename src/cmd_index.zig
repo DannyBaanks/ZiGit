@@ -536,9 +536,10 @@ const Listing = struct {
     lower: bool = false,
     full: bool = false,
     specs: std.ArrayList(Bytes) = .empty,
+    globs: @import("plumbing.zig").Globs = .{},
 
     fn matches(l: Listing, path: Bytes) bool {
-        if (l.specs.items.len == 0) return true;
+        if (l.specs.items.len == 0 or l.globs.matches(path)) return true;
         for (l.specs.items) |spec| {
             if (spec.len == 0 or eq(spec, path) or (starts(path, spec) and path.len > spec.len and path[spec.len] == '/')) return true;
         }
@@ -606,7 +607,7 @@ fn list(s: *State, args: Args) !void {
             else => return s.usage("ls-files"),
         };
     }
-    if (error_unmatch) try @import("worktree.zig").checkTracked(s, l.specs.items);
+    try l.globs.prepare(s, l.specs.items, error_unmatch);
     if (l.specs.items.len == 0 and s.prefix.len != 0) try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, s.prefix, "/"));
     l.stage = l.stage or l.unmerged;
     l.cached = l.cached or l.stage or !(l.deleted or l.modified or l.others);

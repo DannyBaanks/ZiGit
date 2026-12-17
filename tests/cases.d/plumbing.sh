@@ -1,0 +1,6 @@
+plumb_tree='git init -q && mkdir -p dir/sub other && echo A >dir/a.c && echo B >"dir/sub/b b.c" && touch other/x.h top.c && git add . && git commit -qm files'
+t plumb.tree-recursive exact "$plumb_tree"' && $G ls-tree -rtl --abbrev=5 HEAD && $G ls-tree -rd HEAD'
+t plumb.tree-paths exact "$plumb_tree"' && cd dir && $G ls-tree HEAD ../other/ ./sub/ && $G ls-tree --full-name HEAD . && $G ls-tree --full-tree -rz --name-status HEAD'
+t plumb.tree-format exact "$plumb_tree"' && $G ls-tree -tr --format="%%%(objectmode) %(objecttype) %(objectname)%x09%(objectsize):%(objectsize:padded) %(path)" HEAD && $G ls-tree --object-only --abbrev HEAD'
+t plumb.tree-incompatible exit "$plumb_tree"' && $G ls-tree --name-only -l HEAD'
+t plumb.files-globs exact "$plumb_tree"' && $G ls-files --error-unmatch "*.c" && cd dir && $G ls-files --full-name "[a-z].?" "sub/*.c"'
