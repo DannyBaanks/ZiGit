@@ -19,7 +19,7 @@ pub fn run(ctx: *main.Ctx, args: Args) void {
 fn state(ctx: *main.Ctx, r: *@import("repo.zig").Repo) !State {
     const a = ctx.gpa;
     var s = try ci.initState(ctx, r, try std.process.currentPathAlloc(ctx.io, a));
-    s.cfg = try @import("cmd_config.zig").read(ctx, r);
+    s.cfg = try @import("cmd_config.zig").effective(ctx, attr.commonPath(r));
     const file = ctx.env.get("GIT_INDEX_FILE") orelse try std.fs.path.join(a, &.{ r.path, "index" });
     const data = std.Io.Dir.cwd().readFileAlloc(ctx.io, file, a, .unlimited) catch |err| switch (err) {
         error.FileNotFound => return s,

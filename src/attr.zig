@@ -28,6 +28,10 @@ pub const Value = union(enum) {
 const Assignment = struct { name: Str, value: Value };
 const Rule = struct { pattern: Str, anchored: bool, directory: bool, attrs: []const Assignment };
 const Rules = []const Rule;
+pub fn commonPath(r: *const @import("repo.zig").Repo) Str {
+    return if (r.common) |common| common.path else r.path;
+}
+
 pub const View = enum { normal, cached, checkout };
 
 pub fn valid(name: Str) bool {
@@ -54,7 +58,7 @@ pub const Store = struct {
         const self = try a.create(Store);
         self.* = .{ .view = view };
         const explicit = source orelse ctx.env.get("GIT_ATTR_SOURCE");
-        const bare = ci.enabled(s.cfg.get("core", "bare"), false) and ctx.env.get("GIT_WORK_TREE") == null;
+        const bare = s.repo.common == null and ci.enabled(s.cfg.get("core", "bare"), false) and ctx.env.get("GIT_WORK_TREE") == null;
         if (view != .cached) {
             if (explicit orelse s.cfg.get("attr", "tree") orelse (if (bare) @as(?Str, "HEAD") else null)) |tree| {
                 self.source = resolve(s, tree) catch null;
@@ -74,7 +78,7 @@ pub const Store = struct {
             if (try disk(s, file, file, false)) |data| self.global = try self.parse(s, file, data, true);
         }
         _ = try self.local(s, "");
-        const info = try std.fs.path.join(a, &.{ s.repo.path, "info/attributes" });
+        const info = try std.fs.path.join(a, &.{ commonPath(s.repo), "info/attributes" });
         if (try disk(s, info, info, false)) |data| self.info = try self.parse(s, info, data, true);
         return self;
     }

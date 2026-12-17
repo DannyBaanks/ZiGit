@@ -185,3 +185,9 @@ attr_merge_fixture union && $G merge --no-edit side && cat f && git ls-files -s
 t attr.merge-binary exact '
 attr_merge_fixture binary && { $G merge side; echo $?; } && cat f && git ls-files -u
 '
+t attr.linked exact '
+git init -q main && cd main && echo init >f && git add f && git commit -qm one &&
+git worktree add -q --detach ../other && echo "* x=shared" >.git/info/attributes &&
+git config core.autocrlf input && cd ../other && $G check-attr -a f &&
+printf "work\r\n" >f && $G add f && git show :f
+'

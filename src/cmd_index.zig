@@ -172,7 +172,7 @@ fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
     const a = ctx.gpa;
     const cwd = try std.process.currentPathAlloc(ctx.io, a);
     var s = try initState(ctx, repo, cwd);
-    if (eq(cmd, "update-index")) s.cfg = try @import("cmd_config.zig").read(ctx, repo);
+    if (eq(cmd, "update-index")) s.cfg = try @import("cmd_config.zig").effective(ctx, @import("attr.zig").commonPath(repo));
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ repo.path, "index" });
     const lock_path = try std.mem.concat(a, u8, &.{ path, ".lock" });
     var lock: ?index.Lock = null;

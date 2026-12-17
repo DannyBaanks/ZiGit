@@ -162,8 +162,8 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
     var repo = ctx.openRepo();
     const a = ctx.gpa;
     const cwd = try std.process.currentPathAlloc(ctx.io, a);
-    const cfg = try @import("cmd_config.zig").effective(ctx, repo.path);
-    const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (ci.enabled(cfg.get("core", "bare"), false)) return bare(ctx) else if (repo.gitfile_root) |r| r else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
+    const cfg = try @import("cmd_config.zig").effective(ctx, @import("attr.zig").commonPath(&repo));
+    const root = if (ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else if (repo.common == null and ci.enabled(cfg.get("core", "bare"), false)) return bare(ctx) else if (repo.gitfile_root) |r| r else if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
     if (ctx.env.get("GIT_WORK_TREE") == null and (eq(cwd, repo.path) or (starts(cwd, repo.path) and cwd[repo.path.len] == '/'))) return bare(ctx);
     const prefix = if (cwd.len > root.len and starts(cwd, root) and cwd[root.len] == '/') try mem.concat(a, u8, &.{ cwd[root.len + 1 ..], "/" }) else "";
     var s: State = .{ .ctx = ctx, .repo = &repo, .cfg = cfg, .root = root, .prefix = prefix };

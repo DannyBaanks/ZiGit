@@ -362,7 +362,7 @@ const State = struct {
             else => s.ctx.openRepo(),
         };
         defer if (found) |*r| r.deinit();
-        const cfg = if (found) |*r| try @import("cmd_config.zig").read(s.ctx, r) else Config{};
+        const cfg = if (found) |*r| try @import("cmd_config.zig").effective(s.ctx, @import("attr.zig").commonPath(r)) else Config{};
         if (found) |*r| s.out.repo = r;
         s.defaults(cfg);
         try s.parse(args);
