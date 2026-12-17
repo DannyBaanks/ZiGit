@@ -15,11 +15,11 @@ fn path(c: *Ctx, p: Str) !Str {
     if (mem.startsWith(u8, p, "~/")) return std.fs.path.join(c.gpa, &.{ c.env.get("HOME") orelse return error.NoHome, p[2..] });
     return p;
 }
-const Temp = struct {
+pub const Temp = struct {
     c: *Ctx,
     name: Str,
     file: std.Io.File,
-    fn init(c: *Ctx, data: Str) !Temp {
+    pub fn init(c: *Ctx, data: Str) !Temp {
         var nonce: [16]u8 = undefined;
         c.io.random(&nonce);
         const name = try fmt(c.gpa, "{s}/zigit-sign-{s}", .{ c.env.get("TMPDIR") orelse "/tmp", std.fmt.bytesToHex(nonce, .lower) });
@@ -29,7 +29,7 @@ const Temp = struct {
         try file.writePositionalAll(c.io, data, 0);
         return t;
     }
-    fn close(t: Temp) void {
+    pub fn close(t: Temp) void {
         t.file.close(t.c.io);
         cwd().deleteFile(t.c.io, t.name) catch {};
     }

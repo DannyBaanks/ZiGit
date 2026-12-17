@@ -44,6 +44,7 @@ fn quote(s: *State, value: Str) !Str {
 }
 const Rebase = struct {
     s: *State,
+    rewritten: std.ArrayList(u8) = .empty,
     head: Oid,
     original: Oid,
     onto: Oid,
@@ -117,6 +118,7 @@ const Rebase = struct {
         }
         const next = try m.make(s, &.{r.head}, rec.author, rec.message);
         try b.finish(fmt(s, "{s} (pick): {s}", .{ s.ctx.env.get("GIT_REFLOG_ACTION") orelse "rebase", try seq.subject(s, rec) }), &.{.{ .name = "HEAD", .old = r.head, .new = next }});
+        try r.rewritten.appendSlice(s.ctx.gpa, fmt(s, "{s} {s}\n", .{ m.hex(s, rec.oid), m.hex(s, next) }));
         r.head = next;
     }
     fn proceed(r: *Rebase, skip: bool) !void {
@@ -172,12 +174,15 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     var action: enum { start, proceed, skip, abort } = .start;
     var quiet = false;
     var rr_auto: ?bool = null;
+    var verify = true;
     var force = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (@import("merge2.zig").option(arg, &rr_auto)) continue;
-        if (eq(arg, "--onto")) {
+        if (eq(arg, "--no-verify") or eq(arg, "--verify")) {
+            verify = eq(arg, "--verify");
+        } else if (eq(arg, "--onto")) {
             i += 1;
             if (i >= args.len) return s.usage("rebase");
             onto = args[i];
@@ -230,6 +235,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
         try walk.exclude(r.onto);
         for (try walk.walk(.{ .order = .topo, .reverse = true, .merges = false })) |rec| try ids.append(a, rec.oid);
         r.total = ids.items.len;
+        if (verify and try @import("sign_hooks.zig").run(s, "pre-rebase", &.{name}, .{}) != 0) return s.fatal("The pre-rebase hook refused to rebase.", .{});
         try r.start(dest, ids.items);
     } else {
         r.name = existing orelse return s.fatal("No rebase in progress?", .{});
@@ -247,4 +253,5 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     }
     for (ids.items, 0..) |id, k| try r.pick(try log.Record.read(s.repo, id), ids.items[k + 1 ..]);
     try r.finish(false);
+    if (r.rewritten.items.len > 0) _ = try @import("sign_hooks.zig").run(s, "post-rewrite", &.{"rebase"}, .{ .data = r.rewritten.items });
 }

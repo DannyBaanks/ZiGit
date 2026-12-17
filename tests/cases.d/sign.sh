@@ -75,3 +75,29 @@ echo "Mapped <mapped> <author@example.com>" >.mailmap &&
 $G commit --author=Mapped --allow-empty -qm next &&
 git log -1 --format="%an <%ae>"
 '
+t sign-hook-run exact '
+git init -q && mkdir hooks && git config core.hooksPath hooks &&
+printf "#!/bin/sh\necho \"\$1\"\ncat\nexit 7\n" >hooks/example &&
+chmod +x hooks/example && echo stdin >input &&
+$G hook run --ignore-missing absent && $G hook run --to-stdin=input example -- "a b"
+'
+t sign-hook-abort exact '
+git init -q && echo base >f && git add f && git commit -qm first &&
+cp .git/index before && echo change >f &&
+printf "#!/bin/sh\necho blocked >&2\nexit 1\n" >.git/hooks/pre-commit &&
+chmod +x .git/hooks/pre-commit &&
+$G commit -qam rejected; echo $?; cmp before .git/index && git log -1 --format=%s
+'
+t sign-hook-message exact '
+git init -q &&
+printf "#!/bin/sh\necho \"\$2\" >>\"\$1\"\n" >.git/hooks/prepare-commit-msg &&
+printf "#!/bin/sh\necho verified >>\"\$1\"\n" >.git/hooks/commit-msg &&
+printf "#!/bin/sh\necho post\n" >.git/hooks/post-commit &&
+chmod +x .git/hooks/{prepare-commit-msg,commit-msg,post-commit} &&
+$G commit -qm first --allow-empty && $G commit -nqm second --allow-empty && git log --format=%B
+'
+t sign-hook-checkout exact '
+git init -q && git commit --allow-empty -qm first && git branch side &&
+printf "#!/bin/sh\necho \"\$@\"\n" >.git/hooks/post-checkout &&
+chmod +x .git/hooks/post-checkout && $G checkout -q side
+'
