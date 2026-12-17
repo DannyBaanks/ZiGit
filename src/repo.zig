@@ -30,6 +30,7 @@ pub const Repo = struct {
     gitfile_root: ?[]const u8 = null,
 
     pack_cache: *packed_store.Cache,
+    replacements: @import("export_replace.zig").Map = .empty,
     common: ?worktree.Common = null,
 
     pub fn commonDir(repo: *const Repo) Dir {
@@ -37,6 +38,7 @@ pub const Repo = struct {
     }
 
     pub fn deinit(repo: *Repo) void {
+        repo.replacements.deinit(repo.gpa);
         repo.pack_cache.bases.clear();
         repo.pack_cache.idx.arena.deinit();
         repo.gpa.destroy(repo.pack_cache);
@@ -119,7 +121,9 @@ pub const Repo = struct {
     }
 
     /// Type and size only, inflating just the header (git's `cat-file -t/-s`).
-    pub fn readHeader(repo: *const Repo, oid: *const Oid) ReadError!object.Header {
+    pub fn readHeader(repo: *const Repo, input: *const Oid) ReadError!object.Header {
+        const actual = try @import("export_replace.zig").resolve(repo, input.*);
+        const oid = &actual;
         const z = repo.readCompressed(oid) catch |e| {
             if (e != error.MissingObject) return e;
             const obj = try packed_store.read(repo, oid);
@@ -131,7 +135,9 @@ pub const Repo = struct {
     }
 
     /// Reads, inflates and checks the content against the object's name. Caller owns `data`.
-    pub fn readObject(repo: *const Repo, oid: *const Oid) ReadError!object.Object {
+    pub fn readObject(repo: *const Repo, input: *const Oid) ReadError!object.Object {
+        const actual = try @import("export_replace.zig").resolve(repo, input.*);
+        const oid = &actual;
         const z = repo.readCompressed(oid) catch |e| return if (e == error.MissingObject) packed_store.read(repo, oid) else e;
         defer repo.gpa.free(z);
         const obj = try object.inflate(repo.gpa, z);
@@ -222,7 +228,9 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     errdefer gpa.destroy(cache);
     cache.* = .{};
     const algo = try readFormat(io, gpa, shared, failure, cache);
-    return .{ .pack_cache = cache, .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
+    var r: Repo = .{ .pack_cache = cache, .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
+    @import("export_replace.zig").load(&r, env) catch |err| if (err == error.OutOfMemory) return error.OutOfMemory;
+    return r;
 }
 
 pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {

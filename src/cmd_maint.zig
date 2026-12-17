@@ -216,7 +216,7 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
     if (cmd == .gc and refs.boolean(cfg.get("gc", "packrefs"), true)) try packRefs(g, true, true);
     if (cmd == .gc or cmd == .repack) {
         try repack(g, all, remove, quiet, aggressive, loosen or (cmd == .gc and cutoff == std.math.maxInt(u64)));
-        if (server) try serverInfo(g);
+        if (server) try serverInfo(g, true);
         if (!remove) return;
     }
     const sweep = cmd == .prune or cmd == .gc;
@@ -239,7 +239,7 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
     }
 }
 
-fn serverInfo(g: *Graph) !void {
+pub fn serverInfo(g: *Graph, force: bool) !void {
     const io = g.c.io;
     const d = g.r.commonDir();
     var s: refs.Store = .{ .repo = g.r };
@@ -251,9 +251,11 @@ fn serverInfo(g: *Graph) !void {
         if (!target.eql(id)) try out.writer.print("{x}\t{s}^{{}}\n", .{ target.bytes(), ref.name });
     }
     try d.createDirPath(io, "info");
-    var l = try lock(g, "info/refs");
-    defer l.deinit(io);
-    try l.commit(io, out.written());
+    if (force or !eq((try g.read("info/refs")) orelse "\x00", out.written())) {
+        var l = try lock(g, "info/refs");
+        defer l.deinit(io);
+        try l.commit(io, out.written());
+    }
     var names: std.Io.Writer.Allocating = .init(g.c.gpa);
     var dir = d.openDir(io, "objects/pack", .{ .iterate = true }) catch |e| if (e == error.FileNotFound) return else return e;
     defer dir.close(io);
@@ -261,6 +263,7 @@ fn serverInfo(g: *Graph) !void {
     while (try it.next(io)) |f| if (std.mem.endsWith(u8, f.name, ".pack")) try names.writer.print("P {s}\n", .{f.name});
     try names.writer.writeByte('\n');
     try d.createDirPath(io, "objects/info");
+    if (!force and eq((try g.read("objects/info/packs")) orelse "", names.written())) return;
     var info = try lock(g, "objects/info/packs");
     defer info.deinit(io);
     try info.commit(io, names.written());

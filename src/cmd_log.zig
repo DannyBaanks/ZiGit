@@ -34,7 +34,7 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8, list: bool) void {
     c.execute(args) catch |e| ctx.die("revision walk: {t}", .{e});
 }
 
-const Command = struct {
+pub const Command = struct {
     ctx: *Ctx,
     store: refs.Store,
     walker: log.Walker,
@@ -358,7 +358,7 @@ const Command = struct {
     fn mark(c: *Command, rec: *const log.Record) u8 {
         return if (rec.boundary) '-' else if (c.filter.left.contains(rec.oid)) '<' else '>';
     }
-    fn expand(c: *Command, rec: *const log.Record) !Str {
+    pub fn expand(c: *Command, rec: *const log.Record) !Str {
         var out: std.Io.Writer.Allocating = .init(c.ctx.gpa);
         const w = &out.writer;
         const msg = try log.Message.parse(c.ctx.gpa, rec.message);

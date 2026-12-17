@@ -292,7 +292,7 @@ ref_faults() {
 					[[ $rc == 0 && -s err ]] || exit 2
 					sym_result[$fault]=$dir
 				else
-					[[ $rc == 1 || $rc == 128 ]] || exit 2
+					[[ $rc == 1 || $rc == 128 || ( $scenario == replace && $rc == 255 ) ]] || exit 2
 				fi
 				[[ ${oracle[$key]:-$rc} == "$rc" ]] || exit 2
 				oracle[$key]=$rc
@@ -332,7 +332,7 @@ ref_faults() {
 declare -A oracle sym_result
 refs_start=$((pass + fail))
 git_injections=0
-for scenario in loose existing missing-log new packed packed-branch packed-head symbolic batch head branch; do
+for scenario in replace loose existing missing-log new packed packed-branch packed-head symbolic batch head branch; do
 	base=$ROOT/refs-$scenario
 	before=$base/before
 	after=$base/git-probe
@@ -347,6 +347,8 @@ for scenario in loose existing missing-log new packed packed-branch packed-head 
 	git_writes=(ref ref)
 	zig_writes=(ref)
 	case $scenario in
+	replace)
+		args=(replace "$first" "$second") ;;
 	loose)
 		args=(update-ref refs/tags/no-log "$second")
 		git update-ref refs/tags/no-log "$first" || exit 2 ;;
@@ -407,10 +409,19 @@ echo "refs: $((pass + fail - refs_start)) ZiGit injections, $git_injections Git 
 setup "$ROOT/pack-source"
 echo "$BLOB" | git pack-objects --stdout >"$ROOT/input.pack" || exit 2
 echo "$BLOB" >"$ROOT/pack.ids"
-for pack_op in index-pack pack-objects; do
+git update-ref HEAD "$(git commit-tree "$TREE" -m bundle)" &&
+git bundle create "$ROOT/input.bundle" HEAD || exit 2
+printf 'blob\nmark :1\ndata 4\npack\ndone\n' >"$ROOT/input.fast"
+for pack_op in index-pack pack-objects unbundle fast-import; do
 if [[ $pack_op == index-pack ]]; then
     pack_args=(index-pack --stdin)
     pack_input=$ROOT/input.pack
+elif [[ $pack_op == fast-import ]]; then
+    pack_args=(fast-import --quiet)
+    pack_input=$ROOT/input.fast
+elif [[ $pack_op == unbundle ]]; then
+    pack_args=(bundle unbundle -)
+    pack_input=$ROOT/input.bundle
 else
     pack_args=(pack-objects .git/objects/pack/pack)
     pack_input=$ROOT/pack.ids

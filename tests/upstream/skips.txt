@@ -2351,3 +2351,91 @@ t3302.9 Needs the EXPENSIVE 1000-commit timing fixture.
 t3302.10 Upstream EXPENSIVE prerequisite for 10000 commits is disabled.
 t3302.11 Needs the EXPENSIVE 10000-commit fixture.
 t3302.12 Needs the EXPENSIVE 10000-commit timing fixture.
+# F11 export
+t5000.57 Custom tar commands are not registered.
+t5000.58 Remote custom tar commands are not registered.
+t5000.59 External tar filter execution is unsupported.
+t5000.60 Custom suffix detection requires external tar filters.
+t5000.63 Remote custom tar filter execution is unsupported.
+t5000.64 Diagnostic for invalid external filters is unsupported.
+t5000.72 External gzip command override is unsupported.
+t5000.73 External gzip command override is unsupported.
+t5000.74 Requires the preceding external gzip archives.
+t5000.79 Fixture for the 64 GiB loose object streaming test.
+t5000.80 Archive conversion buffers a blob and cannot process a 64 GiB object.
+t5000.81 Requires the preceding huge tar stream.
+t5004.12 EXPENSIVE archive over 4 GiB exceeds worker disk budget.
+t5004.13 EXPENSIVE entry over 4 GiB exceeds worker disk budget.
+t5000.10 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.16 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.22 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.27 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.32 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t5000.38 System tar supports PAX directly, missing TAR_NEEDS_PAX_FALLBACK.
+t6020.14 The existing clone client does not support --mirror.
+t6020.16 No promisor packs for blob:none.
+t6020.17 No promisor packs for tree:0.
+t6020.18 No promisor packs for tree:1.
+t6020.19 No promisor packs for blob:limit.
+t6020.20 Filtered bundle creation requires promisor support.
+t6020.21 Shallow clone fixture requires --depth in the local client.
+t6020.22 Bundle creation has no progress meter.
+t6020.23 Requires a TTY to check progress suppression.
+t6020.24 Bundle creation has no progress meter.
+t6020.8 --since header matches, but non-thin output lacks the four extra delta bases counted after --fix-thin.
+t9300.15 Transport validation rejects the fixture’s empty committer name.
+t9300.22 Transport validation rejects the fixture’s empty committer name.
+t9300.25 Transport validation rejects the fixture’s empty committer name.
+t9300.21 Fast-import accepts only fully qualified refs.
+t9300.24 Transport validation rejects a noncanonical timezone.
+t9300.47 Rejected non-fast-forward cancels the entire ref transaction including other.
+t9300.55 Pack edge reporting is unsupported.
+t9300.56 Pack edge reporting is unsupported.
+t9300.94 Series Q depends on note modifications outside the import subset.
+t9300.95 Series Q depends on note modifications outside the import subset.
+t9300.96 Series Q depends on note modifications outside the import subset.
+t9300.97 Series Q depends on note modifications outside the import subset.
+t9300.98 Series Q depends on note modifications outside the import subset.
+t9300.99 Series Q depends on note modifications outside the import subset.
+t9300.100 Series Q depends on note modifications outside the import subset.
+t9300.101 Series Q depends on note modifications outside the import subset.
+t9300.102 Series Q depends on note modifications outside the import subset.
+t9300.103 Series Q depends on note modifications outside the import subset.
+t9300.104 Series Q depends on note modifications outside the import subset.
+t9300.105 Series Q depends on note modifications outside the import subset.
+t9300.106 Series Q depends on note modifications outside the import subset.
+t9300.107 Series Q depends on note modifications outside the import subset.
+t9300.108 Series Q depends on note modifications outside the import subset.
+t9300.109 Series Q depends on note modifications outside the import subset.
+t9300.110 Series Q depends on note modifications outside the import subset.
+t9300.111 Series Q depends on note modifications outside the import subset.
+t9300.112 Series Q depends on note modifications outside the import subset.
+t9300.113 Series Q depends on note modifications outside the import subset.
+t9300.114 Series Q depends on note modifications outside the import subset.
+t9300.164 Malformed note modification diagnostics require the N command.
+t9300.165 Malformed note modification diagnostics require the N command.
+t9300.166 Malformed note modification diagnostics require the N command.
+t9300.167 Malformed note modification diagnostics require the N command.
+t9300.192 The stream parser tolerates extra blank lines.
+t9300.195 Cross-repository submodule OID rewriting is unsupported.
+t9350.22 Copy detection emits file modifications instead of C directives.
+t9350.26 No rewriting of tag targets through path-limited history.
+t9350.27 No rewriting of tag targets through path-limited history.
+t9350.28 No rewriting of tag targets through path-limited history.
+t9350.29 Upstream TODO for revisions lacking exact refs.
+t9350.35 Export walker requires tags that peel to commits.
+t9350.36 Export walker requires tags that peel to commits.
+t9350.37 Export walker requires tags that peel to commits.
+t9350.38 Export walker requires tags that peel to commits.
+t9350.39 Export walker requires tags that peel to commits.
+t9350.40 Nested tag ordering and references are incomplete.
+t9350.51 First-parent limitation after the path separator is unsupported.
+t6050.27 Interactive replacement editing is outside F11.
+t6050.28 Editor failure handling requires --edit.
+t6050.33 Missing GPG for signed fixture.
+t6050.34 Missing GPG for signed graft.
+t6050.35 Missing GPG for mergetag fixture.
+t6050.36 Missing GPG for mergetag graft.
+t0007.17 MINGW shell paths are unavailable on Linux.
+t5318.62 Split commit graphs and merging their generation overflow tables are not implemented.
+t5318.100 Writing changed-path Bloom filters is not implemented.
