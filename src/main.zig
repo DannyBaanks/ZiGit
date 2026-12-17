@@ -133,7 +133,7 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("plumbing_refs.zig").run(&ctx, args) catch |e| ctx.die("for-each-ref: {t}", .{e});
     } else if (std.mem.eql(u8, cmd, "grep")) {
         @import("grep.zig").run(&ctx, args);
-    } else if (std.mem.eql(u8, cmd, "worktree") or std.mem.eql(u8, cmd, "mv") or std.mem.eql(u8, cmd, "clean")) {
+    } else if (std.mem.eql(u8, cmd, "sparse-checkout") or std.mem.eql(u8, cmd, "worktree") or std.mem.eql(u8, cmd, "mv") or std.mem.eql(u8, cmd, "clean")) {
         @import("cmd_wt.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "branch") or std.mem.eql(u8, cmd, "checkout-index") or
         std.mem.eql(u8, cmd, "reset") or std.mem.eql(u8, cmd, "restore") or std.mem.eql(u8, cmd, "checkout") or std.mem.eql(u8, cmd, "switch") or

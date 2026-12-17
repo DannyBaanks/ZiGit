@@ -2133,3 +2133,17 @@ t7812.15 requires Icelandic gettext/regex locale or PCRE2
 t7812.16 requires Icelandic gettext/regex locale or PCRE2
 t7812.17 requires Icelandic gettext/regex locale or PCRE2
 t7812.18 requires Icelandic gettext/regex locale or PCRE2
+
+# F11 sparse checkout
+t1091.20 compressed sparse index format is unsupported
+t1091.33 Git known breakage with unmerged paths and add outside the cone
+t1091.34 reapply --sparse-index requires compressed sparse index support
+t1091.36 submodule setup outside F11
+t1091.37 sparse submodule checkout outside F11
+t1091.38 submodule check-rules outside F11
+t1091.50 requires MINGW
+t1091.67 check-rules cone mode outside the requested commands
+t1091.68 check-rules non-cone mode outside the requested commands
+t1091.69 check-rules defaults outside the requested commands
+t1091.70 check-rules quoting outside the requested commands
+t1091.71 check-rules NUL termination outside the requested commands

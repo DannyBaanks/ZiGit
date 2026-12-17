@@ -31,6 +31,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     c.exit(s.code);
 }
 fn execute(s: *State, cmd: Str, args: Args) !void {
+    if (eq(cmd, "sparse-checkout")) return @import("wt_sparse.zig").run(s, args);
     if (!eq(cmd, "worktree")) return @import("wt_files.zig").run(s, cmd, args);
     if (args.len == 0 or eq(args[0], "-h")) return s.usage(cmd);
     const op = args[0];
@@ -461,8 +462,10 @@ fn add(s: *State, all: []Tree, o: Options) !void {
             try write(s, join(s, admin, "logs/HEAD"), fmt(s, "{s} {s} {s}\n{s}", .{ zero.hex(&z), hex, ident, reset }));
         }
     }
+    var rules = try @import("wt_sparse.zig").copy(s, admin);
     var made: usize = 0;
     errdefer for (child.idx.entries.items[0..made]) |e| {
+        if (e.flags & index.skip != 0) continue;
         const file = join(s, root, e.path);
         if (e.stat.mode == 0o160000) cwd().deleteDir(io, file) catch {} else cwd().deleteFile(io, file) catch {};
         var dir = path.dirname(file).?;
@@ -470,6 +473,11 @@ fn add(s: *State, all: []Tree, o: Options) !void {
     };
     if (o.checkout) {
         for (child.idx.entries.items) |*e| {
+            if (rules) |*r| if (!try r.includes(e.path)) {
+                e.flags |= index.skip;
+                made += 1;
+                continue;
+            };
             try co.materialize(&child, e.*, try child.workPath(e.path), false, false);
             made += 1;
             try co.refresh(&child, e);

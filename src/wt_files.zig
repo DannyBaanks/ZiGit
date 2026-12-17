@@ -109,6 +109,7 @@ fn move(s: *State, o: *Options, lock: *index.Lock) !void {
     const st = try s.stat(dest, null);
     const dir = dest.len == 0 or (st != null and st.?.mode == 0o040000);
     if (!dir and o.paths.items.len > 1) return s.fatal("destination '{s}' is not a directory", .{last});
+    var rules = try @import("wt_sparse.zig").Rules.load(s);
     var moves: std.ArrayList(Rename) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (o.paths.items) |arg| {
@@ -119,6 +120,7 @@ fn move(s: *State, o: *Options, lock: *index.Lock) !void {
         if (o.dry) try c.out.print("Checking rename of '{s}' to '{s}'\n", .{ src, to });
         const entry = s.idx.find(src);
         if (entry != null and entry.?.flags & index.skip != 0 and ci.enabled(s.cfg.get("core", "sparsecheckout"), false)) return sparse(s, src);
+        if (rules) |*r| if (!folder and !try r.includes(to)) return sparse(s, to);
         const target = try s.stat(mem.trimEnd(u8, to, "/"), null);
         const samecase = current != null and target != null and current.?.ino == target.?.ino and std.ascii.eqlIgnoreCase(src, to);
         const why: ?Str = if (current == null) "bad source" else if (eq(src, to) or wt.below(to, src)) "can not move directory into itself" else if (!folder and to.len != dest.len and !dir) "destination directory does not exist" else if (!index.validPath(to, 0o100644)) "invalid path" else if (folder and target != null and !samecase) "destination already exists" else if (folder and !try wt.trackedBelow(s, src)) "source directory is empty" else if (!folder and entry == null) "not under version control" else if (entry != null and entry.?.stage != 0) "conflicted" else if (target != null and !samecase and (o.force == 0 or target.?.mode == 0o040000)) "destination exists" else if (seen.contains(to)) "multiple sources for the same target" else null;

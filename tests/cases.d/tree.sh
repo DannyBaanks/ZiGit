@@ -65,3 +65,24 @@ t tree-grep-config exact "$grep_seed"' && git config grep.patternType extended &
 t tree-grep-absent exact "$grep_seed"' && $G grep -e NOMATCH'
 t tree-grep-noindex exact 'mkdir outside && cd outside && echo hi >a && $G grep --no-index -n hi'
 t tree-grep-perl exact "$grep_seed"' && $G grep -Po "\d+"'
+sparse_seed='git init -q -b main && mkdir -p a/b a/c x &&
+ echo root >top && echo mid >a/mid && echo b >a/b/f && echo c >a/c/f && echo x >x/f &&
+ git add . && git commit -qm files'
+t tree-sparse-cone exact "$sparse_seed"' &&
+ $G sparse-checkout init && git ls-files -t && $G sparse-checkout set a/b &&
+ $G sparse-checkout list && cat .git/info/sparse-checkout && git ls-files -t &&
+ cat top a/mid a/b/f && test ! -e x && test ! -e a/c &&
+ $G sparse-checkout add x && $G sparse-checkout list && cat x/f &&
+ $G sparse-checkout disable && git ls-files -t && cat a/c/f && git status --porcelain'
+t tree-sparse-pattern exact "$sparse_seed"' &&
+ $G sparse-checkout set --no-cone "/a/" "!/a/c/" && $G sparse-checkout list &&
+ git ls-files -t && test ! -e top && test ! -e a/c && cat a/b/f &&
+ printf "/x/\n" | $G sparse-checkout add --stdin && git ls-files -t && cat x/f'
+t tree-sparse-dirty exact "$sparse_seed"' &&
+ echo edited >>x/f && $G sparse-checkout set a && cat x/f && git ls-files -t &&
+ git restore x/f && $G sparse-checkout reapply && test ! -e x/f && git ls-files -t'
+t tree-sparse-linked exact "$sparse_seed"' && git sparse-checkout set a/b &&
+ $G worktree add -q linked && git -C linked ls-files -t && $G -C linked sparse-checkout set x &&
+ git -C linked sparse-checkout list && git sparse-checkout list && cat linked/x/f'
+t tree-sparse-dest exact "$sparse_seed"' && git sparse-checkout set a && $G mv top x/new'
+t tree-sparse-file exact "$sparse_seed"' && $G sparse-checkout set top'
