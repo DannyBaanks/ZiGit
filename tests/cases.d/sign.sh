@@ -119,3 +119,12 @@ printf "#!/bin/sh\necho $h \"\$@\" >>ran\ncat >>ran\n" >dest/hooks/$h && chmod +
 done &&
 $G push -q dest HEAD && cat dest/ran
 '
+t sign-column exact '
+printf "%s\n" one two three four five six seven eight nine ten eleven |
+$G column --width=20 --mode=row,dense
+'
+t sign-request-pull exact '
+git init -q && echo one >f && git add f && git commit -qm base &&
+echo two >>f && git commit -qam second && git tag -am note release &&
+$G request-pull HEAD~ . release
+'

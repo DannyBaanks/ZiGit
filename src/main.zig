@@ -127,7 +127,7 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         } else cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {
         cmdMktree(&ctx, args);
-    } else if (std.mem.eql(u8, cmd, "verify-commit") or std.mem.eql(u8, cmd, "verify-tag") or std.mem.eql(u8, cmd, "check-mailmap") or std.mem.eql(u8, cmd, "hook")) {
+    } else if (std.mem.eql(u8, cmd, "verify-commit") or std.mem.eql(u8, cmd, "verify-tag") or std.mem.eql(u8, cmd, "check-mailmap") or std.mem.eql(u8, cmd, "hook") or std.mem.eql(u8, cmd, "column") or std.mem.eql(u8, cmd, "request-pull")) {
         @import("cmd_sign.zig").run(&ctx, cmd, args) catch |e| ctx.die("{s}: {t}", .{ cmd, e });
     } else if (std.mem.eql(u8, cmd, "commit")) {
         @import("cmd_commit.zig").run(&ctx, args);
