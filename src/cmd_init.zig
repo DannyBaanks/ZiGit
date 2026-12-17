@@ -5,6 +5,7 @@ const Ctx = @import("main.zig").Ctx;
 const repo = @import("repo.zig");
 const refs = @import("refs.zig");
 const Lock = @import("index.zig").Lock;
+const cli = @import("cli_init.zig");
 const Algo = @import("object.zig").Algo;
 const Str = []const u8;
 const path = std.fs.path;
@@ -36,6 +37,8 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) void {
 pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const a = ctx.gpa;
     const io = ctx.io;
+    var template: ?Str = null;
+    var shared: ?Str = null;
     var quiet = false;
     var bare = false;
     var branch: ?Str = null;
@@ -47,6 +50,10 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
         const arg = args[i];
         if (eq(arg, "--quiet") or eq(arg, "-q")) {
             quiet = true;
+            continue;
+        }
+        if (eq(arg, "--shared") or std.mem.startsWith(u8, arg, "--shared=")) {
+            shared = if (arg.len == 8) "group" else arg[9..];
             continue;
         }
         if (eq(arg, "--bare")) {
@@ -69,6 +76,8 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
         };
         if (short or eq(name, "--initial-branch")) {
             branch = val;
+        } else if (eq(name, "--template")) {
+            template = val;
         } else if (eq(name, "--separate-git-dir")) {
             separate = val;
         } else if (eq(name, "--object-format")) {
@@ -76,7 +85,7 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
         } else ctx.usage(usage);
     }
     if (bare and separate != null) ctx.die("options '--separate-git-dir' and '--bare' cannot be used together", .{});
-    const git_dir = ctx.env.get("GIT_DIR");
+    const git_dir = if (bare and target != null) null else ctx.env.get("GIT_DIR");
     const work_tree = ctx.env.get("GIT_WORK_TREE");
     if (work_tree != null and (git_dir == null or bare)) ctx.die("GIT_WORK_TREE (or --work-tree=<directory>) not allowed without specifying GIT_DIR (or --git-dir=<directory>)", .{});
     const here = try std.process.currentPathAlloc(io, a);
@@ -89,9 +98,20 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     };
     if (work_tree == null and !eq(path.basename(requested), ".git") and git_dir != null) bare = true;
     if (bare and separate != null) ctx.die("--separate-git-dir incompatible with bare repository", .{});
-    const original = try repo.readGitfile(io, a, path.dirname(entry) orelse "/", entry) orelse entry;
+    var original = try repo.readGitfile(io, a, path.dirname(entry) orelse "/", entry) orelse entry;
+    if (!eq(original, entry)) {
+        var admin = try cwd.openDir(io, original, .{});
+        defer admin.close(io);
+        if (try @import("refs_worktree.zig").openCommon(io, a, admin, original)) |common| {
+            defer common.dir.close(io);
+            if (separate != null) ctx.die("--separate-git-dir incompatible with linked worktree", .{});
+            original = common.path;
+        }
+    }
     const dest = if (separate) |d| try path.resolve(a, &.{ here, d }) else original;
     const cfg = try @import("cmd_config.zig").read(ctx, null);
+    const local = if (cwd.readFileAlloc(io, try path.join(a, &.{ original, "config" }), a, .unlimited)) |data| try @import("config.zig").parsePrefix(a, data) else |_| @import("config.zig").Config{};
+    const sharing = cli.Shared.parse(ctx, shared orelse local.get("core", "sharedrepository") orelse cfg.get("core", "sharedrepository"));
     const source = if (exists(ctx, original)) original else dest;
     const head_path = try path.join(a, &.{ source, "HEAD" });
     const reinit = exists(ctx, head_path);
@@ -128,11 +148,18 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
         }
     }
     try cwd.createDirPath(io, dest);
-    var gd = try cwd.openDir(io, dest, .{});
+    var gd = try cwd.openDir(io, dest, .{ .iterate = sharing != null });
     defer gd.close(io);
     for ([_]Str{ "branches", "hooks", "info", "objects/info", "objects/pack", "refs/heads", "refs/tags" }) |d| try gd.createDirPath(io, d);
-    const desc = try path.join(a, &.{ dest, "description" });
-    if (!exists(ctx, desc)) try publish(ctx, desc, "Unnamed repository; edit this file 'description' to name the repository.\n");
+    try cli.templates(ctx, dest, template orelse ctx.env.get("GIT_TEMPLATE_DIR") orelse cfg.get("init", "templatedir"));
+    if (sharing) |sh| {
+        try sh.directory(ctx, gd);
+        for ([_]Str{ "objects", "objects/info", "objects/pack", "refs", "refs/heads", "refs/tags" }) |d| {
+            var sub = try gd.openDir(io, d, .{ .iterate = true, .follow_symlinks = false });
+            defer sub.close(io);
+            try sh.directory(ctx, sub);
+        }
+    }
     if (!reinit) {
         if (!quiet and branch == null and default == null and refs.boolean(cfg.get("advice", "defaultBranchName"), true)) try ctx.err.writeAll(hint);
         var out: std.Io.Writer.Allocating = .init(a);
@@ -143,15 +170,19 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
             const tree = try path.resolve(a, &.{ base, t });
             if (!eq(path.basename(entry), ".git") or !eq(path.dirname(entry) orelse "", tree)) try @import("config_edit.zig").assignment(w, "worktree", tree);
         }
+        if (sharing) |sh| try w.print("\tsharedrepository = {s}\n[receive]\n\tdenyNonFastforwards = true\n", .{sh.value});
         if (algo == .sha256) try w.writeAll("[extensions]\n\tobjectformat = sha256\n");
         try publish(ctx, try path.join(a, &.{ dest, "config" }), out.written());
         try publish(ctx, try path.join(a, &.{ dest, "HEAD" }), try std.fmt.allocPrint(a, "ref: {s}\n", .{ref}));
     }
+    if (!reinit) if (sharing) |sh| {
+        for ([_]Str{ "config", "HEAD" }) |f| try gd.setFilePermissions(io, f, .fromMode(sh.mode), .{ .follow_symlinks = false });
+    };
     if (moved and !eq(requested, entry)) {
         try @import("cmd_config.zig").setFile(ctx, try path.join(a, &.{ dest, "config" }), "core.worktree", base);
     }
     if (link) |*l| try l.commit(io, try std.fmt.allocPrint(a, "gitdir: {s}\n", .{dest}));
-    if (!quiet) try ctx.out.print("{s} Git repository in {s}/\n", .{ if (reinit) @as(Str, "Reinitialized existing") else "Initialized empty", dest });
+    if (!quiet) try ctx.out.print("{s}{s} Git repository in {s}/\n", .{ if (reinit) @as(Str, "Reinitialized existing") else "Initialized empty", if (sharing != null) @as(Str, " shared") else "", dest });
 }
 
 const hint =

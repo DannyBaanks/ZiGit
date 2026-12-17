@@ -368,7 +368,7 @@ const Command = struct {
             defer c.from_url = prev;
             if (prev and starts(e.section, "remote.") and eq(e.key, "url")) return c.fail(128, "fatal: remote URLs cannot be configured in file directly or indirectly included by includeIf.hasconfig:remote.*.url", .{});
             try c.record(src, e.name, if (e.implicit) null else e.value, e.line);
-            if ((c.includes orelse (c.selected == null)) and try c.include(e, f)) {
+            if ((c.includes orelse (c.selected == null or stdin)) and try c.include(e, f)) {
                 if (e.implicit) {
                     try c.ctx.err.writeAll("error: missing value for 'include.path'\n");
                     return c.badLine(src, e.line);

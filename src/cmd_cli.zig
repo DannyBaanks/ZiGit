@@ -49,6 +49,11 @@ pub const Front = struct {
                 c.exit(0);
             }
             if (eq(flag, "--help") or eq(flag, "-h")) return self.help(rest);
+            if (eq(flag, "--list-cmds=builtins")) {
+                var names = mem.tokenizeScalar(u8, @import("cli_help.zig").commands, ' ');
+                while (names.next()) |n| try c.out.print("{s}\n", .{n});
+                c.exit(0);
+            }
             if (eq(flag, "--exec-path")) {
                 try c.out.print("{s}\n", .{self.env.get("GIT_EXEC_PATH") orelse "/usr/lib/git-core"});
                 c.exit(0);
@@ -86,13 +91,17 @@ pub const Front = struct {
             } else if (eq(key, "--config-env")) try self.override(value, true) else try self.env.put(dest, value);
         }
         if (rest.len == 0) {
-            try c.out.print("usage: {s}\n", .{usage});
+            try @import("cli_help.zig").run(c, &.{}, usage);
             c.exit(1);
         }
         if (self.bare) {
             if (eq(rest[0], "init")) return mem.concat(a, Word, &.{ &.{ "init", "--bare" }, rest[1..] });
             if (!self.env.contains("GIT_DIR")) try self.env.put("GIT_DIR", try std.process.currentPathAlloc(c.io, a));
         }
+        if (eq(rest[0], "rev-parse")) if (self.env.get("GIT_WORK_TREE")) |w| {
+            const abs = try path.resolve(a, &.{ try std.process.currentPathAlloc(c.io, a), w });
+            std.Io.Dir.cwd().access(c.io, path.dirname(abs) orelse "/", .{}) catch c.die("Invalid path '{s}': No such file or directory", .{abs});
+        };
         if (eq(rest[0], "help")) return self.help(rest[1..]);
         if (rest.len == 2 and eq(rest[1], "-h")) try @import("cli_help.zig").short(c, rest[0]);
         if (!eq(rest[0], "init")) try @import("cli_discovery.zig").check(c);

@@ -184,10 +184,14 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
 
     var gitfile_root: ?[]const u8 = null;
     errdefer if (gitfile_root) |p| gpa.free(p);
-    const git_dir = if (env.get("GIT_DIR")) |d|
-        try std.fs.path.resolve(gpa, &.{ cwd, d })
-    else
-        try discoverFrom(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"), &gitfile_root, env.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"));
+    const git_dir = if (env.get("GIT_DIR")) |d| blk: {
+        const absolute = try std.fs.path.resolve(gpa, &.{ cwd, d });
+        if (try readGitfile(io, gpa, std.fs.path.dirname(absolute) orelse "/", absolute)) |target| {
+            gpa.free(absolute);
+            break :blk target;
+        }
+        break :blk absolute;
+    } else try discoverFrom(io, gpa, cwd, env.get("GIT_CEILING_DIRECTORIES"), &gitfile_root, env.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"));
     errdefer gpa.free(git_dir);
 
     var dir = Dir.openDirAbsolute(io, git_dir, .{}) catch return error.NotARepository;
