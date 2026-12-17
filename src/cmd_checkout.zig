@@ -164,12 +164,6 @@ pub fn refresh(s: *State, e: *Entry) !void {
 pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !void {
     const io = s.ctx.io;
     const dir = Dir.cwd();
-    if (e.stat.mode == 0o160000) {
-        if (try s.stat(e.path, null)) |st| if (st.mode == 0o040000) return;
-        return error.UnsupportedGitlink;
-    }
-    const blob = try s.repo.readObject(&e.oid);
-    if (blob.kind != .blob) return error.NotBlob;
     for (dest, 0..) |ch, i| {
         if (ch != '/' or i == 0) continue;
         const parent = dest[0..i];
@@ -186,6 +180,16 @@ pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !vo
             try dir.createDir(io, parent, .default_dir);
         }
     }
+    if (e.stat.mode == 0o160000) {
+        if (dir.statFile(io, dest, .{ .follow_symlinks = false })) |st| {
+            if (st.kind == .directory) return;
+            if (!force) return error.PathAlreadyExists;
+            try dir.deleteFile(io, dest);
+        } else |err| if (err != error.FileNotFound) return err;
+        return dir.createDir(io, dest, .default_dir);
+    }
+    const blob = try s.repo.readObject(&e.oid);
+    if (blob.kind != .blob) return error.NotBlob;
     if (clear) {
         if (dir.statFile(io, dest, .{ .follow_symlinks = false })) |st| {
             if (st.kind == .directory) try dir.deleteTree(io, dest);
