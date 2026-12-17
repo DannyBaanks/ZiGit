@@ -203,7 +203,8 @@ pub const Store = struct {
             }
             try result.append(r.gpa, .{ .name = name, .value = value });
         }
-        mem.sort(Ref, result.items, {}, Ref.less);
+        // Unique names need no stable tie break. Avoid block sort's large stack buffer.
+        mem.sortUnstable(Ref, result.items, {}, Ref.less);
         return result.items;
     }
 
@@ -357,7 +358,7 @@ fn logAt(s: *Store, data: Str, name: Str, label: Str, current: Oid, when: u64, e
     return id;
 }
 
-fn treePath(r: *const Repo, start: Oid, path: Str) !Oid {
+pub fn treePath(r: *const Repo, start: Oid, path: Str) !Oid {
     var oid = try peel(r, start, .tree);
     if (path.len == 0) return oid;
     var parts = mem.splitScalar(u8, path, '/');
@@ -375,6 +376,7 @@ fn treePath(r: *const Repo, start: Oid, path: Str) !Oid {
 
 /// Shared revision parser for plumbing commands. Full hex can name a missing object.
 pub fn resolve(r: *const Repo, input: Str, err: ?*std.Io.Writer) !Oid {
+    if (mem.startsWith(u8, input, ":/") and input.len > 2) return @import("history.zig").search(r, input[2..]);
     const after = if (mem.indexOf(u8, input, "@{")) |at| (mem.indexOfScalarPos(u8, input, at, '}') orelse at) else 0;
     const colon = mem.indexOfScalarPos(u8, input, after, ':') orelse input.len;
     const name = input[0..colon];
