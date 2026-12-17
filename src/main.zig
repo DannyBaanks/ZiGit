@@ -88,7 +88,7 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, cmd, "config")) {
         @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
-        cmdHashObject(&ctx, args);
+        @import("cmd_attr.zig").hashObject(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "cat-file")) {
         cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {
@@ -233,7 +233,7 @@ fn writeNew(ctx: *Ctx, dir: Io.Dir, name: []const u8, data: []const u8) void {
 
 // ---------------------------------------------------------------- hash-object
 
-fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
+pub fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
     var type_name: []const u8 = "blob";
     var write = false;
     var from_stdin = false;
@@ -287,7 +287,7 @@ fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
     }
 }
 
-fn hashOne(ctx: *Ctx, dest: ?*Repo, algo: object.Algo, type_name: []const u8, check: ?object.Kind, data: []const u8) void {
+pub fn hashOne(ctx: *Ctx, dest: ?*Repo, algo: object.Algo, type_name: []const u8, check: ?object.Kind, data: []const u8) void {
     var buf: [object.max_header_len]u8 = undefined;
     const hdr = if (check) |kind| blk: {
         checkFormat(ctx, algo, kind, data);

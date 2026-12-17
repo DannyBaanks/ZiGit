@@ -40,3 +40,86 @@ $G check-attr --all d/f && $G check-attr bad/name -- f
 t attr.bad-source exact '
 git init -q && $G check-attr --source=no-such-tag a f
 '
+t attr.hash-paths exact '
+git init -q && printf "*.txt text\nraw -text\n" >.gitattributes &&
+printf "a\r\nb\n" >raw && cp raw "a b.txt" &&
+$G hash-object --path=out.txt -w --stdin <raw &&
+$G hash-object --path raw "a b.txt" && $G hash-object --no-filters "a b.txt" &&
+printf "\"a b.txt\"\nraw" | $G hash-object --stdin-paths -w &&
+mkdir d && (cd d && $G hash-object --path=../out.txt ../raw)
+'
+t attr.eol exact '
+git init -q && printf "a text eol=lf\nb eol=crlf\nc -text\nd binary\n" >.gitattributes &&
+for f in a b c d; do printf "a\r\nb\n" >"$f"; done &&
+$G add a b c d && git ls-files --stage &&
+rm a b c d && $G checkout -- a b c d && git ls-files --eol && cat a b c d
+'
+t attr.autocrlf exact '
+git init -q && git config core.autocrlf true &&
+printf "one\ntwo\r\n" >mixed && printf "a\0\r\n" >nul && printf "a\rb\r\n" >cr &&
+printf "\001a\r\n" >ctrl && printf "\t\033\r\n" >text &&
+$G add . && git ls-files --stage && rm mixed nul cr ctrl text &&
+$G checkout-index -a && cat mixed nul cr ctrl text
+'
+t attr.safe exact '
+git init -q && git config core.autocrlf input && git config core.safecrlf true &&
+printf "bad\r\n" >f && $G hash-object f &&
+{ $G add f; echo $?; } && test ! -e .git/index.lock &&
+git config core.safecrlf warn && $G add f && git show :f
+'
+t attr.safe-lf exact '
+git init -q && git config core.autocrlf true && git config core.safecrlf true &&
+echo one >f && $G hash-object -w f
+'
+t attr.renormalize exact '
+git init -q && printf "a\r\n" >a && git add a &&
+echo "* text=auto" >.gitattributes && printf "b\r\n" >a && cp a untracked &&
+$G add a && git show :a && $G add --renormalize . && git show :a && git ls-files
+'
+t attr.ident exact '
+git init -q && echo "f ident text eol=crlf" >.gitattributes &&
+printf "\$Id: old \$\r\n\$Id\$\r\n\$Id: broken\r\n" >f &&
+$G add f && git show :f && rm f && $G restore f && cat f &&
+touch -t 200001010000 f && $G status --short && $G diff
+'
+t attr.ident256 exact '
+git init -q --object-format=sha256 && echo "f ident" >.gitattributes &&
+echo "\$Id\$" >f && git add f && rm f && $G checkout -- f && cat f
+'
+t attr.commit-all exact '
+git init -q && echo "f text" >.gitattributes && echo old >f &&
+git add . && git commit -qm base && printf "changed\r\n" >f &&
+$G commit -a -q -m changed && git show HEAD:f && git ls-files --stage
+'
+t attr.switch exact '
+git init -q && echo "d/f text eol=crlf" >.gitattributes && mkdir d &&
+printf "one\r\n" >d/f && git add . && git commit -qm one &&
+git checkout -qb topic && echo "d/f -text" >.gitattributes &&
+echo two >d/f && git add . && git commit -qm two &&
+$G switch -q master && cat d/f && printf "three" >d/f &&
+$G reset --hard -q && cat d/f
+'
+t attr.config-eol exact '
+git init -q && git config core.eol crlf && echo "* text" >.gitattributes &&
+printf "a\r\n" >f && git add f && rm f && $G checkout-index f && cat f &&
+git config core.autocrlf input && rm f && $G checkout-index f && cat f
+'
+t attr.diff-clean exact '
+git init -q && echo "* text" >.gitattributes && git config core.safecrlf false &&
+echo base >f && git add f && printf "new\r\n" >f && $G diff
+'
+t attr.status exact '
+git init -q && echo "* text" >.gitattributes &&
+printf "same\r\n" >f && git add . 2>/dev/null && git commit -qm base &&
+touch -t 200001010000 f && $G status --porcelain
+'
+t attr.diff-warning exact '
+git init -q && git config core.safecrlf true && git config core.autocrlf input &&
+echo old >f && git add f && printf "new\r\n" >f && $G diff
+'
+t attr.deleted-rules exact '
+git init -q && git config core.autocrlf true && echo "f -text" >.gitattributes &&
+git add .gitattributes 2>/dev/null && git commit -qm before &&
+git rm -q .gitattributes && printf "one\r\n" >f && git add f && git commit -qm after &&
+git checkout -q HEAD^ && $G checkout -q master && cat f
+'

@@ -41,6 +41,7 @@ const Options = struct {
     dry: bool = false,
     force: bool = false,
     update: bool = false,
+    renormalize: bool = false,
     all: bool = false,
     no_removal: bool = false,
     intent: bool = false,
@@ -88,6 +89,8 @@ const Options = struct {
                     o.refresh = true;
                 } else if (adding and eq(arg, "--ignore-missing")) {
                     o.ignore_missing = true;
+                } else if (adding and eq(arg, "--renormalize")) {
+                    o.renormalize = true;
                 } else if (adding and eq(arg, "--update")) {
                     o.update = true;
                 } else if (adding and (eq(arg, "--all") or eq(arg, "--no-ignore-removal"))) {
@@ -351,7 +354,7 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
         if (mem.endsWith(u8, arg, "/") and (st == null or st.?.mode != 0o040000)) return unmatched(s, arg);
         if (old != null) continue;
         if (st == null and !o.ignore_missing) return unmatched(s, arg);
-        if (o.update or o.force) continue;
+        if (o.update or o.renormalize or o.force) continue;
         for (0..path.len + 1) |i| {
             if (i != path.len and path[i] != '/') continue;
             const part = path[0..i];
@@ -363,7 +366,7 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
             }
         }
     }
-    if (!o.update) try scan.run();
+    if (!o.update and !o.renormalize) try scan.run();
     // Stage tracked edits and deletions before newly discovered files.
     const snapshot = try a.dupe(index.Entry, s.idx.entries.items);
     for (snapshot, 0..) |entry, i| {
@@ -377,7 +380,7 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
                 continue;
             }
             try stage(s, o, entry.path, st, entry, stamp);
-        } else if (!o.no_removal) {
+        } else if (!o.no_removal and !o.renormalize) {
             if (o.dry or o.verbose) try s.ctx.out.print("remove '{s}'\n", .{entry.path});
             s.dirty = s.idx.remove(entry.path) or s.dirty;
         }
@@ -414,13 +417,14 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
 fn stage(s: *State, o: Options, path: Str, st: index.Stat, old: ?index.Entry, stamp: i96) !void {
     const intent = o.intent and old == null;
     if (old) |e| {
-        if (e.stage == 0 and std.meta.eql(st, e.stat) and
+        if (!o.renormalize and e.stage == 0 and std.meta.eql(st, e.stat) and
             !wt.racy(st, stamp) and e.flags & index.intent == 0) return;
     }
-    const data: Str = if (intent) "" else s.content(path, st.mode) catch |e| {
+    const raw: Str = if (intent) "" else s.content(path, st.mode) catch |e| {
         try s.ctx.err.print("error: open(\"{s}\"): {s}\n", .{ path, if (e == error.AccessDenied) "Permission denied" else if (e == error.IsDir) "Is a directory" else @errorName(e) });
         return addFailure(s, o, path);
     };
+    const data = if (intent or o.dry) raw else try @import("convert.zig").clean(s, path, st.mode, raw, if (o.renormalize) .renormalize else .write);
     const oid = if (o.dry) object.hash(s.repo.algo, .blob, data) else s.repo.writeObject(.blob, data) catch return addFailure(s, o, path);
     const e: index.Entry = .{ .path = path, .oid = oid, .stat = if (intent) .{ .mode = st.mode } else st, .flags = if (intent) index.intent else 0 };
     if ((o.verbose or o.dry) and (old == null or old.?.stage != 0 or !wt.same(old.?, e))) try s.ctx.out.print("add '{s}'\n", .{path});

@@ -199,23 +199,6 @@ t1006.251  --batch-command is unsupported
 t1006.252  --batch-command is unsupported
 t1006.253  --batch-command is unsupported
 
-t1007.3  --stdin-paths is unsupported
-t1007.4  --stdin-paths is unsupported
-t1007.5  --stdin-paths is unsupported
-t1007.6  --path filter selection is unsupported
-t1007.14  .gitattributes CRLF conversion is unsupported
-t1007.15  --path filter selection is unsupported
-t1007.16  .gitattributes CRLF conversion is unsupported
-t1007.17  --path filter selection is unsupported
-t1007.18  --no-filters is unsupported
-t1007.19  --stdin-paths is unsupported
-t1007.24  --stdin-paths is unsupported
-t1007.25  --stdin-paths is unsupported
-t1007.26  --stdin-paths -w in t1007.25 must write the blob first
-t1007.27  --stdin-paths -w in t1007.25 must write the blob first
-t1007.28  --stdin-paths is unsupported
-t1007.29  --stdin-paths -w in t1007.28 must write the blob first
-t1007.30  --stdin-paths -w in t1007.28 must write the blob first
 t1300.63  --edit and editor invocation are unsupported
 t1300.99  --expiry-date is unsupported
 t1300.100  --type=color is unsupported

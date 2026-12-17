@@ -9,7 +9,7 @@ const eq = @import("worktree.zig").eq;
 const starts = @import("worktree.zig").starts;
 
 pub fn run(ctx: *main.Ctx, args: Args) void {
-    check(ctx, args) catch |err| switch (err) {
+    checkAttr(ctx, args) catch |err| switch (err) {
         error.Reported => ctx.exit(128),
         error.Usage => ctx.usage("git check-attr [--source <tree-ish>] [-a | --all | <attr>...] [--] <pathname>..."),
         else => ctx.die("check-attr: {t}", .{err}),
@@ -29,7 +29,7 @@ fn state(ctx: *main.Ctx, r: *@import("repo.zig").Repo) !State {
     return s;
 }
 
-fn check(ctx: *main.Ctx, args: Args) !void {
+fn checkAttr(ctx: *main.Ctx, args: Args) !void {
     var all = false;
     var stdin = false;
     var nul = false;
@@ -96,5 +96,84 @@ fn show(s: *State, path: Str, names: []const Str, nul: bool) !void {
             try ci.quoted(w, path, ci.enabled(s.cfg.get("core", "quotepath"), true));
             try w.print(": {s}: {s}\n", .{ name, v.string() });
         }
+    }
+}
+
+const repo_mod = @import("repo.zig");
+const object = @import("object.zig");
+const convert = @import("convert.zig");
+
+pub fn hashObject(ctx: *main.Ctx, args: Args) void {
+    hashPaths(ctx, args) catch |err| switch (err) {
+        error.Reported => ctx.exit(128),
+        error.Usage => ctx.usage("git hash-object [-t <type>] [-w] [--path=<file> | --no-filters] [--stdin | --stdin-paths] [--] <file>..."),
+        else => ctx.die("hash-object: {t}", .{err}),
+    };
+}
+
+fn hashPaths(ctx: *main.Ctx, args: Args) !void {
+    var override: ?Str = null;
+    var paths = false;
+    var disable = false;
+    var write = false;
+    var stdin = false;
+    var literal = false;
+    var kind: Str = "blob";
+    var files: std.ArrayList(Str) = .empty;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (eq(arg, "--")) {
+            for (args[i + 1 ..]) |f| try files.append(ctx.gpa, f);
+            break;
+        } else if (eq(arg, "--stdin-paths")) {
+            paths = true;
+        } else if (eq(arg, "--no-filters")) {
+            disable = true;
+        } else if (eq(arg, "--path") or eq(arg, "-t")) {
+            i += 1;
+            if (i == args.len) return error.Usage;
+            if (eq(arg, "-t")) kind = args[i] else override = args[i];
+        } else if (starts(arg, "--path=")) {
+            override = arg[7..];
+        } else if (eq(arg, "-w")) {
+            write = true;
+        } else if (eq(arg, "--stdin")) {
+            if (stdin) return error.Usage;
+            stdin = true;
+        } else if (eq(arg, "--literally")) {
+            literal = true;
+        } else if (arg.len > 1 and arg[0] == '-') return error.Usage else try files.append(ctx.gpa, arg);
+    }
+    if (!paths and !disable and override == null and (files.items.len == 0 or !eq(kind, "blob") or literal)) return main.cmdHashObject(ctx, args);
+    if ((paths and (stdin or files.items.len != 0 or override != null)) or (disable and override != null)) return error.Usage;
+    const check = if (literal) null else object.Kind.parse(kind) orelse ctx.die("invalid object type \"{s}\"", .{kind});
+    var failure: repo_mod.OpenFailure = .{};
+    var r: ?repo_mod.Repo = if (write) ctx.openRepo() else repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch null;
+    const algo: object.Algo = if (r) |repo| repo.algo else .sha1;
+    const dest = if (write) &r.? else null;
+    var s: ?State = if (r != null and !disable and check == .blob) try state(ctx, &r.?) else null;
+    if (paths) {
+        var lines = std.mem.splitScalar(u8, ctx.readStdin(), '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0 and lines.peek() == null) break;
+            try files.append(ctx.gpa, ci.unquote(ctx.gpa, line) catch ctx.die("line is badly quoted", .{}));
+        }
+    }
+    for (0..files.items.len + @as(usize, @intFromBool(stdin))) |n| {
+        const file: ?Str = if (stdin and n == 0) null else files.items[n - @intFromBool(stdin)];
+        var data: Str = if (file) |f| std.Io.Dir.cwd().readFileAlloc(ctx.io, f, ctx.gpa, .unlimited) catch |e| switch (e) {
+            error.FileNotFound => ctx.die("could not open '{s}' for reading: No such file or directory", .{f}),
+            else => ctx.die("could not open '{s}' for reading: {t}", .{ f, e }),
+        } else ctx.readStdin();
+        if (s) |*work| {
+            if (override orelse file) |name| {
+                const abs = try std.fs.path.resolve(ctx.gpa, &.{ work.root, work.prefix, name });
+                const inside = starts(abs, work.root) and abs.len > work.root.len and abs[work.root.len] == '/';
+                const path = if (inside) abs[work.root.len + 1 ..] else std.fs.path.basename(abs);
+                data = try convert.clean(work, path, 0o100644, data, if (write) .write else .inspect);
+            }
+        }
+        main.hashOne(ctx, dest, algo, kind, check, data);
     }
 }

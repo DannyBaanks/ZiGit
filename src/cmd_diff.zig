@@ -356,7 +356,7 @@ const State = struct {
             else => s.ctx.openRepo(),
         };
         defer if (found) |*r| r.deinit();
-        const cfg = if (found) |*r| try refs.readConfig(r) else Config{};
+        const cfg = if (found) |*r| try @import("cmd_config.zig").read(s.ctx, r) else Config{};
         if (found) |*r| s.out.repo = r;
         s.defaults(cfg);
         try s.parse(args);
@@ -530,7 +530,8 @@ const State = struct {
                 continue;
             }
             const mode = st.?.mode;
-            const contents = try s.work.content(e.path, mode);
+            const raw = try s.work.content(e.path, mode);
+            const contents = try @import("convert.zig").clean(&s.work, e.path, mode, raw, if (std.meta.eql(st.?, e.stat)) .inspect else .diff);
             var current = File.disk(e.path, mode, r.algo, contents);
             // Plumbing exposes stale stat entries. Porcelain checks their
             // contents before deciding whether to show a difference.
