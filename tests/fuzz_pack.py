@@ -30,7 +30,7 @@ def fixture(algo, i):
     ref = digest(b"blob 6\0" + base)
     literal = b"\x36" + zlib.compress(base)
     delta = b"\x06\x07\x90\x06\x01Z"
-    mode = i % 10
+    mode = i % 11
     if mode == 1:
         delta = mutate(delta)
     if mode == 2:
@@ -48,6 +48,11 @@ def fixture(algo, i):
         body = mutate(body)
     if mode == 7:
         body = literal + b"\x76" + bytes(len(ref)) + zlib.compress(delta)
+    if mode == 10:
+        # Two one-byte blobs whose delta programs require one another.
+        def depends_on(a, b):
+            return b"\x74" + digest(b"blob 1\0" + a) + zlib.compress(b"\x01\x01\x01" + b)
+        body = depends_on(b"A", b"B") + depends_on(b"B", b"A")
     data = b"PACK" + struct.pack(">II", rng.choice([2, 3]), 2) + body
     data += digest(data)
     if mode == 8:
