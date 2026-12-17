@@ -183,8 +183,13 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
     }
     if (check) return checkIgnore(&s, o);
     const paths = try a.alloc(Str, o.paths.items.len);
-    for (o.paths.items, paths) |arg, *p| p.* = mem.trimEnd(u8, try normalize(&s, arg), "/");
-    try add(&s, o, paths, stamp);
+    for (o.paths.items, paths) |arg, *p| {
+        const removing = eq(cmd, "rm");
+        const path = try normalize(&s, arg, removing);
+        p.* = mem.trimEnd(u8, path, "/");
+        if (removing and path.len != p.len and !try wt.trackedBelow(&s, p.*)) p.* = path;
+    }
+    if (eq(cmd, "rm")) try remove(&s, o, paths, stamp) else try add(&s, o, paths, stamp);
     if (s.dirty and !o.dry) {
         if (s.idx.version == 0) s.idx.version = try s.initialVersion();
         const bytes = try s.idx.encode(a, repo.algo);
@@ -198,7 +203,7 @@ fn bare(ctx: *Ctx) error{Reported} {
     return error.Reported;
 }
 
-fn normalize(s: *State, arg: Str) !Str {
+fn normalize(s: *State, arg: Str, removing: bool) !Str {
     if (arg.len == 0) return s.fatal("empty string is not a valid pathspec. please use . instead if you meant to match all paths", .{});
     const top = starts(arg, ":/") or starts(arg, ":(top)");
     const raw = if (starts(arg, ":/")) arg[2..] else if (starts(arg, ":(top)")) arg[6..] else if (starts(arg, ":")) arg[1..] else arg;
@@ -208,6 +213,7 @@ fn normalize(s: *State, arg: Str) !Str {
     if (!eq(resolved, s.root) and (!starts(resolved, s.root) or resolved[s.root.len] != '/'))
         return s.fatal("{s}: '{s}' is outside repository at '{s}'", .{ arg, arg, s.root });
     const path = try temp.normalize(raw);
+    if (removing) return path;
     for (path, 0..) |c, i| {
         if (c != '/') continue;
         const parent = path[0..i];
@@ -239,7 +245,7 @@ fn checkIgnore(s: *State, o: Options) !u8 {
             try s.ctx.out.flush();
         }
     } else {
-        for (args) |arg| _ = try normalize(s, arg);
+        for (args) |arg| _ = try normalize(s, arg, false);
         for (args) |arg| found = try checkOne(s, o, &m, arg) or found;
     }
     return @intFromBool(!found);
@@ -252,7 +258,7 @@ fn checkOne(s: *State, o: Options, m: *ignore.Matcher, arg: Str) !bool {
         const end = mem.indexOfAny(u8, arg[2..], ":,)") orelse arg.len - 2;
         return s.fatal("{s}: pathspec magic not supported by this command: '{s}'", .{ arg, arg[2..][0..end] });
     }
-    const normalized = try normalize(s, arg);
+    const normalized = try normalize(s, arg, false);
     const path = mem.trimEnd(u8, normalized, "/");
     var rule: ?ignore.Rule = null;
     if (path.len != 0 and s.idx.find(path) == null and !try wt.trackedBelow(s, path)) {
@@ -368,7 +374,7 @@ fn stage(s: *State, o: Options, path: Str, st: index.Stat, old: ?index.Entry, st
             @as(i96, st.mtime) * std.time.ns_per_s + st.mtime_ns < stamp and e.flags & index.intent == 0) return;
     }
     const data: Str = if (intent) "" else s.content(path, st.mode) catch |e| {
-        try s.ctx.err.print("error: open(\"{s}\"): {s}\n", .{ path, if (e == error.AccessDenied) "Permission denied" else @errorName(e) });
+        try s.ctx.err.print("error: open(\"{s}\"): {s}\n", .{ path, if (e == error.AccessDenied) "Permission denied" else if (e == error.IsDir) "Is a directory" else @errorName(e) });
         return addFailure(s, o, path);
     };
     const oid = if (o.dry) object.hash(s.repo.algo, .blob, data) else s.repo.writeObject(.blob, data) catch return addFailure(s, o, path);
@@ -381,4 +387,78 @@ fn addFailure(s: *State, o: Options, path: Str) !void {
     try s.ctx.err.print("error: unable to index file '{s}'\n", .{path});
     if (!o.ignore_errors) return s.fatal("adding files failed", .{});
     s.code = 1;
+}
+
+fn remove(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
+    if (paths.len == 0) return s.fatal("No pathspec was given. Which files should I remove?", .{});
+    for (paths, o.paths.items) |path, arg| {
+        if (try wt.trackedBelow(s, path)) {
+            if (!o.recursive) return s.fatal("not removing '{s}' recursively without -r", .{arg});
+        } else if (!o.ignore_unmatch and (s.idx.find(path) == null or mem.endsWith(u8, arg, "/"))) return unmatched(s, arg);
+    }
+    var head = if (o.force) null else try wt.Head.read(s);
+    var files: wt.Names = .empty;
+    var problems = [_]wt.Names{ .empty, .empty, .empty };
+    const a = s.ctx.gpa;
+    for (s.idx.entries.items) |*e| {
+        if (!wt.selected(paths, e.path)) continue;
+        if (e.flags & index.skip != 0 or e.stat.mode == 0o160000) return s.fatal("unsupported sparse or submodule entry '{s}'", .{e.path});
+        if (files.items.len != 0 and eq(files.items[files.items.len - 1], e.path)) continue;
+        try files.append(a, e.path);
+        if (o.force or e.stage != 0) continue;
+        const local = if (try wt.stat(s, e)) |st| try wt.modified(s, e.*, st, stamp) else blk: {
+            // A replaced parent can hide a tracked file. Only probe for
+            // existence here, never read or unlink through the link.
+            const actual = Dir.cwd().statFile(s.ctx.io, try s.workPath(e.path), .{ .follow_symlinks = false }) catch |err| switch (err) {
+                error.FileNotFound, error.NotDir => continue,
+                else => return err,
+            };
+            if (actual.kind == .directory) continue;
+            break :blk true;
+        };
+        const staged = if (head.?.tree.find(e.path)) |old| !wt.same(old.*, e.*) else true;
+        if (local and staged) {
+            if (!o.cached or e.flags & index.intent == 0) try problems[0].append(a, e.path);
+        } else if (!o.cached and (staged or local)) try problems[if (staged) @as(usize, 1) else 2].append(a, e.path);
+    }
+    const reasons = [_]Str{ "staged content different from both the\nfile and the HEAD", "changes staged in the index", "local modifications" };
+    for (problems, 0..) |list, i| {
+        if (list.items.len == 0) continue;
+        const err = s.ctx.err;
+        try err.print("error: the following {s} {s}:\n", .{ if (list.items.len == 1) "file has" else "files have", reasons[i] });
+        for (list.items) |path| try err.print("    {s}\n", .{path});
+        if (ci.enabled(s.cfg.get("advice", "rmhints"), true)) try err.writeAll(if (i == 0) "(use -f to force removal)\n" else "(use --cached to keep the file, or -f to force removal)\n");
+        s.code = 1;
+    }
+    if (s.code != 0 or files.items.len == 0) return;
+    var root = try Dir.cwd().openDir(s.ctx.io, s.root, .{});
+    defer root.close(s.ctx.io);
+    for (files.items) |path| {
+        if (!o.quiet) try s.ctx.out.print("rm '{s}'\n", .{path});
+        if (o.dry) continue;
+        if (!o.cached) unlink(s, root, path, 0) catch |e| return s.fatal("git rm: '{s}': {s}", .{ path, if (e == error.AccessDenied) "Permission denied" else if (e == error.IsDir) "Is a directory" else @errorName(e) });
+        s.dirty = s.idx.remove(path) or s.dirty;
+    }
+}
+
+// Walk relative to open directory descriptors. A replaced parent symlink
+// must never redirect removal to a target outside the worktree.
+fn unlink(s: *State, dir: Dir, path: Str, depth: usize) anyerror!void {
+    if (depth > 1024) return error.TooDeep;
+    const io = s.ctx.io;
+    if (mem.indexOfScalar(u8, path, '/')) |slash| {
+        const name = path[0..slash];
+        var sub = dir.openDir(io, name, .{ .follow_symlinks = false }) catch |e| switch (e) {
+            error.FileNotFound, error.NotDir, error.SymLinkLoop => return,
+            else => return e,
+        };
+        defer sub.close(io);
+        try unlink(s, sub, path[slash + 1 ..], depth + 1);
+        dir.deleteDir(io, name) catch {};
+    } else {
+        dir.deleteFile(io, path) catch |e| switch (e) {
+            error.FileNotFound => return,
+            else => return e,
+        };
+    }
 }
