@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fault injection for objects, config, the index and refs. In the object tests, every command that writes an object runs under strace
-# with one system call made to fail, in a fresh repository.
+# Fault injection for objects, config, the index and refs. The object tests
+# run each command in a fresh repository with a simulated syscall failure.
 #
 # Properties checked for each (command, fault):
 #   - the exit code is the expected one (a failed link falls back to rename, like git);
@@ -15,6 +15,9 @@
 set -u
 
 ZIGIT=$(realpath "$1")
+# The F2 injector denies all calls of a given type. When using seccomp,
+# use the bundled notification helper for per-occurrence faults in refs.
+REF_INJECTOR=$(realpath "$(dirname "$0")/refsfaults_inject.py")
 # Optional injector for environments without ptrace. Receives SPEC PROGRAM ARGS...
 inject() {
 	local spec=$1
@@ -182,7 +185,7 @@ trace_ref() {
 	shift
 	: >"$REF_TRACE"
 	if [[ -n ${ZIGIT_FAULT_INJECTOR:-} ]]; then
-		"$ZIGIT_FAULT_INJECTOR" "$spec" "$@"
+		"$REF_INJECTOR" "$spec" "$@"
 	elif [[ $spec == *:when=0 ]]; then
 		strace -f -qq -o "$REF_TRACE" -e "trace=$ref_calls" "$@"
 	else
@@ -240,8 +243,8 @@ ref_faults() {
 			cp -a "$before" "$dir" && cd "$dir" || exit 2
 			trace_ref "$spec" "$exe" "${args[@]}" <"$base/input" 2>err
 			rc=$?
-			if ! grep -q '(INJECTED)' "$REF_TRACE"; then
-				echo "missing injection: $impl/$case_name" >&2
+			if [[ $(grep -c '(INJECTED)' "$REF_TRACE") != 1 ]]; then
+				echo "expected one injection for $impl/$case_name" >&2
 				exit 2
 			fi
 			if [[ $impl == git ]]; then
@@ -254,6 +257,7 @@ ref_faults() {
 				fi
 				[[ ${oracle[$key]:-$rc} == "$rc" ]] || exit 2
 				oracle[$key]=$rc
+				((git_injections+=1))
 				continue
 			fi
 			problems=()
@@ -287,6 +291,8 @@ ref_faults() {
 }
 
 declare -A oracle sym_result
+refs_start=$((pass + fail))
+git_injections=0
 for scenario in loose existing missing-log new packed packed-branch packed-head symbolic batch head branch; do
 	base=$ROOT/refs-$scenario
 	before=$base/before
@@ -345,12 +351,17 @@ for scenario in loose existing missing-log new packed packed-branch packed-head 
 		name=HEAD
 		[[ $scenario == branch ]] && name=refs/heads/main
 		args=(update-ref -m advance "$name" "$second")
-		if [[ $scenario == head ]]; then git_writes+=(headlog log); else git_writes+=(log headlog); fi
+		if [[ $scenario == head ]]; then
+			git_writes+=(headlog log)
+		else
+			git_writes+=(log headlog)
+		fi
 		zig_writes+=(log log headlog headlog) ;;
 	esac
 	ref_faults git "$(command -v git)" "${git_writes[@]}"
 	ref_faults zigit "$ZIGIT" "${zig_writes[@]}"
 done
 
+echo "refs: $((pass + fail - refs_start)) ZiGit injections, $git_injections Git injections"
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
