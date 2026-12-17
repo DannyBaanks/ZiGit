@@ -25,6 +25,8 @@ pub const Batch = struct {
     files: std.ArrayList(Change) = .empty,
     dirs: std.ArrayList(Str) = .empty,
     done: bool = false,
+    force_log: bool = false,
+    reset_log: ?@import("object.zig").Oid = null,
 
     pub fn begin(s: *State) !Batch {
         const c = s.ctx;
@@ -121,15 +123,20 @@ pub const Batch = struct {
     pub fn finish(b: *Batch, msg: Str, updates: []const refs.Update) !void {
         const s = b.s;
         const c = s.ctx;
-        var tx = if (updates.len > 0) try @import("cmd_refs.zig").transaction(c, s.repo, msg, false) else null;
+        var tx = if (updates.len > 0 or b.reset_log != null) try @import("cmd_refs.zig").transaction(c, s.repo, msg, b.force_log) else null;
         defer if (tx) |*t| t.deinit();
-        if (tx) |*t| try t.prepare(updates);
+        if (tx) |*t| {
+            try t.prepare(updates);
+            if (b.reset_log) |head| try t.stageResetLog(head);
+        }
         for (b.files.items) |*f| try b.publish(f);
         try b.lock.file.writeStreamingAll(c.io, try s.idx.encode(c.gpa, s.repo.algo));
         try b.files.append(c.gpa, b.change(b.lock.dest));
         try b.publish(&b.files.items[b.files.items.len - 1]);
         b.lock.committed = true;
-        if (tx) |*t| try t.commit();
+        if (tx) |*t| {
+            if (b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
+        }
         b.done = true;
     }
 };

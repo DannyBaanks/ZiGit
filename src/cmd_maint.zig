@@ -9,7 +9,7 @@ const Ctx = @import("main.zig").Ctx;
 const refs = @import("refs.zig");
 const write = @import("pack_write.zig");
 const index = @import("index.zig");
-const Command = enum { fsck, reflog, prune, @"prune-packed", repack, gc, @"pack-refs" };
+const Command = enum { stash, fsck, reflog, prune, @"prune-packed", repack, gc, @"pack-refs" };
 pub fn handles(cmd: Str) bool {
     return std.meta.stringToEnum(Command, cmd) != null;
 }
@@ -103,6 +103,7 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool) !vo
 }
 fn execute(g: *Graph, cmd: Command, args: Args) !void {
     const cfg = try refs.readConfig(g.r);
+    if (cmd == .stash) return @import("stash.zig").run(g, args);
     if (cmd == .fsck) return @import("fsck.zig").run(g, args);
     if (cmd == .reflog) return @import("maint_log.zig").run(g, args);
     var server = true;

@@ -866,6 +866,12 @@ pub const Transaction = struct {
         complete = true;
     }
 
+    pub fn stageResetLog(tx: *Transaction, head: Oid) !void {
+        tx.msg = "reset: moving to HEAD";
+        tx.force_log = false;
+        try tx.log("HEAD", head, head);
+    }
+
     pub fn stageFetchHead(tx: *Transaction, data: Str) !void {
         const l = try tx.lock("FETCH_HEAD", null);
         try l.write(tx.store.repo.io, data);

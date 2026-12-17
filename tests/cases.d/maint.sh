@@ -73,3 +73,49 @@ t maint.missing exact '
  id=$(git rev-parse HEAD:f) && mv .git/objects/${id:0:2}/${id:2} out &&
  $G fsck --name-objects
 '
+t maint.stash-push exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo stage >f && git add f && echo work >f && echo extra >u &&
+ $G stash push -u -m changes && $G stash list && $G stash show --stat &&
+ $G stash show -p && git rev-parse stash stash^2 stash^3 &&
+ git stash pop --index -q && git status --short && cat f u && git show :f
+'
+t maint.stash-keep exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo staged >f && git add f && echo work >f &&
+ $G stash push --keep-index && cat f && git show :f && git stash list && git rev-parse stash
+'
+t maint.stash-path exact '
+ git init -q && echo base >f && echo old >g && git add . && git commit -qm base &&
+ echo a >f && echo b >g && $G stash push -m selected -- f &&
+ cat f g && git stash show -p && git rev-parse stash
+'
+t maint.stash-store exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo update >f && id=$($G stash create save) && echo "$id" &&
+ $G stash store -m first "$id" && echo more >f && git stash push -qm second &&
+ $G stash list && $G stash drop && cat .git/logs/refs/stash && $G stash clear && git stash list
+'
+t maint.stash-pop exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo stage >f && git add f && echo work >f && echo extra >u &&
+ git stash push -u -qm changes && $G stash pop --index &&
+ git status --short && cat f u && git show :f && git stash list
+'
+t maint.stash-apply exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo saved >f && git stash push -q && $G stash apply &&
+ git status --short && cat f && git stash list
+'
+t maint.stash-conflict exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo saved >f && git stash push -q && echo conflict >f && git commit -qam other &&
+ $G stash pop -q
+ result=$?
+ cat f; git ls-files -u; git stash list; exit "$result"
+'
+t maint.stash-branch exact '
+ git init -q && echo base >f && git add f && git commit -qm base &&
+ echo saved >f && git stash push -q && $G stash branch topic &&
+ git branch --show-current && cat f && git stash list
+'
