@@ -143,8 +143,8 @@ const Command = struct {
                 try c.revision(&set, v);
             } else if (hist.Set.selector(v) or eq(v, "--not")) {
                 if (!eq(v, "--not")) explicit = true;
-                if (eq(v, "--all") and eq(c.head.name, "HEAD") and c.head.value.oid != null) try c.revision(&set, "HEAD");
                 try c.revision(&set, v);
+                if (eq(v, "--all") and eq(c.head.name, "HEAD") and c.head.value.oid != null) try c.revision(&set, "HEAD");
             } else if (!c.list and try c.diff.option(ctx.gpa, v)) {
                 continue;
             } else if (try c.filter.option(ctx.gpa, v)) {
