@@ -47,11 +47,13 @@ fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
         else => return e,
     };
     if (bytes) |data| s.idx = try index.Index.decode(a, s.repo.algo, data, ctx.err);
-    if (eq(cmd, "checkout-index")) try checkoutIndex(s, args) else try readTree(s, args, bytes == null);
+    var action: ?Action = null;
+    if (eq(cmd, "checkout-index")) try checkoutIndex(s, args) else if (eq(cmd, "read-tree")) try readTree(s, args, bytes == null) else action = try porcelain(s, cmd, args);
     if (s.dirty) {
         if (s.idx.version == 0) s.idx.version = try s.initialVersion();
         try lock.?.commit(ctx.io, try s.idx.encode(a, s.repo.algo));
     }
+    if (action) |pending| try pending.finish(s);
 }
 
 fn checkoutIndex(s: *State, args: Args) !void {
@@ -334,3 +336,258 @@ fn merge(s: *State, base: ?Index, target: Index, opt: Merge) !void {
     }
     try plan.apply(s, true);
 }
+
+const Options = struct {
+    stage: bool = false,
+    work: bool = false,
+    quiet: bool = false,
+    force: bool = false,
+    detach: bool = false,
+    source: ?Str = null,
+    create: ?Str = null,
+    replace: bool = false,
+    reset: enum { soft, mixed, hard } = .mixed,
+    paths: Paths = .empty,
+    sep: ?usize = null,
+};
+fn parse(s: *State, cmd: Str, args: Args) !Options {
+    var o = Options{};
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (o.sep != null or !starts(arg, "-") or eq(arg, "-")) {
+            try o.paths.append(s.ctx.gpa, arg);
+            continue;
+        }
+        if (eq(arg, "--")) {
+            o.sep = o.paths.items.len;
+            continue;
+        }
+        if (eq(arg, "--quiet") or eq(arg, "-q")) {
+            o.quiet = true;
+            continue;
+        }
+        if (eq(cmd, "restore")) {
+            if (eq(arg, "--staged") or eq(arg, "-S")) o.stage = true else if (eq(arg, "--worktree") or eq(arg, "-W")) o.work = true else if (eq(arg, "-SW") or eq(arg, "-WS")) {
+                o.work = true;
+                o.stage = true;
+            } else if (starts(arg, "--source=")) o.source = arg[9..] else if (eq(arg, "--source") or eq(arg, "-s")) {
+                i += 1;
+                if (i >= args.len) return s.usage(cmd);
+                o.source = args[i];
+            } else return s.usage(cmd);
+        } else if (eq(cmd, "reset")) {
+            if (eq(arg, "--soft")) o.reset = .soft else if (eq(arg, "--hard")) o.reset = .hard else if (eq(arg, "--mixed")) o.reset = .mixed else return s.usage(cmd);
+        } else if (eq(arg, "--detach") or eq(arg, "-d")) o.detach = true else if (eq(arg, "--force") or eq(arg, "-f") or eq(arg, "--discard-changes")) o.force = true else if (eq(arg, "-b") or eq(arg, "-B") or eq(arg, "-c") or eq(arg, "-C") or eq(arg, "--create") or eq(arg, "--force-create")) {
+            o.replace = eq(arg, "-B") or eq(arg, "-C") or eq(arg, "--force-create");
+            i += 1;
+            if (i >= args.len) return s.usage(cmd);
+            o.create = args[i];
+        } else return s.usage(cmd);
+    }
+    return o;
+}
+
+fn porcelain(s: *State, cmd: Str, args: Args) !?Action {
+    var o = try parse(s, cmd, args);
+    const restore = eq(cmd, "restore");
+    const reset = eq(cmd, "reset");
+    const checkout = eq(cmd, "checkout");
+    var paths = o.paths.items;
+    if (!restore) {
+        const count = o.sep orelse if (paths.len > 0 and (reset or checkout) and o.create == null and !o.detach and !eq(paths[0], "-") and (refs.resolve(s.repo, paths[0], null) catch null) == null) @as(usize, 0) else @min(paths.len, 1);
+        if (count > 1) return s.usage(cmd);
+        if (count == 1) {
+            o.source = paths[0];
+            paths = paths[1..];
+        }
+    }
+    if (reset and paths.len == 0) return resetHead(s, o);
+    if (restore and paths.len == 0) return s.fatal("you must specify path(s) to restore", .{});
+    if (paths.len == 0) return switchHead(s, o, checkout);
+    if (eq(cmd, "switch") or o.create != null or o.detach) return s.usage(cmd);
+    if (reset and o.reset != .mixed) return s.fatal("Cannot do {s} reset with paths.", .{@tagName(o.reset)});
+    if (checkout) {
+        o.stage = o.source != null;
+        o.work = true;
+    }
+    if (reset) o.stage = true;
+    if (!o.stage) o.work = true;
+    if (o.stage and o.source == null) o.source = "HEAD";
+    try restorePaths(s, o, paths, checkout, reset);
+    return null;
+}
+
+fn matches(path: Str, spec: Str) bool {
+    return spec.len == 0 or eq(path, spec) or (starts(path, spec) and path.len > spec.len and path[spec.len] == '/');
+}
+fn restorePaths(s: *State, o: Options, paths: []const Str, overlay: bool, reset: bool) !void {
+    const a = s.ctx.gpa;
+    const source = if (o.source) |rev| try tree(s, rev) else s.idx;
+    const specs = try a.alloc(Str, paths.len);
+    const found = try a.alloc(bool, paths.len);
+    @memset(found, false);
+    for (paths, 0..) |p, i| specs[i] = std.mem.trimEnd(u8, try s.normalize(p), "/");
+    var plan = Plan{ .result = .{ .version = s.idx.version } };
+    for (try unionPaths(s, &.{ source, s.idx })) |path| {
+        const n = source.find(path);
+        var selected = false;
+        if (!overlay or n != null) for (specs, 0..) |spec, k| {
+            if (matches(path, spec)) {
+                selected = true;
+                found[k] = true;
+            }
+        };
+        if (selected) {
+            if (n != null and n.?.stage != 0) {
+                try s.ctx.err.print("error: path '{s}' is unmerged\n", .{path});
+                return error.Refused;
+            }
+            try plan.set(s, path, n, o.work);
+        } else if (s.idx.find(path)) |e| {
+            var i = s.idx.lower(path);
+            while (i < s.idx.entries.items.len and eq(s.idx.entries.items[i].path, e.path)) : (i += 1) try plan.result.put(a, s.idx.entries.items[i]);
+        }
+    }
+    if (!reset) for (found, paths) |ok, p| {
+        if (!ok) {
+            try s.ctx.err.print("error: pathspec '{s}' did not match any file(s) known to git\n", .{p});
+            s.code = 1;
+        }
+    };
+    if (s.code != 0) return;
+    try plan.apply(s, o.stage);
+    if (reset) try reportChanges(s, s.idx, true, o.quiet);
+}
+
+fn reportChanges(s: *State, base: Index, mixed: bool, quiet: bool) !void {
+    var header = mixed;
+    for (try unionPaths(s, &.{ base, s.idx })) |p| {
+        const old = base.find(p);
+        const i = s.idx.find(p);
+        if (i == null) {
+            if (!quiet) try s.ctx.out.print("D\t{s}\n", .{p});
+            continue;
+        }
+        const st = try s.stat(p, i);
+        const changed = try s.changed(i.?.*, st);
+        if (!changed) i.?.stat = st.?;
+        if (quiet or (!changed and same(old, i))) continue;
+        if (header) {
+            try s.ctx.out.writeAll("Unstaged changes after reset:\n");
+            header = false;
+        }
+        const status: u8 = if (st == null) 'D' else if (old == null) 'A' else 'M';
+        try s.ctx.out.print("{c}\t{s}\n", .{ status, p });
+    }
+}
+
+fn resetHead(s: *State, o: Options) !?Action {
+    const name = o.source orelse "HEAD";
+    const before = branch.commit(s, "HEAD") catch null;
+    const id = branch.commit(s, name) catch {
+        if (before == null and eq(name, "HEAD")) {
+            if (o.reset != .soft) try merge(s, null, .{}, .{ .reset = true, .work = o.reset == .hard });
+            return null;
+        }
+        return s.fatal("Failed to resolve '{s}' as a valid revision.", .{name});
+    };
+    if (o.reset != .soft) {
+        try merge(s, null, try tree(s, name), .{ .reset = true, .work = o.reset == .hard });
+        if (o.reset == .mixed) try reportChanges(s, s.idx, true, o.quiet);
+    } else for (s.idx.entries.items) |e| if (e.stage != 0) return s.fatal("Cannot do a soft reset in the middle of a merge.", .{});
+    return .{ .opt = o, .id = id, .before = before, .name = name, .reset = true };
+}
+
+const Action = struct {
+    opt: Options,
+    id: Oid,
+    before: ?Oid,
+    name: Str,
+    reset: bool = false,
+    cur: ?Str = null,
+    dest: ?Str = null,
+    previous: ?Oid = null,
+    advice: bool = false,
+
+    fn finish(x: Action, s: *State) !void {
+        const o = x.opt;
+        const id = x.id;
+        if (x.reset) {
+            if (x.before) |orig| try branch.update(s, "updating ORIG_HEAD", &.{.{ .name = "ORIG_HEAD", .new = orig }});
+            try branch.update(s, branch.fmt(s, "reset: moving to {s}", .{x.name}), &.{.{ .name = "HEAD", .old = x.before, .new = id }});
+            if (!o.quiet and o.reset == .hard) try s.ctx.out.print("HEAD is now at {s}\n", .{try branch.summary(s, id)});
+            return;
+        }
+        if (o.create) |new| try branch.create(s, new, x.previous, x.name, id);
+        var hex: [64]u8 = undefined;
+        const from = x.cur orelse (x.before orelse return error.NoHead).hex(&hex);
+        const msg = branch.fmt(s, "checkout: moving from {s} to {s}", .{ from, x.dest orelse x.name });
+        const change: refs.Update = if (x.dest) |dest| .{ .name = "HEAD", .target = branch.full(s, dest) } else .{ .name = "HEAD", .new = id, .no_deref = true };
+        try branch.update(s, msg, &.{change});
+        if (o.quiet) return;
+        const w = s.ctx.err;
+        if (x.cur == null and x.before != null and !x.before.?.eql(id)) try w.print("Previous HEAD position was {s}\n", .{try branch.summary(s, x.before.?)});
+        if (x.dest) |dest| {
+            const active = eq(x.cur orelse "", dest);
+            const label: Str = if (o.create != null) (if (x.previous == null) "Switched to a new branch" else if (active) "Reset branch" else "Switched to and reset branch") else if (active) "Already on" else "Switched to branch";
+            try w.print("{s} '{s}'\n", .{ label, dest });
+        } else {
+            if (x.advice) try w.print(advice, .{x.name});
+            try w.print("HEAD is now at {s}\n", .{try branch.summary(s, id)});
+        }
+    }
+};
+
+fn switchHead(s: *State, o: Options, checkout: bool) !?Action {
+    if (!checkout and o.source == null and o.create == null and !o.detach) return s.fatal("missing branch or commit argument", .{});
+    const cur = try branch.current(s);
+    const before = branch.commit(s, "HEAD") catch null;
+    const raw = o.source orelse "HEAD";
+    const name = if (eq(raw, "-")) try refs.previousBranch(s.repo, "@{-1}") else raw;
+    const previous = if (o.create) |new| try branch.check(s, new, o.replace, true) else null;
+    if (before == null and eq(name, "HEAD") and o.create != null) {
+        try branch.update(s, "", &.{.{ .name = "HEAD", .target = branch.full(s, o.create.?) }});
+        if (!o.quiet) try s.ctx.err.print("Switched to a new branch '{s}'\n", .{o.create.?});
+        return null;
+    }
+    const id = branch.commit(s, name) catch {
+        if (o.create) |new| return s.fatal("'{s}' is not a commit and a branch '{s}' cannot be created from it", .{ name, new });
+        return s.fatal("invalid reference: {s}", .{name});
+    };
+    var dest = o.create;
+    if (dest == null and !o.detach) {
+        var store = refs.Store{ .repo = s.repo };
+        if (refs.valid(branch.full(s, name), false, false) and (try store.follow(branch.full(s, name))).value.oid != null) dest = name else if (!checkout) {
+            try s.ctx.err.print("fatal: a branch is expected, got commit '{s}'\n", .{name});
+            if (refs.boolean(s.cfg.get("advice", "suggestdetachinghead"), true)) try s.ctx.err.writeAll("hint: If you want to detach HEAD at the commit, try again with the --detach option.\n");
+            return error.Reported;
+        }
+    }
+    const target = try tree(s, name);
+    const base = if (before != null) try tree(s, "HEAD") else Index{};
+    try merge(s, base, target, .{ .work = true, .reset = o.force, .porcelain = true });
+    try reportChanges(s, target, false, o.quiet);
+    if (o.create == null and !o.detach and eq(name, "HEAD")) return null;
+    return .{ .opt = o, .id = id, .before = before, .name = name, .cur = cur, .dest = dest, .previous = previous, .advice = cur != null and !o.detach and refs.boolean(s.cfg.get("advice", "detachedhead"), true) };
+}
+const advice =
+    \\Note: switching to '{s}'.
+    \\
+    \\You are in 'detached HEAD' state. You can look around, make experimental
+    \\changes and commit them, and you can discard any commits you make in this
+    \\state without impacting any branches by switching back to a branch.
+    \\
+    \\If you want to create a new branch to retain commits you create, you may
+    \\do so (now or later) by using -c with the switch command. Example:
+    \\
+    \\  git switch -c <new-branch-name>
+    \\
+    \\Or undo this operation with:
+    \\
+    \\  git switch -
+    \\
+    \\Turn off this advice by setting config variable advice.detachedHead to false
+    \\
+    \\
+;
