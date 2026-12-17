@@ -21,6 +21,11 @@ pub const Endpoint = struct {
         const prefix = std.mem.sliceTo(url, '/');
         const colon = std.mem.indexOfScalar(u8, prefix, ':') orelse return .{ .path = url };
         const uri = starts(url[colon..], "://");
+        if (!uri and std.mem.indexOfScalar(u8, url, '/') == null) {
+            if (std.Io.Dir.cwd().statFile(c.io, url, .{})) |st| {
+                if (st.kind == .directory) return .{ .path = fmt(c, "./{s}", .{url}) };
+            } else |_| {}
+        }
         const scheme = if (uri) url[0..colon] else "ssh";
         if (eq(scheme, "file")) return .{ .path = url };
         if (eq(scheme, "http") or eq(scheme, "https")) {
@@ -38,7 +43,7 @@ pub const Endpoint = struct {
         var port: ?Str = null;
         const bracket = std.mem.indexOfScalar(u8, host, ']');
         if (uri) if (std.mem.lastIndexOfScalar(u8, host, ':')) |idx| {
-            if (bracket == null or idx > bracket.?) {
+            if (if (bracket) |b| idx > b else std.mem.indexOfScalar(u8, host, ':') == idx) {
                 if (idx + 1 < host.len) {
                     port = host[idx + 1 ..];
                     _ = try std.fmt.parseInt(u16, port.?, 10);
@@ -49,6 +54,12 @@ pub const Endpoint = struct {
         if (std.mem.indexOfScalar(u8, host, '[')) |i| {
             if (!std.mem.endsWith(u8, host, "]")) return error.BadHost;
             host = fmt(c, "{s}{s}", .{ host[0..i], host[i + 1 .. host.len - 1] });
+        }
+        if (!uri and bracket != null and std.mem.countScalar(u8, host, ':') == 1) {
+            const i = std.mem.indexOfScalar(u8, host, ':').?;
+            port = host[i + 1 ..];
+            _ = try std.fmt.parseInt(u16, port.?, 10);
+            host = host[0..i];
         }
         if (host.len == 0 or host[0] == '-' or std.mem.indexOfAny(u8, host, "\r\n") != null) return error.BadHost;
         if (path.len == 0 or path[0] == '-') return error.BadPath;

@@ -19,6 +19,10 @@ pub const Session = struct {
     response: std.Io.Reader = undefined,
     request: std.Io.Writer.Allocating,
     redirect: bool,
+    cfg: *const Config,
+    cred: @import("net_credential.zig").Credential,
+    authorization: ?Str = null,
+    approved: bool = false,
 
     pub fn open(c: *Ctx, cfg: *const Config, url: Str, service: Str, proto: Str) !*Session {
         const a = c.gpa;
@@ -27,6 +31,8 @@ pub const Session = struct {
         const follow = cfg.get("http", "followRedirects") orelse "initial";
         self.* = .{
             .c = c,
+            .cfg = cfg,
+            .cred = try @import("net_credential.zig").Credential.url(c, url, false),
             .client = .{ .allocator = std.heap.smp_allocator, .io = c.io },
             .base = std.mem.trimEnd(u8, url, "/"),
             .service = service,
@@ -64,12 +70,14 @@ pub const Session = struct {
         const suffix = if (get) fmt(c, "/info/refs?service={s}", .{self.service}) else fmt(c, "/{s}", .{self.service});
         const expected = fmt(c, "application/x-{s}-{s}", .{ self.service, if (get) @as(Str, "advertisement") else "result" });
         for (0..6) |_| {
-            const uri = try std.Uri.parse(fmt(c, "{s}{s}", .{ self.base, suffix }));
+            var uri = try std.Uri.parse(fmt(c, "{s}{s}", .{ self.base, suffix }));
+            uri.user = null;
+            uri.password = null;
             var req = try self.client.request(if (get) .GET else .POST, uri, .{
                 .keep_alive = false,
                 .redirect_behavior = .unhandled,
                 .extra_headers = self.headers.items,
-                .headers = .{ .content_type = if (get) .omit else .{ .override = fmt(c, "application/x-{s}-request", .{self.service}) }, .accept_encoding = .{ .override = "identity" } },
+                .headers = .{ .authorization = if (self.authorization) |auth| .{ .override = auth } else .omit, .content_type = if (get) .omit else .{ .override = fmt(c, "application/x-{s}-request", .{self.service}) }, .accept_encoding = .{ .override = "identity" } },
             });
             defer req.deinit();
             if (payload) |data| try req.sendBodyComplete(data) else try req.sendBodiless();
@@ -90,10 +98,27 @@ pub const Session = struct {
                     self.base = target[0 .. target.len - suffix.len];
                     continue;
                 },
-                .unauthorized => return error.AuthenticationRequired,
+                .unauthorized => {
+                    if (self.authorization != null) {
+                        try self.cred.action(c, self.cfg, "erase");
+                        return error.AuthenticationFailed;
+                    }
+                    var it = res.head.iterateHeaders();
+                    while (it.next()) |h| {
+                        if (std.ascii.eqlIgnoreCase(h.name, "WWW-Authenticate")) try self.cred.auth.append(c.gpa, try c.gpa.dupe(u8, h.value));
+                    }
+                    try self.cred.action(c, self.cfg, "get");
+                    const pair = fmt(c, "{s}:{s}", .{ self.cred.username.?, self.cred.password.? });
+                    self.authorization = fmt(c, "Basic {b64}", .{pair});
+                    continue;
+                },
                 else => return error.HttpFailure,
             }
             if (!eq(std.mem.sliceTo(res.head.content_type orelse "", ';'), expected)) return error.BadContentType;
+            if (self.authorization != null and !self.approved) {
+                try self.cred.action(c, self.cfg, "store");
+                self.approved = true;
+            }
             var transfer: [8192]u8 = undefined;
             const r = res.reader(&transfer);
             self.response = .fixed(try r.allocRemaining(c.gpa, .limited(128 * 1024 * 1024)));

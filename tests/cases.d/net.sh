@@ -73,7 +73,7 @@ t net.cgi-adv exact "$net_setup && $net_cgi"' &&
 REQUEST_METHOD=GET PATH_INFO=/source/info/refs QUERY_STRING=service=git-upload-pack $G http-backend >result &&
 head -c 206 result'
 if python3 "$HERE/net_loopback.py" port >/dev/null; then
-    for mode in git http redirect; do
+    for mode in git http redirect auth; do
         for v in 0 2; do
             for peers in 'git $G' '$G git' '$G $G'; do
                 t "net.$mode-$v-${peers// /-}" exact "$net_setup"' &&
@@ -84,3 +84,23 @@ if python3 "$HERE/net_loopback.py" port >/dev/null; then
 else
     echo "net: loopback sockets unavailable, skipping TCP interoperability checks"
 fi
+t net.credential-chain exact '
+printf "url=https://a.example.com/repo/sub\n" |
+$G -c credential.https://a.example.com.username=alice -c "credential.https://*.example.com.useHttpPath=true" -c "credential.helper=!f() { cat >/dev/null; echo password=example; }; f" credential fill'
+t net.credential-store exact '
+printf "protocol=https\nhost=example.com:80\nusername=u @\npassword=p:/+\npath=folder/x y\n" |
+$G credential-store --file=store store &&
+cat store && stat -c %a store &&
+printf "protocol=https\nhost=example.com:80\n" | $G credential-store --file store get &&
+printf "protocol=https\nhost=example.com:80\npassword=wrong\n" | $G credential-store --file store erase && cat store'
+t net.credential-roundtrip exact '
+printf "url=https://u:p@example.com/a\n" | $G -c "credential.helper=store --file=store" credential approve &&
+cat store && printf "url=https://example.com/b\n" | $G -c "credential.helper=store --file=store" credential fill &&
+printf "url=https://example.com\n" | $G -c "credential.helper=store --file=store" credential reject &&
+test ! -s store'
+t net.credential-missing exact 'printf "host=local\n" | $G credential fill'
+t net.credential-quit exact '
+printf "host=local\nprotocol=https\n" | $G -c "credential.helper=!f() { cat >/dev/null; echo quit=1; }; f" credential fill'
+t net.ssh-bracket-port exact "$net_ssh"' && GIT_SSH_VARIANT=ssh $G ls-remote "[host:42]:source" && cat log'
+t net.ssh-ipv6 exact "$net_ssh"' && GIT_SSH_VARIANT=ssh $G ls-remote "ssh://u@::1/source" && cat log'
+t net.ssh-dash exact "$net_ssh"' && GIT_SSH_VARIANT=simple $G ls-remote "ssh://fake:22/source"'

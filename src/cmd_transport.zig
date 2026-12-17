@@ -637,7 +637,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     const original = try std.process.currentPathAlloc(c.io, a);
     const ep = try net.Endpoint.parse(c, url);
     const local = eq(ep.scheme, "file");
-    const file = if (local) try localPath(c, url) else ep.path;
+    const file = if (local) try localPath(c, ep.path) else ep.path;
     const source = if (!local or starts(url, "file://")) url else try fs_path.resolve(a, &.{ original, file });
     const base = fs_path.basename(std.mem.trimEnd(u8, file, "/"));
     const stem = if (remote.bundle != null and std.mem.endsWith(u8, base, ".bundle")) base[0 .. base.len - 7] else if (std.mem.endsWith(u8, base, ".git")) base[0 .. base.len - 4] else base;
