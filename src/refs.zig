@@ -861,6 +861,11 @@ pub const Transaction = struct {
         complete = true;
     }
 
+    pub fn stageFetchHead(tx: *Transaction, data: Str) !void {
+        const l = try tx.lock("FETCH_HEAD", null);
+        try l.write(tx.store.repo.io, data);
+    }
+
     /// Keep every lock until the whole transport batch has succeeded.
     pub fn commitAtomic(tx: *Transaction) !void {
         const io = tx.store.repo.io;

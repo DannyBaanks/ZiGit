@@ -96,9 +96,13 @@ pub fn encode(repo: *const Repo, wants: []const Oid, haves: []const Oid, ofs: bo
     try g.walk(wants, false, &lines.writer);
     return pw.encode(repo, lines.written(), .{ .ofs = ofs });
 }
-pub fn install(c: *Ctx, r: *const Repo, data: Str, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str) !void {
+pub fn install(c: *Ctx, r: *const Repo, data: Str, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
     const a = c.gpa;
     const p = if (data.len != 0) try pack.decode(a, r.algo, data) else null;
+    return installDecoded(c, r, data, p, updates, extra, deny_ff, msg, fetch_head);
+}
+pub fn installDecoded(c: *Ctx, r: *const Repo, data: Str, p: ?pack.Pack, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
+    const a = c.gpa;
     var graph: Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
     try graph.walk(extra, false, null);
     const zero: Oid = .{ .algo = r.algo };
@@ -133,5 +137,6 @@ pub fn install(c: *Ctx, r: *const Repo, data: Str, updates: []const refs.Update,
         }
     }
     try tx.prepare(updates);
+    if (fetch_head) |bytes| try tx.stageFetchHead(bytes);
     try tx.commitAtomic();
 }
