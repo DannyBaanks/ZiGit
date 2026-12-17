@@ -11,6 +11,10 @@ const Oid = object.Oid;
 
 pub const version = "0.0.1";
 
+// Handled OS errors (for example a denied DNS lookup during identity
+// discovery) must not inject Zig debug backtraces into CLI diagnostics.
+pub const std_options: std.Options = .{ .unexpected_error_tracing = false };
+
 pub const Ctx = struct {
     io: Io,
     gpa: Allocator,
@@ -39,7 +43,7 @@ pub const Ctx = struct {
     pub fn openRepo(ctx: *Ctx) Repo {
         var failure: repo_mod.OpenFailure = .{};
         return repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch |err| switch (err) {
-            error.NotARepository => ctx.die("not a git repository (or any of the parent directories): .git", .{}),
+            error.NotARepository => if (ctx.env.get("GIT_DIR")) |d| ctx.die("not a git repository: '{s}'", .{d}) else ctx.die("not a git repository (or any of the parent directories): .git", .{}),
             error.BadConfig => ctx.die("{s}", .{failure.detail}),
             error.UnsupportedVersion => ctx.die("unsupported repository format version", .{}),
             error.UnknownExtension => ctx.die("unknown repository extension found:\n\t{s}", .{failure.detail}),
@@ -65,12 +69,26 @@ pub fn main(init: std.process.Init) !void {
     var ctx: Ctx = .{ .io = io, .gpa = arena, .env = init.environ_map, .out = &out_w.interface, .err = &err_w.interface };
 
     const argv = try init.minimal.args.toSlice(arena);
-    if (argv.len < 2) ctx.usage("zigit <command> [<args>]");
-    const cmd = argv[1];
-    const args = argv[2..];
+    var cli = @import("cmd_cli.zig").Front{ .ctx = &ctx, .env = init.environ_map };
+    var words = argv[1..];
+    while (true) {
+        const command = try cli.parse(words);
+        if (try dispatch(ctx, command[0], command[1..])) ctx.exit(0);
+        words = try cli.expand(command);
+    }
+}
+
+fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
+    var ctx = context;
 
     if (std.mem.eql(u8, cmd, "init")) {
         @import("cmd_init.zig").run(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "remote")) {
+        @import("remote.zig").run(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "pull")) {
+        @import("cli_pull.zig").run(&ctx, args);
+    } else if (@import("cli_tracking.zig").handles(cmd, args)) {
+        @import("cli_tracking.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_merge.zig").handles(cmd, args)) {
         @import("cmd_merge.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "merge-file")) {
@@ -131,9 +149,9 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {
-        ctx.die("'{s}' is not a zigit command", .{cmd});
+        return false;
     }
-    ctx.exit(0);
+    return true;
 }
 
 // ---------------------------------------------------------------- init

@@ -15,7 +15,7 @@ const Source = struct {
     file: ?Str = null,
     scope: Scope = .command,
 };
-const Filter = struct {
+pub const Filter = struct {
     fixed: ?Str = null,
     re: ?Regex = null,
     negate: bool = false,
@@ -48,7 +48,7 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) void {
 pub fn read(ctx: *Ctx, local: ?*const repo.Repo) !cfg.Config {
     var result: cfg.Config = .{};
     var c: Command = .{ .ctx = ctx, .a = ctx.gpa, .collect = &result };
-    if (local) |r| c.local = try path.join(c.a, &.{ r.path, "config" });
+    if (local) |r| c.local = try path.join(c.a, &.{ if (r.common) |common| common.path else r.path, "config" });
     _ = try c.execute(&.{"--list"});
     return result;
 }
@@ -78,6 +78,9 @@ const Command = struct {
     selected: ?Scope = null,
     file: ?Str = null,
     includes: ?bool = null,
+    scanning: bool = false,
+    urls: ?cfg.Config = null,
+    from_url: bool = false,
     origin: bool = false,
     scope: bool = false,
     names: bool = false,
@@ -257,6 +260,9 @@ const Command = struct {
                 } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
             } else |_| {}
         }
+        if (c.local != null) if (c.env("GIT_COMMON_DIR")) |d| {
+            c.local = try path.join(c.a, &.{ d, "config" });
+        };
         if (c.local) |f| {
             if (cwd().readFileAlloc(c.ctx.io, f, c.a, .unlimited)) |bytes| {
                 var conf = try cfg.parsePrefix(c.a, bytes);
@@ -324,6 +330,24 @@ const Command = struct {
         return c.fail(128, "fatal: bad config line {d} in file {s}", .{ line, src.file.? });
     }
 
+    fn include(c: *Command, e: cfg.Entry, file: Str) anyerror!bool {
+        if (eq(e.name, "include.path")) return true;
+        if (!starts(e.section, "includeif.") or !eq(e.key, "path")) return false;
+        const cond = e.section["includeif.".len..];
+        const cli = @import("cli_config.zig");
+        if (starts(cond, cli.url_prefix)) {
+            if (c.scanning) return false;
+            // Look ahead without processing URL-selected files as URL sources.
+            if (c.urls == null) {
+                var all: cfg.Config = .{};
+                var scan: Command = .{ .ctx = c.ctx, .a = c.a, .collect = &all, .local = c.local, .worktree = c.worktree, .scanning = true };
+                _ = try scan.execute(&.{"--list"});
+                c.urls = all;
+            }
+            c.from_url = true;
+        }
+        return cli.condition(c.ctx, c.local, file, cond, c.urls);
+    }
     fn load(c: *Command, source: Source, depth: usize) anyerror!void {
         const f = source.file.?;
         const stdin = eq(f, "-") and depth == 0;
@@ -340,8 +364,11 @@ const Command = struct {
         };
         const conf = try cfg.parsePrefix(c.a, text);
         for (conf.entries.items) |e| {
+            const prev = c.from_url;
+            defer c.from_url = prev;
+            if (prev and starts(e.section, "remote.") and eq(e.key, "url")) return c.fail(128, "fatal: remote URLs cannot be configured in file directly or indirectly included by includeIf.hasconfig:remote.*.url", .{});
             try c.record(src, e.name, if (e.implicit) null else e.value, e.line);
-            if ((c.includes orelse (c.selected == null)) and eq(e.name, "include.path")) {
+            if ((c.includes orelse (c.selected == null or stdin)) and try c.include(e, f)) {
                 if (e.implicit) {
                     try c.ctx.err.writeAll("error: missing value for 'include.path'\n");
                     return c.badLine(src, e.line);
@@ -363,8 +390,22 @@ const Command = struct {
             for (0..n) |i| {
                 const k = c.env(try c.fmtAlloc("GIT_CONFIG_KEY_{d}", .{i})) orelse return c.fail(128, "error: missing config key GIT_CONFIG_KEY_{d}\nfatal: unable to parse command-line config", .{i});
                 const v = c.env(try c.fmtAlloc("GIT_CONFIG_VALUE_{d}", .{i})) orelse return c.fail(128, "error: missing config value GIT_CONFIG_VALUE_{d}\nfatal: unable to parse command-line config", .{i});
-                try c.record(.{}, try c.canonical(k, false), v, 0);
+                try c.parameter(k, v);
             }
+        }
+        var raw = std.mem.trimStart(u8, c.env("GIT_CONFIG_PARAMETERS") orelse "", &std.ascii.whitespace);
+        while (raw.len > 0) {
+            const p = @import("cli_config.zig").next(c.a, &raw) catch return c.fail(128, "error: bogus format in GIT_CONFIG_PARAMETERS\nfatal: unable to parse command-line config", .{});
+            try c.parameter(p.key, p.value);
+        }
+    }
+    fn parameter(c: *Command, k: Str, v: ?Str) !void {
+        const key = c.canonical(k, false) catch return c.fail(128, "fatal: unable to parse command-line config", .{});
+        try c.record(.{}, key, v, 0);
+        if (eq(key, "include.path") and v != null) {
+            const file = try c.expand(v.?);
+            if (!path.isAbsolute(file)) return c.fail(128, "error: relative config includes must come from files\nfatal: unable to parse command-line config", .{});
+            try c.load(.{ .file = file, .scope = .command }, 1);
         }
     }
     fn expand(c: *Command, v: Str) !Str {

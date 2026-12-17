@@ -76,7 +76,7 @@ const Rebase = struct {
         if (r.quiet) try b.state(prefix ++ "quiet", "");
         try b.state(prefix ++ "git-rebase-todo.backup", try seq.todo(s, ids, "pick", true));
         try r.progress(&b, ids);
-        try b.finish(fmt(s, "rebase (start): checkout {s}", .{onto_name}), &.{.{ .name = "HEAD", .old = r.head, .new = r.onto, .no_deref = true }});
+        try b.finish(fmt(s, "{s} (start): checkout {s}", .{ s.ctx.env.get("GIT_REFLOG_ACTION") orelse "rebase", onto_name }), &.{.{ .name = "HEAD", .old = r.head, .new = r.onto, .no_deref = true }});
         r.head = r.onto;
     }
     fn stop(r: Rebase, b: *Batch, rec: log.Record, result: m.Result) !void {
@@ -113,7 +113,7 @@ const Rebase = struct {
             return b.finish("", &.{});
         }
         const next = try m.make(s, &.{r.head}, rec.author, rec.message);
-        try b.finish(fmt(s, "rebase (pick): {s}", .{try seq.subject(s, rec)}), &.{.{ .name = "HEAD", .old = r.head, .new = next }});
+        try b.finish(fmt(s, "{s} (pick): {s}", .{ s.ctx.env.get("GIT_REFLOG_ACTION") orelse "rebase", try seq.subject(s, rec) }), &.{.{ .name = "HEAD", .old = r.head, .new = next }});
         r.head = next;
     }
     fn proceed(r: *Rebase, skip: bool) !void {
@@ -151,7 +151,7 @@ const Rebase = struct {
         }
         try m.clear(&b, stop_files);
         try m.clear(&b, files);
-        const msg = fmt(s, "rebase ({s}): returning to {s}", .{ if (abort) "abort" else "finish", r.name });
+        const msg = fmt(s, "{s} ({s}): returning to {s}", .{ s.ctx.env.get("GIT_REFLOG_ACTION") orelse "rebase", if (abort) "abort" else "finish", r.name });
         if (attached) {
             if (!abort) {
                 const update = fmt(s, "rebase (finish): {s} onto {s}", .{ r.name, m.hex(s, r.onto) });
