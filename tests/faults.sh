@@ -363,5 +363,43 @@ for scenario in loose existing missing-log new packed packed-branch packed-head 
 done
 
 echo "refs: $((pass + fail - refs_start)) ZiGit injections, $git_injections Git injections"
+# Probe the actual syscalls used for the pack, reverse index and index.
+# Ignore the final hash printed to stdout after publication.
+setup "$ROOT/pack-source"
+echo "$BLOB" | git pack-objects --stdout >"$ROOT/input.pack" || exit 2
+git init -q "$ROOT/pack-probe" && cd "$ROOT/pack-probe" || exit 2
+trace_ref "$ref_calls:when=0" "$ZIGIT" index-pack --stdin <"$ROOT/input.pack" >/dev/null || exit 2
+git verify-pack .git/objects/pack/*.idx || exit 2
+mapfile -t pack_calls < <(sed -nE 's/^ *([0-9]+ +)?([a-z0-9]+) *\(.*/\2/p' "$REF_TRACE")
+declare -A pack_seen=()
+published=0
+for call in "${pack_calls[@]}"; do
+	pack_seen[$call]=$(( ${pack_seen[$call]:-0} + 1 ))
+	errors=(ENOSPC EIO)
+	if [[ $call == rename* ]]; then
+		errors=(EIO)
+		((published+=1))
+	fi
+	for fault in "${errors[@]}"; do
+		spec="$call:when=${pack_seen[$call]}:error=$fault"
+		git init -q "$ROOT/pack-$spec" && cd "$ROOT/pack-$spec" || exit 2
+		trace_ref "$spec" "$ZIGIT" index-pack --stdin <"$ROOT/input.pack" >out 2>err
+		rc=$?
+		if [[ $rc == 128 && ! -s out && -z $(find .git/objects/pack -type f) ]] &&
+		   grep -q '(INJECTED)' "$REF_TRACE" &&
+		   "$ZIGIT" index-pack --stdin <"$ROOT/input.pack" >/dev/null &&
+		   git verify-pack .git/objects/pack/*.idx; then
+			echo "ok     pack/$spec"
+			((pass+=1))
+		else
+			echo "FAIL   pack/$spec"
+			failed+=("pack/$spec")
+			((fail+=1))
+		fi
+	done
+	if [[ $published == 3 ]]; then break; fi
+done
+[[ $published == 3 ]] || exit 2
+
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

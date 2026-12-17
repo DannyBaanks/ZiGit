@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t530[0234]|t531[346]|t1050)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -35,7 +35,7 @@ while test "$1" = -C; do
 done
 case "$1" in
     init) shift; exec "$ZIGIT" init -b "$GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME" "$@" ;;
-    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse|for-each-ref|config|update-index|ls-files|read-tree|write-tree) exec "$ZIGIT" "$@" ;;
+    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse|for-each-ref|config|update-index|ls-files|read-tree|write-tree|show-index|verify-pack|index-pack|pack-objects|unpack-objects|count-objects) exec "$ZIGIT" "$@" ;;
     *) exec "$BUILT_GIT" "$@" ;;
 esac
 WRAPPER
@@ -50,7 +50,8 @@ fi
 status=0
 for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
               t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
-              t1003-read-tree-prefix t3006-ls-files-long; do
+              t1003-read-tree-prefix t3006-ls-files-long \
+              t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \

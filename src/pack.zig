@@ -125,3 +125,40 @@ pub fn decode(a: A, algo: o.Algo, data: Str) !Pack {
     }
     return error.TooDeep;
 }
+
+test "valid checksums cannot hide oversized entries, cycles or invalid offsets" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]struct { Str, anyerror }{
+        .{ "\xb0\x80\x80\x80\x09" ++ "\x00" ** 8, error.TooLarge },
+        .{ "\x61\x00" ++ "\x00" ** 8, error.BadOffset },
+        .{ "\x61\x7f" ++ "\x00" ** 8, error.BadOffset },
+        .{ "\x61\x01" ++ "\x00" ** 8, error.BadOffset },
+        .{ "\x70" ++ "\x00" ** 20 ++ "\x78\x9c\x03\x00\x00\x00\x00\x01", error.MissingBase },
+    }) |case| {
+        const body = try std.mem.concat(a, u8, &.{ "PACK\x00\x00\x00\x03\x00\x00\x00\x01", case[0] });
+        const bytes = try std.mem.concat(a, u8, &.{ body, checksum(.sha1, body).bytes() });
+        try std.testing.expectError(case[1], decode(a, .sha1, bytes));
+    }
+}
+
+test "chain limit is enforced even for tiny OFS deltas" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var bytes: std.ArrayList(u8) = .empty;
+    try bytes.appendSlice(a, "PACK\x00\x00\x00\x02\x00\x00\x00\x82");
+    var previous = bytes.items.len;
+    try bytes.append(a, 0x31);
+    try bytes.appendSlice(a, try o.deflateWithHeader(a, "", "\x00"));
+    for (1..max_depth + 2) |i| {
+        const distance_back = bytes.items.len - previous;
+        previous = bytes.items.len;
+        try bytes.appendSlice(a, &.{ 0x64, @intCast(distance_back) });
+        try bytes.appendSlice(a, try o.deflateWithHeader(a, "", &.{ 1, 1, 1, @intCast(i) }));
+    }
+    const sum = checksum(.sha1, bytes.items);
+    try bytes.appendSlice(a, sum.bytes());
+    try std.testing.expectError(error.TooDeep, decode(a, .sha1, bytes.items));
+}

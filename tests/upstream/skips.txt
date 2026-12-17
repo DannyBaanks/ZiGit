@@ -275,3 +275,137 @@ t1300.217  includeIf.hasconfig:remote.*.url is unsupported
 t1300.218  includeIf.hasconfig:remote.*.url is unsupported
 t1300.219  includeIf.hasconfig:remote.*.url is unsupported
 t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing
+
+# F6 packfiles
+t5300.3 Revision walker (--revs) unavailable
+t5300.4 Revision walker (--revs) unavailable
+t5300.5 Revision walker (--revs) unavailable
+t5300.6 Requires stdin-packs or revision option diagnostics
+t5300.7 Requires stdin-packs or revision option diagnostics
+t5300.10 Unpack check uses cat-file --batch-check
+t5300.13 Unpack check uses cat-file --batch-check
+t5300.16 Unpack check uses cat-file --batch-check
+t5300.11 Leading -c fsync options bypass the ZiGit wrapper
+t5300.14 Leading -c fsync options bypass the ZiGit wrapper
+t5300.17 Leading -c fsync options bypass the ZiGit wrapper
+t5300.31 Strict connectivity and fsck checks unavailable
+t5300.32 Strict connectivity and fsck checks unavailable
+t5300.40 Strict connectivity and fsck checks unavailable
+t5300.33 Requires pack.packSizeLimit splitting
+t5300.34 Requires pack.packSizeLimit splitting
+t5300.35 Requires pack.packSizeLimit splitting
+t5300.36 Requires pack.packSizeLimit splitting
+t5300.41 Requires Git built without pthreads
+t5300.42 Requires Git built without pthreads
+t5300.43 Repack and fsck run entirely in Git
+t5300.46 Leading -c core.bigfilethreshold bypasses wrapper
+t5300.47 Partial clone push prefetch uses Git transport
+t5302.20 Requires reads from a deliberately corrupt v1 pack rejected by ZiGit
+t5302.21 Requires reads from a deliberately corrupt v1 pack rejected by ZiGit
+t5302.22 Requires reads from a deliberately corrupt v1 pack rejected by ZiGit
+t5302.23 Requires reads from a deliberately corrupt v1 pack rejected by ZiGit
+t5302.24 Requires reads from a deliberately corrupt v1 pack rejected by ZiGit
+t5302.26 Requires corrupt v2 data returned by cat-file before reuse checks
+t5302.27 Requires corrupt v2 data returned by cat-file before reuse checks
+t5302.28 Requires corrupt v2 data returned by cat-file before reuse checks
+t5302.29 Requires corrupt v2 data returned by cat-file before reuse checks
+t5302.30 Requires cat-file to ignore index corruption
+t5302.32 Requires strict tag fsck warnings
+t5302.33 Requires strict tag fsck warnings
+t5302.34 Requires pack-objects --all and index-pack progress or input-size options
+t5302.35 Requires pack-objects --all and index-pack progress or input-size options
+t5303.3 No recovery of dependent entries from a corrupt pack
+t5303.4 No recovery of dependent entries from a corrupt pack
+t5303.6 No recovery of dependent entries from a corrupt pack
+t5303.7 No recovery of dependent entries from a corrupt pack
+t5303.8 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.9 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.10 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.11 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.12 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.13 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.14 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.15 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.16 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.17 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.18 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.19 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.20 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.21 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.22 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.23 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.24 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.25 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.26 Requires reading unaffected entries or reusing bases from a corrupt pack
+t5303.28 Runs only the Git test-tool delta implementation
+t5303.29 Runs only the Git test-tool delta implementation
+t5303.30 Runs only the Git test-tool delta implementation
+t5303.31 Runs only the Git test-tool delta implementation
+t5303.32 Runs only the Git test-tool delta implementation
+t5303.33 Runs only the Git test-tool delta implementation
+t5303.34 Runs only the Git test-tool delta implementation
+t5303.35 Runs only the Git test-tool delta implementation
+t5303.36 Runs only the Git test-tool delta implementation
+t5313.3 Requires cat-file batch enumeration or deltabase formatting
+t5313.4 Requires cat-file batch enumeration or deltabase formatting
+t5313.9 Requires cat-file batch enumeration or deltabase formatting
+t5314.1 Cross-pack cycle setup requires preferred bases and --fix-thin
+t5314.2 Cross-pack cycle setup requires preferred bases and --fix-thin
+t5316.1 Cross-pack depth fixture requires thin packs, --fix-thin and trace2
+t5316.2 Cross-pack depth fixture requires thin packs, --fix-thin and trace2
+t5316.3 Cross-pack depth fixture requires thin packs, --fix-thin and trace2
+t5316.4 Cross-pack depth fixture requires thin packs, --fix-thin and trace2
+t5316.5 Cross-pack depth fixture requires thin packs, --fix-thin and trace2
+t1050.1 Leading -c bypasses wrapper
+t1050.4 Compression via git -c add bypasses wrapper
+t1050.5 Compression via git -c add bypasses wrapper
+t1050.6 Compression via git -c add bypasses wrapper
+t1050.7 Compression via git -c add bypasses wrapper
+t1050.8 Compression via git -c add bypasses wrapper
+t1050.9 Compression via git -c add bypasses wrapper
+t1050.10 Compression via git -c add bypasses wrapper
+t1050.11 Compression via git -c add bypasses wrapper
+t1050.13 Checkout or git add pack splitting outside pack commands
+t1050.14 Checkout or git add pack splitting outside pack commands
+t1050.15 Requires Git diff
+t1050.16 Requires Git diff
+t1050.17 Requires Git diff
+t1050.18 Requires Git diff
+t1050.20 Index path syntax :large1 unsupported by cat-file
+t1050.22 Requires Git show
+t1050.23 Requires index-pack --strict
+t1050.24 Requires Git repack
+t1050.26 Archive or fsck runs in Git
+t1050.27 Archive or fsck runs in Git
+t1050.28 Archive or fsck runs in Git
+t1050.29 Archive or fsck runs in Git
+t5304.1 Requires Git gc or prune
+t5304.2 Requires Git gc or prune
+t5304.3 Requires Git gc or prune
+t5304.4 Requires Git gc or prune
+t5304.5 Requires Git gc or prune
+t5304.6 Requires Git gc or prune
+t5304.7 Requires Git gc or prune
+t5304.8 Requires Git gc or prune
+t5304.9 Requires Git gc or prune
+t5304.10 Requires Git gc or prune
+t5304.11 Requires Git gc or prune
+t5304.12 Requires Git gc or prune
+t5304.13 Requires Git gc or prune
+t5304.14 Requires Git gc or prune
+t5304.15 Requires Git gc or prune
+t5304.16 Requires Git gc or prune
+t5304.17 Requires Git gc or prune
+t5304.18 Requires Git gc or prune
+t5304.19 Requires Git gc or prune
+t5304.21 Requires Git gc or prune
+t5304.22 Requires Git gc or prune
+t5304.23 Requires Git gc or prune
+t5304.24 Requires Git gc or prune
+t5304.25 Requires Git gc or prune
+t5304.26 Requires Git gc or prune
+t5304.27 Requires Git gc or prune
+t5304.28 Requires Git gc or prune
+t5304.29 Requires Git gc or prune
+t5304.30 Requires Git gc or prune
+t5304.31 Requires Git gc or prune

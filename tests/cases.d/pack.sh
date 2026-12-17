@@ -79,3 +79,26 @@ t pack.corrupt exit '
     git index-pack p.pack && printf x >>p.pack &&
     "$G" verify-pack -v p.idx
 '
+t pack.keep exact '
+    git init -q && echo foo | git hash-object -w --stdin | git pack-objects --stdout >p.pack &&
+    "$G" index-pack --stdin --keep=first <p.pack &&
+    "$G" index-pack --stdin --keep=second <p.pack &&
+    cat .git/objects/pack/*.keep &&
+    "$G" index-pack --promisor=why p.pack && cat p.promisor
+'
+t pack.garbage exact '
+    git init -q && echo garbage >.git/objects/pack/unknown && "$G" count-objects -v
+'
+t pack.truncated exit '
+    git init -q && git pack-objects --stdout </dev/null | head -c 12 >short.pack &&
+    "$G" index-pack short.pack 2>err
+    rc=$?
+    test -s err && test ! -e short.idx && test ! -e short.rev && echo rejected
+    exit "$rc"
+'
+t pack.crc exit '
+    git init -q && echo foo | git hash-object -w --stdin | git pack-objects --stdout >p.pack &&
+    git index-pack p.pack && chmod +w p.idx &&
+    python3 -c "import hashlib,pathlib; p=pathlib.Path(\"p.idx\"); b=bytearray(p.read_bytes()[:-20]); b[1052]^=1; p.write_bytes(b+hashlib.sha1(b).digest())" &&
+    "$G" verify-pack p.idx
+'
