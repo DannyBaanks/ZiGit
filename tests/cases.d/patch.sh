@@ -1,0 +1,61 @@
+# Git produces all input patches. Also inspect worktree bytes and the decoded index.
+patch_base='
+git init -q &&
+seq 12 >f && echo old >g && git add f g && git commit -qm base &&
+sed -i "s/^6$/changed/" f && git diff >p && git restore f
+'
+t patch.check exact "$patch_base"'
+$G apply --index --check p && git diff --exit-code && git diff --cached --exit-code &&
+$G apply --index p && git ls-files -s && cat f && $G apply -R --index <p && git diff --exit-code HEAD'
+t patch.cached exact "$patch_base"'
+echo local >f; $G apply --cached p && cat f && git show :f'
+t patch.dirty exact "$patch_base"'
+echo local >>f; $G apply --index p; echo $?; cat f; git ls-files -s'
+t patch.atomic exact "$patch_base"'
+echo next >g; git diff g >>p; echo wrong >g; $G apply p; echo $?; cat f g; git ls-files -s'
+t patch.invalid exact "$patch_base"'
+sed "s,b/f,b/../evil," p | $G apply'
+t patch.corrupt exact "$patch_base"'
+sed "s/-3,7/-3,70/" p | $G apply'
+t patch.empty exact 'git init -q; echo message | $G apply'
+t patch.missing exact "$patch_base"'rm f; $G apply p'
+t patch.mode exact "$patch_base"'
+git mv f "new name"; chmod +x "new name"; git rm -q g; mkdir d; printf last >d/a; ln -s a d/link
+git add d "new name"; git diff --cached -M >p; git reset -q --hard
+$G apply --index p && git ls-files -s && readlink d/link && cat d/a && $G apply -R --index p && git diff HEAD'
+t patch.copy exact "$patch_base"'
+cp f clone; git add clone; git diff --cached -C --find-copies-harder >p; git reset -q --hard
+$G apply --index p && cat f clone && git ls-files -s'
+t patch.stat exact "$patch_base"'
+git mv f renamed; git rm -q g; printf "\0bin" >binary; git add binary; git diff --cached --binary >p
+$G apply --stat --numstat --summary p; $G apply -R -z --numstat p; git ls-files -s'
+t patch.binary exact "$patch_base"'
+printf "\0" >bin; seq 500 >>bin; git add bin; printf "two" >>bin; printf "\0new" >literal; git add -N literal
+git diff --binary >p; grep -aE "^(delta|literal)" p; git restore bin; git rm -q --cached literal; rm literal
+$G apply --index p && git ls-files -s && git hash-object bin literal && $G apply -R --index p && git ls-files -s'
+t patch.binary-invalid exact "$patch_base"'
+printf "\0bad" >f; git diff --binary >p; echo wrong >f; $G apply p; echo $?; cat f'
+t patch.path exact "$patch_base"'
+echo next >g; git diff g >>p; mkdir dir; cp f g dir
+$G apply --directory=dir --exclude=dir/g --include="dir/*" p && cat dir/* && cat f g'
+t patch.traditional exact 'printf "old\n" >f; printf "%s\n" "--- f" "+++ f" "@@ -1 +1 @@" "-old" "+new" | $G apply -p0 && cat f'
+t patch.zero exact "$patch_base"'
+sed -i "s/^5$/five/;s/^11$/eleven/" f; git diff -U0 >p; git restore f
+$G apply --unidiff-zero p && cat f'
+t patch.fuzz exact "$patch_base"'sed "s/^ 3/ z/" p | $G apply -C2 && cat f'
+t patch.offset exact "$patch_base"'sed -i "1i prefix" f; $G apply --verbose p && cat f'
+t patch.reject exact "$patch_base"'echo bad >f; $G apply --reject p; echo $?; cat f f.rej'
+t patch.space exact "$patch_base"'
+sed "s/^ 3/ 3 /" p | $G apply --ignore-whitespace; echo $?; cat f'
+for policy in fix warn nowarn error; do
+    t "patch.ws-$policy" exact "$patch_base"'
+    sed "s/changed/changed  /" p | $G apply --whitespace='"$policy"'; echo $?; cat -A f'
+done
+t patch.three exact "$patch_base"'
+sed -i "s/^1$/other/" f; git add f; $G apply --3way p && cat f && git ls-files -s'
+t patch.conflict exact "$patch_base"'
+sed -i "s/^6$/other/" f; git add f; $G apply --3way p; echo $?; cat f; git ls-files -u'
+t patch.cached-conflict exact "$patch_base"'
+sed -i "s/^6$/other/" f; git add f; $G apply --3way --cached p; echo $?; cat f; git ls-files -u'
+t patch.symlink exact "$patch_base"'
+mkdir dest; ln -s dest link; cp f dest; $G apply --directory=link p; echo $?; cat dest/f'

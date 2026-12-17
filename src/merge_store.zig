@@ -9,7 +9,9 @@ const refs = @import("refs.zig");
 const State = ci.State;
 const Str = []const u8;
 const cwd = std.Io.Dir.cwd;
-const fmt = @import("checkout_branch.zig").fmt;
+fn fmt(s: *State, comptime format: Str, args: anytype) Str {
+    return std.fmt.allocPrint(s.ctx.gpa, format, args) catch @panic("out of memory");
+}
 const Change = struct {
     dest: Str,
     temp: Str,
@@ -21,7 +23,7 @@ const Change = struct {
 };
 pub const Batch = struct {
     s: *State,
-    lock: index.Lock,
+    lock: ?index.Lock = null,
     files: std.ArrayList(Change) = .empty,
     dirs: std.ArrayList(Str) = .empty,
     done: bool = false,
@@ -46,7 +48,7 @@ pub const Batch = struct {
             } else if (f.saved) cwd().deleteFile(io, f.backup) catch {};
             if (!f.published or f.remove) cwd().deleteFile(io, f.temp) catch {};
         }
-        b.lock.deinit(io);
+        if (b.lock) |*lock| lock.deinit(io);
         if (!b.done) while (b.dirs.pop()) |d| cwd().deleteDir(io, d) catch {};
     }
     fn change(b: *Batch, dest: Str) Change {
@@ -111,6 +113,28 @@ pub const Batch = struct {
             try b.stage(f, null);
         }
     }
+    // Patch contents need not be objects (worktree-only apply and rejects).
+    pub fn workBytes(b: *Batch, path: Str, data: ?Str, mode: u32, refresh: bool) !void {
+        const s = b.s;
+        const dest = try s.workPath(path);
+        try b.parents(s.root, dest);
+        var f = b.change(dest);
+        f.remove = data == null;
+        if (refresh) f.refresh = path;
+        if (data) |bytes| {
+            if (mode == 0o120000 and ci.enabled(s.cfg.get("core", "symlinks"), true)) {
+                if (std.mem.indexOfScalar(u8, bytes, 0) != null) return error.InvalidLink;
+                try cwd().symLink(s.ctx.io, bytes, f.temp, .{});
+            } else {
+                const file = try cwd().createFile(s.ctx.io, f.temp, .{ .exclusive = true, .permissions = if (mode == 0o100755) .executable_file else .default_file });
+                defer file.close(s.ctx.io);
+                errdefer cwd().deleteFile(s.ctx.io, f.temp) catch {};
+                try file.writeStreamingAll(s.ctx.io, bytes);
+            }
+            errdefer cwd().deleteFile(s.ctx.io, f.temp) catch {};
+            try b.files.append(s.ctx.gpa, f);
+        } else try b.stage(f, null);
+    }
     fn publish(b: *Batch, f: *Change) !void {
         const io = b.s.ctx.io;
         if (cwd().hardLink(f.dest, cwd(), f.backup, io, .{})) f.saved = true else |e| if (e != error.FileNotFound) return e;
@@ -130,10 +154,12 @@ pub const Batch = struct {
             if (b.reset_log) |head| try t.stageResetLog(head);
         }
         for (b.files.items) |*f| try b.publish(f);
-        try b.lock.file.writeStreamingAll(c.io, try s.idx.encode(c.gpa, s.repo.algo));
-        try b.files.append(c.gpa, b.change(b.lock.dest));
-        try b.publish(&b.files.items[b.files.items.len - 1]);
-        b.lock.committed = true;
+        if (b.lock) |*lock| {
+            try lock.file.writeStreamingAll(c.io, try s.idx.encode(c.gpa, s.repo.algo));
+            try b.files.append(c.gpa, b.change(lock.dest));
+            try b.publish(&b.files.items[b.files.items.len - 1]);
+            lock.committed = true;
+        }
         if (tx) |*t| {
             if (b.force_log or b.reset_log != null) try t.commitAtomic() else try t.commit();
         }
