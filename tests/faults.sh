@@ -381,39 +381,50 @@ echo "refs: $((pass + fail - refs_start)) ZiGit injections, $git_injections Git 
 # Ignore the final hash printed to stdout after publication.
 setup "$ROOT/pack-source"
 echo "$BLOB" | git pack-objects --stdout >"$ROOT/input.pack" || exit 2
-git init -q "$ROOT/pack-probe" && cd "$ROOT/pack-probe" || exit 2
-trace_ref "$ref_calls:when=0" "$ZIGIT" index-pack --stdin <"$ROOT/input.pack" >/dev/null || exit 2
+echo "$BLOB" >"$ROOT/pack.ids"
+for pack_op in index-pack pack-objects; do
+if [[ $pack_op == index-pack ]]; then
+    pack_args=(index-pack --stdin)
+    pack_input=$ROOT/input.pack
+else
+    pack_args=(pack-objects .git/objects/pack/pack)
+    pack_input=$ROOT/pack.ids
+fi
+setup "$ROOT/$pack_op-probe"
+trace_ref "$ref_calls:when=0" "$ZIGIT" "${pack_args[@]}" <"$pack_input" >/dev/null || exit 2
 git verify-pack .git/objects/pack/*.idx || exit 2
-mapfile -t pack_calls < <(sed -nE 's/^ *([0-9]+ +)?([a-z0-9]+) *\(.*/\2/p' "$REF_TRACE")
+mapfile -t pack_calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
 declare -A pack_seen=()
 published=0
-for call in "${pack_calls[@]}"; do
-	pack_seen[$call]=$(( ${pack_seen[$call]:-0} + 1 ))
+for entry in "${pack_calls[@]}"; do
+	call=${entry#*:}
+	pack_seen[$entry]=$(( ${pack_seen[$entry]:-0} + 1 ))
 	errors=(ENOSPC EIO)
 	if [[ $call == rename* ]]; then
 		errors=(EIO)
 		((published+=1))
 	fi
 	for fault in "${errors[@]}"; do
-		spec="$call:when=${pack_seen[$call]}:error=$fault"
-		git init -q "$ROOT/pack-$spec" && cd "$ROOT/pack-$spec" || exit 2
-		trace_ref "$spec" "$ZIGIT" index-pack --stdin <"$ROOT/input.pack" >out 2>err
+		spec="$call:when=${pack_seen[$entry]}:error=$fault"
+		setup "$ROOT/$pack_op-$spec"
+		trace_ref "$spec" "$ZIGIT" "${pack_args[@]}" <"$pack_input" >out 2>err
 		rc=$?
-		if [[ $rc == 128 && ! -s out && -z $(find .git/objects/pack -type f) ]] &&
+		if [[ $rc == 128 && ! -s out && -z $(find .git -name "tmp_pack_*") && -z $(find .git/objects/pack -type f) ]] &&
 		   grep -q '(INJECTED)' "$REF_TRACE" &&
-		   "$ZIGIT" index-pack --stdin <"$ROOT/input.pack" >/dev/null &&
+		   "$ZIGIT" "${pack_args[@]}" <"$pack_input" >/dev/null &&
 		   git verify-pack .git/objects/pack/*.idx; then
-			echo "ok     pack/$spec"
+			echo "ok     $pack_op/$spec"
 			((pass+=1))
 		else
-			echo "FAIL   pack/$spec"
-			failed+=("pack/$spec")
+			echo "FAIL   $pack_op/$spec"
+			failed+=("$pack_op/$spec")
 			((fail+=1))
 		fi
 	done
 	if [[ $published == 3 ]]; then break; fi
 done
 [[ $published == 3 ]] || exit 2
+done
 # Both endpoints inherit the injector. Probe the pack writes and ref
 # renames independently of the number of packets written to the pipes.
 transport_fixture() {
