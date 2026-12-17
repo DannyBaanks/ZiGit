@@ -53,6 +53,40 @@ fn fail(s: *State, comptime f: Str, args: anytype) !void {
     return error.Refused;
 }
 
+// Only inspect peer HEADs. A move that would require updating one of
+// them is refused until the transaction can lock multiple worktrees.
+pub fn occupied(s: *State, name: Str) !?Str {
+    const dir = s.repo.commonDir();
+    const io = s.ctx.io;
+    const a = s.ctx.gpa;
+    const needle = fmt(s, "ref: {s}", .{full(s, name)});
+    if (s.repo.common) |common| {
+        const head = try dir.readFileAlloc(io, "HEAD", a, .limited(65536));
+        if (!refs.boolean(s.cfg.get("core", "bare"), false) and eq(std.mem.trimEnd(u8, head, " \r\n"), needle)) return std.fs.path.dirname(common.path);
+    }
+    var peers = dir.openDir(io, "worktrees", .{ .iterate = true, .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => return err,
+    };
+    defer peers.close(io);
+    var it = peers.iterate();
+    while (try it.next(io)) |entry| {
+        if (entry.kind != .directory) continue;
+        if (s.repo.common != null and eq(entry.name, std.fs.path.basename(s.repo.path))) continue;
+        var peer = try peers.openDir(io, entry.name, .{ .follow_symlinks = false });
+        defer peer.close(io);
+        const head = peer.readFileAlloc(io, "HEAD", a, .limited(65536)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        if (eq(std.mem.trimEnd(u8, head, " \r\n"), needle)) {
+            const path = try peer.readFileAlloc(io, "gitdir", a, .limited(65536));
+            return std.fs.path.dirname(std.mem.trimEnd(u8, path, " \r\n"));
+        }
+    }
+    return null;
+}
+
 pub fn check(s: *State, name: Str, force: bool, allow_current: bool) !?Oid {
     const dest = full(s, name);
     if (starts(name, "-") or eq(name, "HEAD") or !refs.valid(dest, false, false)) return s.fatal("'{s}' is not a valid branch name", .{name});
@@ -60,13 +94,16 @@ pub fn check(s: *State, name: Str, force: bool, allow_current: bool) !?Oid {
     const previous = (try store.follow(dest)).value.oid;
     if (previous != null) {
         if (!force) return s.fatal("a branch named '{s}' already exists", .{name});
+        if (try occupied(s, name)) |root| return s.fatal("cannot force update the branch '{s}' used by worktree at '{s}'", .{ name, root });
         if (!allow_current and eq(name, try current(s) orelse "")) return s.fatal("cannot force update the branch '{s}' used by worktree at '{s}'", .{ name, s.root });
     }
     return previous;
 }
-pub fn create(s: *State, name: Str, old: ?Oid, start: Str, id: Oid) !void {
+pub fn create(s: *State, name: Str, old: ?Oid, start: Str, id: Oid, force_log: bool) !void {
     const msg = fmt(s, "branch: {s} {s}", .{ if (old == null) "Created from" else "Reset to", start });
-    try update(s, msg, &.{.{ .name = full(s, name), .old = old orelse .{ .algo = s.repo.algo }, .new = id }});
+    var tx = try transaction(s.ctx, s.repo, msg, force_log);
+    defer tx.deinit();
+    try publish(s, &tx, &.{.{ .name = full(s, name), .old = old orelse .{ .algo = s.repo.algo }, .new = id }});
 }
 
 fn merged(s: *State, tip: Oid) !bool {
@@ -99,6 +136,10 @@ fn list(s: *State, cur: Str, all: bool, verbose: bool, pattern: ?Str) !void {
     for (entries) |r| {
         const n = if (starts(r.name, heads)) r.name[heads.len..] else if (all and starts(r.name, "refs/remotes/")) r.name[5..] else continue;
         if (pattern) |pat| if (!eq(pat, n) and !(std.mem.endsWith(u8, pat, "*") and starts(n, pat[0 .. pat.len - 1]))) continue;
+        if (!verbose and r.value.target != null) {
+            try s.ctx.out.print("  {s} -> {s}\n", .{ n, store.shorten(r.value.target.?) });
+            continue;
+        }
         try row(s, n, eq(n, cur), r.value.oid.?, width, verbose);
     }
 }
@@ -118,6 +159,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     var force = false;
     var all = false;
     var verbose = false;
+    var force_log = false;
     var names: std.ArrayList(Str) = .empty;
     var opts = true;
     for (args) |arg| {
@@ -127,6 +169,10 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
         }
         if (eq(arg, "--")) {
             opts = false;
+            continue;
+        }
+        if (eq(arg, "--create-reflog")) {
+            force_log = true;
             continue;
         }
         if (eq(arg, "--show-current")) {
@@ -156,6 +202,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
             const ref = full(s, name);
             if (!refs.valid(ref, false, false)) return fail(s, "branch '{s}' not found", .{name});
             if (eq(name, cur)) return fail(s, "cannot delete branch '{s}' used by worktree at '{s}'", .{ name, s.root });
+            if (try occupied(s, name)) |root| return fail(s, "cannot delete branch '{s}' used by worktree at '{s}'", .{ name, root });
             const tip = (try store.follow(ref)).value.oid orelse return fail(s, "branch '{s}' not found", .{name});
             if (!force and !try merged(s, tip)) return fail(s, "the branch '{s}' is not fully merged.\nIf you are sure you want to delete it, run 'git branch -D {s}'", .{ name, name });
             var del = try transaction(s.ctx, s.repo, "", false);
@@ -168,15 +215,21 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     }
     if (mode == 0) {
         const old = try check(s, n[0], force, false);
-        const start = if (n.len == 2) n[1] else "HEAD";
+        const start = if (n.len == 2) n[1] else if (cur.len != 0) cur else "HEAD";
         const id = commit(s, start) catch return s.fatal("not a valid object name: '{s}'", .{start});
-        return create(s, n[0], old, start, id);
+        return create(s, n[0], old, start, id, force_log);
     }
+    if (n.len == 1 and cur.len == 0) return s.fatal("cannot {s} the current branch while not on any", .{if (mode == 'm') "rename" else "copy"});
     const from = if (n.len == 2) n[0] else cur;
     const to = n[n.len - 1];
     const source = full(s, from);
     const dest = full(s, to);
     if (!refs.valid(source, false, false)) return s.fatal("no branch named '{s}'", .{from});
+    if ((try store.raw(source)).target != null) {
+        try s.ctx.err.print("error: refname {s} is a symbolic ref, {s} it is not supported\n", .{ source, if (mode == 'm') "renaming" else "copying" });
+        return s.fatal("branch {s} failed", .{if (mode == 'm') "rename" else "copy"});
+    }
+    if (mode == 'm' and try occupied(s, from) != null) return s.fatal("branch rename failed", .{});
     const tip = (try store.follow(source)).value.oid orelse {
         if (mode == 'm' and eq(from, cur)) {
             _ = try check(s, to, force, false);
@@ -190,7 +243,11 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     {
         var tx = try transaction(s.ctx, s.repo, msg, false);
         defer tx.deinit();
-        const history = s.repo.commonDir().readFileAlloc(s.ctx.io, fmt(s, "logs/{s}", .{source}), s.ctx.gpa, .unlimited) catch |e| switch (e) {
+        const log_path = fmt(s, "logs/{s}", .{source});
+        if (s.repo.commonDir().statFile(s.ctx.io, log_path, .{ .follow_symlinks = false })) |st| {
+            if (st.kind != .file) return s.fatal("branch operation failed", .{});
+        } else |err| if (err != error.FileNotFound) return err;
+        const history = s.repo.commonDir().readFileAlloc(s.ctx.io, log_path, s.ctx.gpa, .unlimited) catch |e| switch (e) {
             error.FileNotFound => "",
             else => return e,
         };

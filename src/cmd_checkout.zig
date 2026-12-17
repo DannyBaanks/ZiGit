@@ -69,13 +69,21 @@ fn checkoutIndex(s: *State, args: Args) !void {
     var names: std.ArrayList(Str) = .empty;
     const a = s.ctx.gpa;
     var options = true;
-    for (args) |arg| {
+    var pos: usize = 0;
+    while (pos < args.len) : (pos += 1) {
+        const arg = args[pos];
         if (!options or !starts(arg, "-")) {
             try names.append(a, arg);
             continue;
         }
         if (eq(arg, "--")) {
             options = false;
+            continue;
+        }
+        if (eq(arg, "--prefix")) {
+            pos += 1;
+            if (pos >= args.len) return s.usage("checkout-index");
+            prefix = args[pos];
             continue;
         }
         if (starts(arg, "--prefix=")) {
@@ -290,6 +298,7 @@ fn readTree(s: *State, args: Args, initial: bool) !void {
             };
         } else try names.append(s.ctx.gpa, arg);
     }
+    if (opts.work and refs.boolean(s.cfg.get("core", "bare"), false) and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});
     if (opts.work and opts.ignore) return s.fatal("-u and -i at the same time makes no sense", .{});
     if (!m and !opts.reset) return s.fatal("-{s} is meaningless without -m, --reset, or --prefix", .{if (opts.work) "u" else "i"});
     if (names.items.len < 1 or names.items.len > 2 or (opts.reset and m)) return s.usage("read-tree");
@@ -420,6 +429,7 @@ const Options = struct {
     force: bool = false,
     detach: bool = false,
     orphan: bool = false,
+    force_log: bool = false,
     source: ?Str = null,
     create: ?Str = null,
     replace: bool = false,
@@ -459,7 +469,10 @@ fn parse(s: *State, cmd: Str, args: Args) !Options {
                 return s.usage(cmd);
             }
             if (eq(arg, "--soft")) o.reset = .soft else if (eq(arg, "--hard")) o.reset = .hard else if (eq(arg, "--mixed")) o.reset = .mixed else return s.usage(cmd);
-        } else if (eq(arg, "--detach") or eq(arg, "-d")) o.detach = true else if (eq(arg, "--force") or eq(arg, "-f") or eq(arg, "--discard-changes")) o.force = true else if (eq(arg, "--orphan") or (eq(cmd, "checkout") and (eq(arg, "-b") or eq(arg, "-B"))) or (eq(cmd, "switch") and (eq(arg, "-c") or eq(arg, "-C") or eq(arg, "--create") or eq(arg, "--force-create")))) {
+        } else if (eq(cmd, "checkout") and eq(arg, "-l")) {
+            o.force_log = true;
+        } else if (eq(arg, "--detach") or eq(arg, "-d")) o.detach = true else if (eq(arg, "--force") or eq(arg, "-f") or eq(arg, "--discard-changes")) o.force = true else if (eq(arg, "--orphan") or (eq(cmd, "checkout") and (eq(arg, "-b") or eq(arg, "-lb") or eq(arg, "-B"))) or (eq(cmd, "switch") and (eq(arg, "-c") or eq(arg, "-C") or eq(arg, "--create") or eq(arg, "--force-create")))) {
+            if (eq(arg, "-lb")) o.force_log = true;
             o.orphan = eq(arg, "--orphan");
             o.replace = eq(arg, "-B") or eq(arg, "-C") or eq(arg, "--force-create");
             i += 1;
@@ -571,7 +584,8 @@ fn reportChanges(s: *State, base: Index, mixed: bool, quiet: bool) !void {
 fn resetHead(s: *State, o: Options) !?Action {
     if (o.reset == .soft and merging(s)) return s.fatal("Cannot do a soft reset in the middle of a merge.", .{});
     const name = o.source orelse "HEAD";
-    const before = branch.commit(s, "HEAD") catch null;
+    var store_head = refs.Store{ .repo = s.repo };
+    const before = (try store_head.follow("HEAD")).value.oid;
     const id = branch.commit(s, name) catch {
         if (before == null and eq(name, "HEAD")) {
             if (o.reset != .soft) try merge(s, null, .{}, .{ .reset = true, .work = o.reset == .hard });
@@ -609,7 +623,7 @@ const Action = struct {
             if (!o.quiet and o.reset == .hard) try s.ctx.out.print("HEAD is now at {s}\n", .{try branch.summary(s, id)});
             return;
         }
-        if (o.create) |new| try branch.create(s, new, x.previous, x.name, id);
+        if (o.create) |new| try branch.create(s, new, x.previous, x.name, id, o.force_log);
         var hex: [64]u8 = undefined;
         const from = x.cur orelse (x.before orelse return error.NoHead).hex(&hex);
         const msg = branch.fmt(s, "checkout: moving from {s} to {s}", .{ from, x.dest orelse x.name });
@@ -638,7 +652,8 @@ fn switchHead(s: *State, o: Options, checkout: bool) !?Action {
     if (o.detach and o.create != null) return s.usage("switch");
     if (!checkout and o.source == null and o.create == null and !o.detach) return s.fatal("missing branch or commit argument", .{});
     const cur = try branch.current(s);
-    const before = branch.commit(s, "HEAD") catch null;
+    var store_head = refs.Store{ .repo = s.repo };
+    const before = (try store_head.follow("HEAD")).value.oid;
     const raw = o.source orelse "HEAD";
     const name = if (eq(raw, "-")) try refs.previousBranch(s.repo, "@{-1}") else raw;
     const previous = if (o.create) |new| try branch.check(s, new, o.replace, true) else null;
@@ -666,6 +681,7 @@ fn switchHead(s: *State, o: Options, checkout: bool) !?Action {
             return error.Reported;
         }
     }
+    if (dest) |d| if (try branch.occupied(s, d)) |root| return s.fatal("'{s}' is already used by worktree at '{s}'", .{ d, root });
     const target = try tree(s, name);
     const base = if (before != null) try tree(s, "HEAD") else Index{};
     try merge(s, base, target, .{ .work = true, .reset = o.force, .porcelain = true });
