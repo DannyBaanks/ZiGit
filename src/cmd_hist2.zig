@@ -6,7 +6,10 @@ const Str = []const u8;
 pub const Args = []const [:0]const u8;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "mktag") or eq(cmd, "fmt-merge-msg") or eq(cmd, "cherry") or eq(cmd, "whatchanged") or eq(cmd, "show-branch") or eq(cmd, "notes") or eq(cmd, "bisect") or eq(cmd, "blame") or eq(cmd, "annotate");
+    for ([_]Str{ "blame", "annotate", "bisect", "notes", "show-branch", "cherry", "whatchanged", "fmt-merge-msg", "mktag", "merge-tree" }) |name| {
+        if (eq(cmd, name)) return true;
+    }
+    return false;
 }
 
 pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
@@ -22,6 +25,7 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
 fn execute(ctx: *Ctx, repo: *@import("repo.zig").Repo, cmd: Str, args: Args) !void {
     var s = try ci.initState(ctx, repo, try std.process.currentPathAlloc(ctx.io, ctx.gpa));
     s.cfg = try @import("cmd_config.zig").read(ctx, repo);
+    if (eq(cmd, "merge-tree")) return @import("hist2_tree.zig").run(&s, args);
     if (eq(cmd, "mktag")) return @import("hist2_tools.zig").mktag(&s, args);
     if (eq(cmd, "fmt-merge-msg")) return @import("hist2_tools.zig").fmtMerge(&s, args);
     if (eq(cmd, "cherry")) return @import("hist2_tools.zig").cherry(&s, args);

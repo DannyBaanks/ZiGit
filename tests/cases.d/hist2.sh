@@ -182,3 +182,33 @@ t hist2.mktag.tagger exact "$hist2_tag"' && sed "/tagger/d" tag | $G mktag'
 t hist2.mktag.warning exact "$hist2_tag"' && sed "/tagger/d" tag | $G mktag --no-strict'
 t hist2.mktag.name exact "$hist2_tag"' && sed "s/v1/hi bad/" tag | $G mktag'
 t hist2.mktag.malformed exact "$hist2_tag"' && echo bad | $G mktag'
+
+t hist2.merge-tree.clean exact "$hist2_sides"' &&
+echo unstaged >>f && cp .git/index index.saved &&
+tree=$($G merge-tree --write-tree master topic) && echo "$tree" &&
+git ls-tree "$tree" && cmp .git/index index.saved && tail -1 f &&
+$G merge-tree --messages --merge-base=master~ master topic'
+t hist2.merge-tree.trivial exact "$hist2_sides"' &&
+$G merge-tree master~ master topic && $G merge-tree --trivial-merge topic topic master'
+hist2_clash="$hist2_sides"' &&
+git checkout -q topic && echo changed >f && git commit -qam clash && git checkout -q master'
+t hist2.merge-tree.conflict exact "$hist2_clash"' &&
+$G merge-tree --write-tree master topic'
+t hist2.merge-tree.names exact "$hist2_clash"' &&
+$G merge-tree --name-only --no-messages master topic'
+t hist2.merge-tree.nul exact "$hist2_clash"' && $G merge-tree -z master topic'
+t hist2.merge-tree.stdin exact "$hist2_clash"' &&
+printf "master topic~\nmaster~ -- master topic\n" | $G merge-tree --stdin'
+t hist2.merge-tree.favor exact "$hist2_clash"' &&
+$G merge-tree -X ours master topic && $G merge-tree -Xtheirs master topic'
+t hist2.merge-tree.invalid exact "$hist2_sides"' && $G merge-tree --write-tree BAD master'
+t hist2.merge-tree.unrelated exact "$hist2_fixture"' &&
+git switch -q --orphan new && git commit --allow-empty -qm unrelated &&
+$G merge-tree --allow-unrelated-histories new master && $G merge-tree new master'
+t hist2.merge-tree.rename exact "$hist2_fixture"' &&
+git branch base && git mv f left && echo left >>left && git commit -qam left &&
+git checkout -qb topic base && git mv f right && echo right >>right && git commit -qam right &&
+$G merge-tree -z master topic'
+t hist2.merge-tree.directory exact "$hist2_fixture"' &&
+git checkout -qb topic HEAD~ && git rm -q f && mkdir f && echo new >f/item &&
+git add f/item && git commit -qm directory && $G merge-tree master topic'
