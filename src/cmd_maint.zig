@@ -17,12 +17,16 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     var r = c.openRepo();
     defer r.deinit();
     var g: Graph = .{ .c = c, .r = &r };
-    execute(&g, std.meta.stringToEnum(Command, cmd).?, args) catch |e| c.die("{s}: {t}", .{ cmd, e });
+    execute(&g, std.meta.stringToEnum(Command, cmd).?, args) catch |e| switch (e) {
+        error.NoMatch => c.exit(1),
+        error.Reported => c.exit(128),
+        else => c.die("{s}: {t}", .{ cmd, e }),
+    };
 }
 
 pub fn expire(c: *Ctx, s: Str) !u64 {
     if (eq(s, "now") or eq(s, "all")) return std.math.maxInt(u64);
-    if (eq(s, "never")) return 0;
+    if (eq(s, "never") or eq(s, "false")) return 0;
     var it = std.mem.tokenizeAny(u8, s, ". ");
     const n = try std.fmt.parseInt(u64, it.next() orelse return error.BadDate, 10);
     const unit = it.next() orelse return n;
@@ -67,10 +71,10 @@ fn packRefs(g: *Graph, all: bool, prune: bool) !void {
         if (id.eql(ref.value.oid.?)) try g.r.commonDir().deleteFile(io, ref.name);
     }
 }
-fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool) !void {
+fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loosen: bool) !void {
     var out: std.Io.Writer.Allocating = .init(g.c.gpa);
     for (g.nodes.keys(), g.nodes.values()) |id, n| {
-        if (if (all) n.live else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
+        if (if (all) n.live and !n.kept else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
     }
     if (out.written().len == 0) {
         if (!quiet) try g.c.out.writeAll("Nothing new to pack.\n");
@@ -93,10 +97,29 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool) !vo
     });
     if (!remove) return;
     for (p.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
-    // Keep every archive with even one object outside the new pack.
+    // -Ad preserves excluded objects as loose copies. All copies must
+    // exist before retiring any pack, even if several packs overlap.
+    if (loosen) for (g.nodes.keys(), g.nodes.values()) |id, *n| {
+        if (!n.in_pack or n.kept or n.live) continue;
+        const obj = try g.r.readObject(&id);
+        if (n.loose == null) {
+            var buf: [64]u8 = undefined;
+            const hex = id.hex(&buf);
+            const fanout = g.fmt("objects/{s}", .{hex[0..2]});
+            try dir.createDirPath(io, fanout);
+            const path = g.fmt("{s}/{s}", .{ fanout, hex[2..] });
+            try write.publish(a, io, &.{.{ .dir = dir, .path = path, .data = try @import("object.zig").deflate(a, obj.kind, obj.data), .exclusive = true }});
+            n.loose = path;
+        }
+        n.in_pack = false;
+    };
+    // Never retire an archive unless every entry has another copy.
     outer: for (g.packs.items) |old| {
         if (eq(old.base, base)) continue;
-        for (old.rows) |row| if (!p.by_id.contains(row.id)) continue :outer;
+        for (old.rows) |row| {
+            const n = g.nodes.get(row.id).?;
+            if (!p.by_id.contains(row.id) and !n.kept and !(loosen and n.loose != null)) continue :outer;
+        }
         for ([_]Str{ ".keep", ".promisor", ".mtimes" }) |ext| if (try g.read(g.fmt("{s}{s}", .{ old.base, ext })) != null) continue :outer;
         for ([_]Str{ ".idx", ".rev", ".bitmap", ".pack" }) |ext| dir.deleteFile(io, g.fmt("{s}{s}", .{ old.base, ext })) catch |e| if (e != error.FileNotFound) return e;
     }
@@ -106,7 +129,8 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
     if (cmd == .stash) return @import("stash.zig").run(g, args);
     if (cmd == .fsck) return @import("fsck.zig").run(g, args);
     if (cmd == .reflog) return @import("maint_log.zig").run(g, args);
-    var server = true;
+    var server = refs.boolean(cfg.get("repack", "updateserverinfo"), true);
+    var loosen = false;
     var all = cmd == .gc;
     var remove = cmd == .gc or cmd == .@"pack-refs";
     var dry = false;
@@ -131,7 +155,10 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
                 }
                 if (!starts(arg, "-")) return error.BadOption;
                 for (arg[1..]) |ch| switch (ch) {
-                    'a', 'A' => all = true,
+                    'a', 'A' => {
+                        all = true;
+                        loosen = ch == 'A';
+                    },
                     'd' => remove = true,
                     'q' => quiet = true,
                     'n' => server = false,
@@ -153,7 +180,8 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
             } else if (eq(arg, "-v") or eq(arg, "--verbose")) {
                 verbose = true;
             } else if (eq(arg, "-q") or eq(arg, "--quiet") or eq(arg, "--no-progress")) {} else if (cmd == .prune) {
-                if (eq(arg, "--expire") and i + 1 < args.len) {
+                if (eq(arg, "--expire")) {
+                    if (i + 1 >= args.len) g.c.die("option 'expire' requires a value", .{});
                     i += 1;
                     date = args[i];
                 } else if (starts(arg, "--expire=")) {
@@ -165,7 +193,7 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
         }
     }
     if (cmd == .@"pack-refs") return packRefs(g, all, remove);
-    const cutoff = try expire(g.c, date);
+    const cutoff = expire(g.c, date) catch g.c.die("malformed expiration date '{s}'", .{date});
     try g.inventory();
     if (auto) {
         const limit = try std.fmt.parseInt(usize, cfg.get("gc", "auto") orelse "6700", 10);
@@ -186,7 +214,7 @@ fn execute(g: *Graph, cmd: Command, args: Args) !void {
     }
     if (cmd == .gc and refs.boolean(cfg.get("gc", "packrefs"), true)) try packRefs(g, true, true);
     if (cmd == .gc or cmd == .repack) {
-        try repack(g, all, remove, quiet, aggressive);
+        try repack(g, all, remove, quiet, aggressive, loosen or (cmd == .gc and cutoff == std.math.maxInt(u64)));
         if (server) try serverInfo(g);
         if (!remove) return;
     }

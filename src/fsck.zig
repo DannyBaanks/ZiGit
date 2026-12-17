@@ -44,6 +44,7 @@ const Check = struct {
         var it = tree.iterate(id.algo, data);
         while (try it.next()) |e| {
             if ((try names.getOrPut(s.g.c.gpa, e.name)).found_existing) return s.report(id, "duplicateEntries", "contains duplicate file entries", false);
+            if (!@import("index.zig").validPath(e.name, 0)) return s.report(id, "hasDotgit", "contains '.git'", !s.strict);
             if (std.mem.allEqual(u8, e.oid.bytes(), 0)) return s.report(id, "nullSha1", "contains entries pointing to null sha1", !s.strict);
             if (s.g.nodes.get(e.oid)) |n| if (n.kind) |kind| {
                 if (e.mode != 0o160000 and !eq(@tagName(kind), e.kindName())) {
@@ -54,6 +55,13 @@ const Check = struct {
         }
     }
     fn ident(s: *Check, id: Id, data: Str) !void {
+        if (std.mem.lastIndexOfScalar(u8, data, '>')) |gt| {
+            const date = std.mem.sliceTo(std.mem.trimStart(u8, data[gt + 1 ..], " "), ' ');
+            _ = std.fmt.parseInt(u64, date, 10) catch |err| switch (err) {
+                error.Overflow => return s.report(id, "badDateOverflow", "invalid author/committer line - date causes integer overflow", false),
+                else => 0,
+            };
+        }
         @import("commit.zig").validateIdent(data) catch {
             const prefix = "invalid author/committer line - ";
             const lt = std.mem.indexOfScalar(u8, data, '<') orelse {
@@ -72,13 +80,21 @@ const Check = struct {
         };
     }
     fn headers(s: *Check, id: Id, obj: o.Object) !void {
+        const end = std.mem.indexOf(u8, obj.data, "\n\n") orelse obj.data.len;
+        if (std.mem.indexOfScalar(u8, obj.data[0..end], 0)) |pos| return s.report(id, "nulInHeader", s.g.fmt("unterminated header: NUL at offset {d}", .{pos}), false);
         var it = std.mem.splitScalar(u8, obj.data, '\n');
         const first = it.next().?;
         if (obj.kind == .tag) {
             if (!starts(first, "object ")) return s.report(id, "missingObject", "invalid format - expected 'object' line", false);
-            _ = Id.parseHex(id.algo, first[7..]) catch return s.report(id, "badObjectSha1", "invalid 'object' line format - bad sha1", false);
+            const target = Id.parseHex(id.algo, first[7..]) catch return s.report(id, "badObjectSha1", "invalid 'object' line format - bad sha1", false);
             const typ = it.next() orelse "";
             if (!starts(typ, "type ") or o.Kind.parse(typ[5..]) == null) return s.report(id, "badType", "invalid 'type' value", false);
+            if (s.g.nodes.get(target)) |n| if (n.kind) |kind| {
+                if (kind != o.Kind.parse(typ[5..])) {
+                    try s.g.c.err.print("error: object {x} is a {t}, not a {s}\n", .{ target.bytes(), kind, typ[5..] });
+                    s.code |= 1;
+                }
+            };
             const tag = it.next() orelse "";
             if (!starts(tag, "tag ")) return s.report(id, "missingTag", "invalid format - expected 'tag' line", false);
             if (!@import("refs.zig").valid(tag[4..], true, false)) try s.report(id, "badTagName", "invalid 'tag' name: wrong name format", !s.strict);
@@ -117,9 +133,11 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
     var lost = false;
     var connectivity = false;
     var names = false;
+    var tags = false;
     for (args) |arg| {
-        if (eq(arg, "--strict")) s.strict = true else if (eq(arg, "--unreachable")) show_all = true else if (eq(arg, "--no-dangling")) dangling = false else if (eq(arg, "--dangling")) dangling = true else if (eq(arg, "--no-reflogs")) logs = false else if (eq(arg, "--lost-found")) lost = true else if (eq(arg, "--connectivity-only")) connectivity = true else if (eq(arg, "--name-objects")) names = true else if (eq(arg, "--full") or eq(arg, "--no-progress") or eq(arg, "--cache") or eq(arg, "--no-full")) continue else if (starts(arg, "-")) return error.BadOption else try g.mark(try @import("refs.zig").resolve(g.r, arg, null));
+        if (eq(arg, "--tags")) tags = true else if (eq(arg, "--strict")) s.strict = true else if (eq(arg, "--unreachable")) show_all = true else if (eq(arg, "--no-dangling")) dangling = false else if (eq(arg, "--dangling")) dangling = true else if (eq(arg, "--no-reflogs")) logs = false else if (eq(arg, "--lost-found")) lost = true else if (eq(arg, "--connectivity-only")) connectivity = true else if (eq(arg, "--name-objects")) names = true else if (eq(arg, "--full") or eq(arg, "--no-progress") or eq(arg, "--cache") or eq(arg, "--no-full")) continue else if (starts(arg, "-")) return error.BadOption else try g.mark(try @import("refs.zig").resolve(g.r, arg, null));
     }
+    g.names = names;
     try g.inventory();
     if (g.queue.items.len == 0) try g.roots(logs and !lost) else g.has_refs = true;
     const ids = try c.gpa.dupe(Id, g.nodes.keys());
@@ -141,6 +159,13 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
         const obj = try g.r.readObject(&id);
         if (!connectivity) {
             if (kind == .tree) try s.checkTree(id, obj.data) else try s.headers(id, obj);
+        }
+        if (tags and kind == .tag) {
+            var lines = std.mem.splitScalar(u8, obj.data, '\n');
+            const target = lines.next().?;
+            const typ = lines.next() orelse "";
+            const tag = lines.next() orelse "";
+            if (starts(target, "object ") and starts(typ, "type ") and starts(tag, "tag ")) try c.out.print("tagged {s} {s} ({s}) in {x}\n", .{ typ[5..], target[7..], tag[4..], id.bytes() });
         }
         g.edges(id, obj, false) catch {
             s.code |= 1;

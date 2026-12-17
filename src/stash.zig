@@ -24,6 +24,9 @@ const Options = struct {
     quiet: bool = false,
     patch: bool = false,
     stat: bool = false,
+    num: bool = false,
+    only: bool = false,
+    limit: usize = std.math.maxInt(usize),
     msg: ?Str = null,
     paths: wt.Names = .empty,
 };
@@ -32,6 +35,17 @@ fn snapshot(s: *ci.State, path: Str, old: ?*index.Entry) !?index.Entry {
     if (stat.mode == 0o040000) return error.DirectoryConflict;
     const id = try s.repo.writeObject(.blob, try s.content(path, stat.mode));
     return .{ .path = path, .stat = stat, .oid = id };
+}
+fn select(matcher: *@import("ignore.zig").Matcher, paths: []const Str, matches: []bool, path: Str) !bool {
+    var found = paths.len == 0;
+    for (paths, matches) |spec, *matched| {
+        const pattern = std.mem.trimEnd(u8, spec, "/");
+        if (wt.below(path, pattern) or try matcher.glob(pattern, path)) {
+            matched.* = true;
+            found = true;
+        }
+    }
+    return found;
 }
 fn save(g: *m.Graph, s: *ci.State, opt: Options) !void {
     const c = g.c;
@@ -46,11 +60,14 @@ fn save(g: *m.Graph, s: *ci.State, opt: Options) !void {
     var clean = index.Index{ .version = staged.version };
     var extras: index.Index = .{};
     const paths = opt.paths.items;
+    var matcher = try @import("ignore.zig").Matcher.init(s);
+    const matches = try a.alloc(bool, paths.len);
+    @memset(matches, false);
     var changed = false;
     for (try co.unionPaths(s, &.{ base, staged })) |path| {
         const before = base.find(path);
         const entry = staged.find(path);
-        const selected = wt.selected(paths, path);
+        const selected = try select(&matcher, paths, matches, path);
         if (!selected) {
             if (entry) |e| {
                 try work.put(a, e.*);
@@ -66,13 +83,20 @@ fn save(g: *m.Graph, s: *ci.State, opt: Options) !void {
         if (if (opt.keep or co.same(entry, before)) entry else before) |e| try clean.put(a, e.*);
     }
     if (opt.include) {
-        var scan: wt.Scan = .{ .matcher = try @import("ignore.zig").Matcher.init(s), .paths = paths, .all = true, .adding = true };
+        var scan: wt.Scan = .{ .matcher = try @import("ignore.zig").Matcher.init(s), .paths = &.{}, .all = true };
         try scan.run();
         for (scan.files.items) |path| {
+            if (std.mem.endsWith(u8, path, "/") or !try select(&matcher, paths, matches, path)) continue;
             if (base.find(path) != null) return error.UntrackedCollision;
             try extras.put(a, (try snapshot(s, path, null)) orelse return error.MissingFile);
         }
     }
+    if (!opt.include) for (paths, matches) |path, matched| {
+        if (!matched) {
+            try c.err.print("error: pathspec ':(,prefix:0){s}' did not match any file(s) known to git\nDid you forget to 'git add'?\n", .{path});
+            return error.NoMatch;
+        }
+    };
     if (!changed and extras.entries.items.len == 0) {
         if (!opt.quiet and opt.action != .create) try c.out.writeAll("No local changes to save\n");
         return;
@@ -93,7 +117,7 @@ fn save(g: *m.Graph, s: *ci.State, opt: Options) !void {
     // refuses changes made after capture, including untracked collisions.
     for (extras.entries.items) |e| try s.idx.put(a, e);
     for (try co.unionPaths(s, &.{ s.idx, clean })) |path| {
-        if (!wt.selected(paths, path)) continue;
+        if (!try select(&matcher, paths, matches, path)) continue;
         try b.work(path, clean.find(path), false, false);
     }
     s.idx = clean;
@@ -176,9 +200,24 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
             opt.msg = try std.mem.join(c.gpa, " ", args[i..]);
             break;
         }
+        if (opt.action == .list and starts(arg, "-") and arg.len > 1) {
+            opt.limit = try std.fmt.parseInt(usize, arg[1..], 10);
+            continue;
+        }
+        if (opt.action == .show) {
+            if (eq(arg, "--only-untracked") or eq(arg, "--no-include-untracked") or eq(arg, "--include-untracked") or eq(arg, "-u")) {
+                opt.only = eq(arg, "--only-untracked");
+                opt.include = !eq(arg, "--no-include-untracked");
+                continue;
+            }
+            if (eq(arg, "--numstat")) {
+                opt.num = true;
+                continue;
+            }
+        }
         if (literal or !starts(arg, "-")) {
             if (opt.action == .push and !literal and (args.len == 0 or !eq(args[0], "push"))) return error.BadSubcommand;
-            try opt.paths.append(c.gpa, if (opt.action == .push) try s.normalize(arg) else arg);
+            try opt.paths.append(c.gpa, if (opt.action == .push) try s.normalize(if (starts(arg, ":(glob)")) arg[7..] else arg) else arg);
         } else if (eq(arg, "--")) literal = true else if (eq(arg, "-m") or eq(arg, "--message")) {
             i += 1;
             if (i == args.len) return error.MissingMessage;
@@ -198,7 +237,7 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
     var params = opt.paths.items;
     switch (opt.action) {
         .push, .create => return save(g, &s, opt),
-        .list => return logs.stashList(g),
+        .list => return logs.stashList(g, opt.limit),
         .clear => {
             var store: refs.Store = .{ .repo = g.r };
             if ((try store.raw(ref)).oid != null) try update(g, .{ .algo = g.r.algo }, "");
@@ -207,6 +246,8 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
         .store => {
             if (params.len != 1) return error.MissingObject;
             const id = try refs.resolve(g.r, params[0], null);
+            const rec = try Record.read(g.r, id);
+            if (rec.parents.len < 2 or rec.parents.len > 3) c.die("'{x}' is not a stash-like commit", .{id.bytes()});
             return update(g, id, opt.msg orelse "Created via \"git stash store\".");
         },
         .branch => {
@@ -233,12 +274,15 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
     if (rec.parents.len < 2 or rec.parents.len > 3) return error.BadStash;
     if (opt.action == .show) {
         const work = try merge.tree(&s, id);
-        var combined = work;
+        var combined = if (opt.only) index.Index{} else work;
         if (opt.include and rec.parents.len == 3) {
             const extra = try merge.tree(&s, rec.parents[2]);
-            for (extra.entries.items) |e| try combined.put(c.gpa, e);
+            for (extra.entries.items) |e| {
+                if (combined.find(e.path) != null) return error.DuplicatePath;
+                try combined.put(c.gpa, e);
+            }
         }
-        return merge.display(&s, try merge.tree(&s, rec.parents[0]), combined, c.out, .{ .stat = opt.stat or !opt.patch, .patch = opt.patch });
+        return merge.display(&s, if (opt.only) .{} else try merge.tree(&s, rec.parents[0]), combined, c.out, .{ .num = opt.num, .stat = opt.stat or (!opt.patch and !opt.num), .patch = opt.patch });
     }
     if (opt.action == .branch) {
         try co.execute(&s, "checkout", &.{ "-b", try c.gpa.dupeZ(u8, opt.paths.items[0]), try c.gpa.dupeZ(u8, merge.hex(&s, rec.parents[0])) }, cwd);

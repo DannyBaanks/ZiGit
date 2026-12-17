@@ -14,6 +14,7 @@ pub const starts = @import("worktree.zig").starts;
 pub const Node = struct {
     loose: ?Str = null,
     in_pack: bool = false,
+    kept: bool = false,
     live: bool = false,
     referenced: bool = false,
     kind: ?o.Kind = null,
@@ -31,6 +32,7 @@ pub const Graph = struct {
     logs: std.ArrayList(Str) = .empty,
     unborn: ?Str = null,
     has_refs: bool = false,
+    names: bool = false,
 
     pub fn fmt(g: *Graph, comptime f: Str, args: anytype) Str {
         var s: refs.Store = .{ .repo = g.r };
@@ -66,7 +68,12 @@ pub const Graph = struct {
                     const bytes = try g.r.commonDir().readFileAlloc(io, g.fmt("{s}.pack", .{base}), a, .limited(pack.limit));
                     const p = try pack.decode(a, g.r.algo, bytes);
                     try idx.verify(p);
-                    for (idx.rows) |row| (try g.node(row.id)).in_pack = true;
+                    const kept = try g.read(g.fmt("{s}.keep", .{base})) != null;
+                    for (idx.rows) |row| {
+                        const n = try g.node(row.id);
+                        n.in_pack = true;
+                        n.kept = n.kept or kept;
+                    }
                     try g.packs.append(a, .{ .base = base, .rows = idx.rows });
                 }
             }
@@ -150,7 +157,7 @@ pub const Graph = struct {
             n.expected = kind;
             n.parent = parent;
             const label = g.nodes.get(parent).?.label;
-            if (label.len > 0) n.label = g.fmt("{s}{s}", .{ label, suffix });
+            if (g.names and label.len > 0) n.label = g.fmt("{s}{s}", .{ label, suffix });
         }
         if (live) try g.mark(id);
     }

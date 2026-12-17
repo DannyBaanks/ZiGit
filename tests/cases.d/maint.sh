@@ -119,3 +119,28 @@ t maint.stash-branch exact '
  echo saved >f && git stash push -q && $G stash branch topic &&
  git branch --show-current && cat f && git stash list
 '
+t maint.loosen exact '
+ git init -q && git commit -qm base --allow-empty && echo gone>f && git add f && git commit -qm other &&
+ tip=$(git rev-parse HEAD) && git repack -ad && git reset -q --hard HEAD^ &&
+ git reflog expire --expire=all --all && $G repack -Adn &&
+ git cat-file -p "$tip" && git count-objects -v && git fsck --strict && mv .git/objects/pack packs
+'
+t maint.stash-glob exact '
+ git init -q && git commit --allow-empty -qm root && echo extra>u.txt && echo other>leave &&
+ $G stash push -u -- ":(glob)**/*.txt" && $G stash list -1 && $G stash show --only-untracked &&
+ git status --short && git stash pop -q && cat u.txt
+'
+t maint.tags exact '
+ git init -q && git commit --allow-empty -qm root && git tag -am label example && $G fsck --tags
+'
+t maint.overflow exact '
+ git init -q && git commit --allow-empty -qm root &&
+ git cat-file commit HEAD | sed "s/1112911993/18446744073709551617/" |
+ git hash-object -w --literally -t commit --stdin && $G fsck
+'
+t maint.bad-store exact '
+ git init -q && git commit -qm root --allow-empty && $G stash store HEAD
+'
+t maint.log-verbose exact '
+ git init -q && git commit -qm root --allow-empty && $G reflog expire --verbose --expire=never --expire-unreachable=never HEAD
+'

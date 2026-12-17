@@ -11,6 +11,7 @@ const Options = struct {
     before: u64 = 0,
     unreachable_date: u64 = 0,
     dry: bool = false,
+    verbose: bool = false,
     rewrite: bool = false,
     delete: ?usize = null,
     limit: usize = std.math.maxInt(usize),
@@ -39,8 +40,8 @@ fn show(g: *Graph, data: Str, label: Str, opt: Options) !void {
         if (eq(opt.format, "%gs")) try w.print("{s}\n", .{msg}) else if (eq(opt.format, "%H")) try w.print("{x}\n", .{id.bytes()}) else if (eq(opt.format, "%gd: %gs") or eq(label, "stash") and opt.format.len == 0) try w.print("{s}@{{{d}}}: {s}\n", .{ label, i, msg }) else if (opt.format.len == 0) try w.print("{s} {s}@{{{d}}}: {s}\n", .{ refs.abbrev(g.r, id, 7, &buf), label, i, msg }) else return error.BadFormat;
     }
 }
-pub fn stashList(g: *Graph) !void {
-    try show(g, (try g.read("logs/refs/stash")) orelse "", "stash", .{});
+pub fn stashList(g: *Graph, limit: usize) !void {
+    try show(g, (try g.read("logs/refs/stash")) orelse "", "stash", .{ .limit = limit });
 }
 pub fn drop(g: *Graph, at: usize, expected: Id) !void {
     const data = (try g.read("logs/refs/stash")) orelse return error.NoStash;
@@ -77,9 +78,12 @@ fn edit(g: *Graph, path: Str, opt: Options) !void {
             last = field;
         }
         const when = try std.fmt.parseInt(u64, stamp, 10);
-        if (opt.delete) |at| {
-            if (entries.len - i - 1 == at) continue;
-        } else if (when < opt.before or (when < opt.unreachable_date and (!reachable(g, old) or !reachable(g, id)))) continue;
+        const remove = if (opt.delete) |at| entries.len - i - 1 == at else when < opt.before or (when < opt.unreachable_date and (!reachable(g, old) or !reachable(g, id)));
+        if (opt.verbose) {
+            const msg = if (std.mem.indexOfScalar(u8, line, '\t')) |tab| line[tab + 1 ..] else "";
+            try g.c.out.print("{s} {s}\n", .{ if (!remove) "keep" else if (opt.dry) "would prune" else "prune", msg });
+        }
+        if (remove) continue;
         if (opt.rewrite) try out.writer.print("{x}{s}\n", .{ tip.bytes(), line[g.r.algo.hexLen()..] }) else try out.writer.print("{s}\n", .{line});
         tip = id;
     }
@@ -94,6 +98,8 @@ pub fn run(g: *Graph, args: []const [:0]const u8) !void {
     const deleting = eq(action, "delete");
     const expiring = eq(action, "expire");
     var all = false;
+    var single = false;
+    var explicit = false;
     var opt: Options = .{};
     if (expiring) {
         const cfg = try refs.readConfig(g.r);
@@ -102,7 +108,8 @@ pub fn run(g: *Graph, args: []const [:0]const u8) !void {
     }
     var name: Str = "HEAD";
     for (args[@intFromBool(exists or deleting or expiring or eq(action, "show") and args.len != 0)..]) |arg| {
-        if (eq(arg, "--all")) all = true else if (eq(arg, "--rewrite")) opt.rewrite = true else if (eq(arg, "--dry-run") or eq(arg, "-n")) opt.dry = true else if (starts(arg, "--expire=")) opt.before = try cmd.expire(g.c, arg[9..]) else if (starts(arg, "--expire-unreachable=")) opt.unreachable_date = try cmd.expire(g.c, arg[21..]) else if (starts(arg, "--format=")) opt.format = arg[9..] else if (starts(arg, "-")) opt.limit = try std.fmt.parseInt(usize, arg[1..], 10) else name = arg;
+        if (starts(arg, "--expire")) explicit = true;
+        if (eq(arg, "--single-worktree")) single = true else if (eq(arg, "--verbose")) opt.verbose = true else if (eq(arg, "--all")) all = true else if (eq(arg, "--rewrite")) opt.rewrite = true else if (eq(arg, "--dry-run") or eq(arg, "-n")) opt.dry = true else if (starts(arg, "--expire=")) opt.before = try cmd.expire(g.c, arg[9..]) else if (starts(arg, "--expire-unreachable=")) opt.unreachable_date = try cmd.expire(g.c, arg[21..]) else if (starts(arg, "--format=")) opt.format = arg[9..] else if (starts(arg, "-")) opt.limit = try std.fmt.parseInt(usize, arg[1..], 10) else name = arg;
     }
     if (deleting) {
         const at = std.mem.lastIndexOf(u8, name, "@{") orelse return error.BadSelector;
@@ -126,6 +133,10 @@ pub fn run(g: *Graph, args: []const [:0]const u8) !void {
     if (all and expiring) {
         var scan: Graph = .{ .r = g.r, .c = g.c };
         try scan.roots(true);
-        for (scan.logs.items) |p| try edit(g, p, opt);
+        for (scan.logs.items) |p| {
+            if (single and starts(p, "worktrees/")) continue;
+            if (!explicit and eq(p, "logs/refs/stash")) continue;
+            try edit(g, p, opt);
+        }
     } else try edit(g, path, opt);
 }
