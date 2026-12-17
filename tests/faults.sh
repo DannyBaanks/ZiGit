@@ -14,7 +14,17 @@
 set -u
 
 ZIGIT=$(realpath "$1")
-if ! command -v strace >/dev/null; then
+# Optional injector for environments without ptrace. Receives SPEC PROGRAM ARGS...
+inject() {
+	local spec=$1
+	shift
+	if [ -n "${ZIGIT_FAULT_INJECTOR:-}" ]; then
+		"$ZIGIT_FAULT_INJECTOR" "$spec" "$@"
+	else
+		strace -f -qq -o /dev/null -e "inject=$spec" "$@"
+	fi
+}
+if [ -z "${ZIGIT_FAULT_INJECTOR:-}" ] && ! command -v strace >/dev/null; then
 	echo "faults: strace not found, skipped"
 	exit 0
 fi
@@ -79,7 +89,7 @@ FAULTS=(
 )
 
 for cmd in hash-object mktree commit-tree; do
-	tmpfile_at=$(tmpfile_openat "$cmd")
+	[ -n "${ZIGIT_FAULT_INJECTOR:-}" ] || tmpfile_at=$(tmpfile_openat "$cmd")
 	setup "$ROOT/ref-$cmd"
 	want=$(run_cmd "$cmd" git)
 	cd "$ROOT" || exit 2
@@ -93,10 +103,10 @@ for cmd in hash-object mktree commit-tree; do
 			rc=$?
 			chmod -R u+w .git/objects
 		else
-			if [[ $inject == TMPFILE:* ]]; then
+			if [[ -z ${ZIGIT_FAULT_INJECTOR:-} && $inject == TMPFILE:* ]]; then
 				inject="openat:when=$tmpfile_at:${inject#TMPFILE:}"
 			fi
-			out=$(run_cmd "$cmd" strace -f -qq -o /dev/null -e "inject=$inject" "$ZIGIT" 2>"$ROOT/err")
+			out=$(run_cmd "$cmd" inject "$inject" "$ZIGIT" 2>"$ROOT/err")
 			rc=$?
 		fi
 		problems=()
@@ -130,7 +140,7 @@ for fault in write,writev,pwrite64,pwritev:error=ENOSPC rename,renameat,renameat
 	cp .git/config original
 	cp original expected
 	git config -f expected test.key value
-	strace -f -qq -o /dev/null -e "inject=$fault" "$ZIGIT" config test.key value 2>/dev/null
+	inject "$fault" "$ZIGIT" config test.key value 2>/dev/null
 	if [ $? -eq 4 ] &&
 	   test ! -e .git/config.lock && cmp original .git/config &&
 	   "$ZIGIT" config test.key value && cmp expected .git/config; then
