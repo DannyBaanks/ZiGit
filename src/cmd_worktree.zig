@@ -27,32 +27,123 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
     ctx.exit(code);
 }
 
+const wt = @import("worktree.zig");
+const object = @import("object.zig");
+
 const Options = struct {
-    paths: std.ArrayList(Str) = .empty,
+    paths: wt.Names = .empty,
     quiet: bool = false,
     verbose: bool = false,
     nul: bool = false,
     stdin: bool = false,
     nonmatching: bool = false,
     no_index: bool = false,
+    dry: bool = false,
+    force: bool = false,
+    update: bool = false,
+    all: bool = false,
+    no_removal: bool = false,
+    intent: bool = false,
+    ignore_errors: bool = false,
+    chmod: ?bool = null,
+    cached: bool = false,
+    recursive: bool = false,
+    ignore_unmatch: bool = false,
 
     fn parse(s: *State, cmd: Str, args: Args) !Options {
-        var o: Options = .{};
+        var o: Options = .{ .ignore_errors = ci.enabled(s.cfg.get("add", "ignoreerrors") orelse s.cfg.get("add", "ignore-errors"), false) };
         var literal = false;
-        for (args) |arg| {
+        const check = eq(cmd, "check-ignore");
+        const adding = eq(cmd, "add");
+        const removing = eq(cmd, "rm");
+        var i: usize = 0;
+        while (i < args.len) : (i += 1) {
+            const arg = args[i];
             if (literal or arg.len < 2 or arg[0] != '-') {
                 try o.paths.append(s.ctx.gpa, arg);
-            } else if (eq(arg, "--")) {
-                literal = true;
-            } else if (eq(arg, "--quiet")) o.quiet = true else if (eq(arg, "--verbose")) o.verbose = true else if (eq(arg, "--stdin")) o.stdin = true else if (eq(arg, "--non-matching")) o.nonmatching = true else if (eq(arg, "--no-index")) o.no_index = true else {
-                for (arg[1..]) |c| switch (c) {
-                    'q' => o.quiet = true,
-                    'v' => o.verbose = true,
-                    'n' => o.nonmatching = true,
-                    'z' => o.nul = true,
-                    else => return s.usage(cmd),
-                };
+                continue;
             }
+            if (eq(arg, "--")) {
+                literal = true;
+                continue;
+            }
+            if (starts(arg, "--")) {
+                if (check and eq(arg, "--stdin")) {
+                    o.stdin = true;
+                } else if (check and eq(arg, "--non-matching")) {
+                    o.nonmatching = true;
+                } else if (check and eq(arg, "--no-index")) {
+                    o.no_index = true;
+                } else if (!adding and eq(arg, "--quiet")) {
+                    o.quiet = true;
+                } else if (!removing and eq(arg, "--verbose")) {
+                    o.verbose = true;
+                } else if (!check and eq(arg, "--dry-run")) {
+                    o.dry = true;
+                } else if (!check and eq(arg, "--force")) {
+                    o.force = true;
+                } else if (adding and eq(arg, "--update")) {
+                    o.update = true;
+                } else if (adding and (eq(arg, "--all") or eq(arg, "--no-ignore-removal"))) {
+                    o.all = true;
+                    o.no_removal = false;
+                } else if (adding and (eq(arg, "--no-all") or eq(arg, "--ignore-removal"))) {
+                    o.all = false;
+                    o.no_removal = true;
+                } else if (adding and eq(arg, "--intent-to-add")) {
+                    o.intent = true;
+                } else if (adding and eq(arg, "--ignore-errors")) {
+                    o.ignore_errors = true;
+                } else if (adding and eq(arg, "--no-ignore-errors")) {
+                    o.ignore_errors = false;
+                } else if (adding and (eq(arg, "--chmod") or starts(arg, "--chmod="))) {
+                    const mode = if (arg.len > 7) arg[8..] else blk: {
+                        i += 1;
+                        if (i == args.len) return s.usage(cmd);
+                        break :blk args[i];
+                    };
+                    if (!eq(mode, "+x") and !eq(mode, "-x")) return s.fatal("--chmod param '{s}' must be either -x or +x", .{mode});
+                    o.chmod = mode[0] == '+';
+                } else if (removing and eq(arg, "--cached")) {
+                    o.cached = true;
+                } else if (removing and eq(arg, "--ignore-unmatch")) {
+                    o.ignore_unmatch = true;
+                } else return s.usage(cmd);
+                continue;
+            }
+            for (arg[1..]) |c| switch (c) {
+                'q' => if (!adding) {
+                    o.quiet = true;
+                } else return s.usage(cmd),
+                'v' => if (!removing) {
+                    o.verbose = true;
+                } else return s.usage(cmd),
+                'n' => if (check) {
+                    o.nonmatching = true;
+                } else {
+                    o.dry = true;
+                },
+                'z' => if (check) {
+                    o.nul = true;
+                } else return s.usage(cmd),
+                'r' => if (removing) {
+                    o.recursive = true;
+                } else return s.usage(cmd),
+                'u' => if (adding) {
+                    o.update = true;
+                } else return s.usage(cmd),
+                'A' => if (adding) {
+                    o.all = true;
+                    o.no_removal = false;
+                } else return s.usage(cmd),
+                'N' => if (adding) {
+                    o.intent = true;
+                } else return s.usage(cmd),
+                'f' => if (!check) {
+                    o.force = true;
+                } else return s.usage(cmd),
+                else => return s.usage(cmd),
+            };
         }
         return o;
     }
@@ -69,6 +160,17 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
     var s: State = .{ .ctx = ctx, .repo = &repo, .cfg = cfg, .root = root, .prefix = prefix };
     const o = try Options.parse(&s, cmd, args);
     const file = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ repo.path, "index" });
+    const check = eq(cmd, "check-ignore");
+    var lock: ?index.Lock = null;
+    defer if (lock) |*l| l.deinit(ctx.io);
+    if (!check) {
+        const lock_path = try mem.concat(a, u8, &.{ file, ".lock" });
+        lock = index.Lock.acquire(ctx.io, lock_path, file) catch |err| switch (err) {
+            error.PathAlreadyExists => return ci.lockFailed(&s, lock_path),
+            else => return s.fatal("Unable to create '{s}': {t}", .{ lock_path, err }),
+        };
+    }
+    const stamp = if (Dir.cwd().statFile(ctx.io, file, .{})) |st| st.mtime.nanoseconds else |_| 0;
     if (!o.no_index) {
         const raw = Dir.cwd().readFileAlloc(ctx.io, file, a, .unlimited) catch |err| switch (err) {
             error.FileNotFound => null,
@@ -79,7 +181,16 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
             else => return err,
         };
     }
-    return checkIgnore(&s, o);
+    if (check) return checkIgnore(&s, o);
+    const paths = try a.alloc(Str, o.paths.items.len);
+    for (o.paths.items, paths) |arg, *p| p.* = mem.trimEnd(u8, try normalize(&s, arg), "/");
+    try add(&s, o, paths, stamp);
+    if (s.dirty and !o.dry) {
+        if (s.idx.version == 0) s.idx.version = try s.initialVersion();
+        const bytes = try s.idx.encode(a, repo.algo);
+        lock.?.commit(ctx.io, bytes) catch return error.WriteIndex;
+    }
+    return s.code;
 }
 
 fn bare(ctx: *Ctx) error{Reported} {
@@ -107,12 +218,6 @@ fn normalize(s: *State, arg: Str) !Str {
         if (st.kind == .sym_link) return s.fatal("pathspec '{s}' is beyond a symbolic link", .{arg});
     }
     return path;
-}
-
-fn trackedBelow(s: *State, path: Str) !bool {
-    const prefix = try mem.concat(s.ctx.gpa, u8, &.{ path, "/" });
-    const n = s.idx.lower(prefix);
-    return n < s.idx.entries.items.len and starts(s.idx.entries.items[n].path, prefix);
 }
 
 fn checkIgnore(s: *State, o: Options) !u8 {
@@ -150,7 +255,7 @@ fn checkOne(s: *State, o: Options, m: *ignore.Matcher, arg: Str) !bool {
     const normalized = try normalize(s, arg);
     const path = mem.trimEnd(u8, normalized, "/");
     var rule: ?ignore.Rule = null;
-    if (path.len != 0 and s.idx.find(path) == null and !try trackedBelow(s, path)) {
+    if (path.len != 0 and s.idx.find(path) == null and !try wt.trackedBelow(s, path)) {
         const st = s.stat(path, null) catch null;
         rule = try m.match(path, normalized.len != path.len or (st != null and st.?.mode == 0o040000));
     }
@@ -168,4 +273,112 @@ fn checkOne(s: *State, o: Options, m: *ignore.Matcher, arg: Str) !bool {
         try w.writeByte(if (o.nul) 0 else '\n');
     }
     return found;
+}
+
+fn unmatched(s: *State, arg: Str) error{Reported} {
+    return s.fatal("pathspec '{s}' did not match any files", .{arg});
+}
+
+fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
+    const a = s.ctx.gpa;
+    const err = s.ctx.err;
+    if (o.update and o.all) return s.fatal("options '-A' and '-u' cannot be used together", .{});
+    if (paths.len == 0 and !o.update and !o.all) {
+        try err.writeAll("Nothing specified, nothing added.\n");
+        if (ci.enabled(s.cfg.get("advice", "addemptypathspec"), true))
+            try err.writeAll("hint: Maybe you wanted to say 'git add .'?\nhint: Turn this message off by running\nhint: \"git config advice.addEmptyPathspec false\"\n");
+        return;
+    }
+    var scan: wt.Scan = .{ .matcher = try ignore.Matcher.init(s), .paths = paths, .all = true, .adding = true, .force = o.force };
+    var refused: wt.Names = .empty;
+    for (paths, o.paths.items) |path, arg| {
+        if (path.len == 0 or try wt.trackedBelow(s, path)) continue;
+        const old = s.idx.find(path);
+        const st = s.stat(path, old) catch |e| switch (e) {
+            error.UnsupportedFile => continue,
+            else => return e,
+        };
+        if (mem.endsWith(u8, arg, "/") and (st == null or st.?.mode != 0o040000)) return unmatched(s, arg);
+        if (old != null) continue;
+        if (st == null) return unmatched(s, arg);
+        if (o.update or o.force) continue;
+        for (0..path.len + 1) |i| {
+            if (i != path.len and path[i] != '/') continue;
+            const part = path[0..i];
+            if (try scan.matcher.one(part, i != path.len or st.?.mode == 0o040000)) |r| {
+                if (!r.negative) {
+                    try refused.append(a, part);
+                    break;
+                }
+            }
+        }
+    }
+    if (!o.update) try scan.run();
+    // Stage tracked edits and deletions before newly discovered files.
+    const snapshot = try a.dupe(index.Entry, s.idx.entries.items);
+    for (snapshot, 0..) |entry, i| {
+        if (i != 0 and eq(snapshot[i - 1].path, entry.path)) continue;
+        if (!wt.selected(paths, entry.path) or entry.flags & (index.skip | index.assume) != 0 or entry.stat.mode == 0o160000) continue;
+        // Stage 2 carries our mode for a conflicted path.
+        var e = if (entry.stage == 1 and i + 1 < snapshot.len and snapshot[i + 1].stage == 2 and eq(snapshot[i + 1].path, entry.path)) snapshot[i + 1] else entry;
+        if (try wt.stat(s, &e)) |st| {
+            if (o.intent) {
+                if ((o.dry or o.verbose) and entry.flags & index.intent == 0 and try wt.modified(s, e, st, stamp)) try s.ctx.out.print("add '{s}'\n", .{entry.path});
+                continue;
+            }
+            try stage(s, o, entry.path, st, entry, stamp);
+        } else if (!o.no_removal) {
+            if (o.dry or o.verbose) try s.ctx.out.print("remove '{s}'\n", .{entry.path});
+            s.dirty = s.idx.remove(entry.path) or s.dirty;
+        }
+    }
+    if (refused.items.len != 0) {
+        try err.writeAll("The following paths are ignored by one of your .gitignore files:\n");
+        mem.sort(Str, refused.items, {}, wt.less);
+        for (refused.items, 0..) |name, i| {
+            if (i == 0 or !eq(name, refused.items[i - 1])) try err.print("{s}\n", .{name});
+        }
+        if (ci.enabled(s.cfg.get("advice", "addignoredfile"), true))
+            try err.writeAll("hint: Use -f if you really want to add them.\nhint: Turn this message off by running\nhint: \"git config advice.addIgnoredFile false\"\n");
+        s.code = 1;
+    }
+    for (scan.files.items) |path| {
+        const st = try s.stat(path, null) orelse continue;
+        if (st.mode != 0o040000) try stage(s, o, path, st, null, stamp);
+    }
+    if (o.chmod) |plus| {
+        for (s.idx.entries.items) |*e| {
+            if (!wt.selected(paths, e.path)) continue;
+            if (e.stat.mode & 0o170000 != 0o100000) {
+                try err.print("error: cannot chmod {s}x '{s}'\n", .{ if (plus) "+" else "-", e.path });
+                s.code = 255;
+                continue;
+            }
+            e.stat.mode = if (plus) 0o100755 else 0o100644;
+            s.idx.invalidate(e.path);
+            s.dirty = true;
+        }
+    }
+}
+
+fn stage(s: *State, o: Options, path: Str, st: index.Stat, old: ?index.Entry, stamp: i96) !void {
+    const intent = o.intent and old == null;
+    if (old) |e| {
+        if (e.stage == 0 and std.meta.eql(st, e.stat) and
+            @as(i96, st.mtime) * std.time.ns_per_s + st.mtime_ns < stamp and e.flags & index.intent == 0) return;
+    }
+    const data: Str = if (intent) "" else s.content(path, st.mode) catch |e| {
+        try s.ctx.err.print("error: open(\"{s}\"): {s}\n", .{ path, if (e == error.AccessDenied) "Permission denied" else @errorName(e) });
+        return addFailure(s, o, path);
+    };
+    const oid = if (o.dry) object.hash(s.repo.algo, .blob, data) else s.repo.writeObject(.blob, data) catch return addFailure(s, o, path);
+    const e: index.Entry = .{ .path = path, .oid = oid, .stat = if (intent) .{ .mode = st.mode } else st, .flags = if (intent) index.intent else 0 };
+    if ((o.verbose or o.dry) and (old == null or old.?.stage != 0 or !wt.same(old.?, e))) try s.ctx.out.print("add '{s}'\n", .{path});
+    if (!try ci.install(s, .{ .add = true, .replace = true }, e)) return addFailure(s, o, path);
+}
+
+fn addFailure(s: *State, o: Options, path: Str) !void {
+    try s.ctx.err.print("error: unable to index file '{s}'\n", .{path});
+    if (!o.ignore_errors) return s.fatal("adding files failed", .{});
+    s.code = 1;
 }
