@@ -71,7 +71,7 @@ fn packRefs(g: *Graph, all: bool, prune: bool) !void {
         if (id.eql(ref.value.oid.?)) try g.r.commonDir().deleteFile(io, ref.name);
     }
 }
-pub fn writePack(g: *Graph, ids: Str, aggressive: bool) !struct { base: Str, pack: @import("pack.zig").Pack } {
+pub fn writePack(g: *Graph, ids: Str, aggressive: bool, prefix: Str) !struct { base: Str, pack: @import("pack.zig").Pack } {
     const a = g.c.gpa;
     const io = g.c.io;
     const dir = g.r.commonDir();
@@ -81,7 +81,7 @@ pub fn writePack(g: *Graph, ids: Str, aggressive: bool) !struct { base: Str, pac
     const pi = @import("pack_index.zig");
     const files = try pi.build(a, p, .{});
     try (try pi.parse(a, g.r.algo, files.idx)).verify(p);
-    const base = g.fmt("objects/pack/pack-{x}", .{p.sum.bytes()});
+    const base = g.fmt("objects/pack/{s}-{x}", .{ prefix, p.sum.bytes() });
     try dir.createDirPath(io, "objects/pack");
     try write.publish(a, io, &.{
         .{ .dir = dir, .path = g.fmt("{s}.pack", .{base}), .source = data },
@@ -99,7 +99,7 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loo
         if (!quiet) try g.c.out.writeAll("Nothing new to pack.\n");
         return;
     }
-    const result = try writePack(g, out.written(), aggressive);
+    const result = try writePack(g, out.written(), aggressive, "pack");
     const p = result.pack;
     const base = result.base;
     const a = g.c.gpa;
@@ -134,7 +134,7 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loo
         for ([_]Str{ ".idx", ".rev", ".bitmap", ".pack" }) |ext| dir.deleteFile(io, g.fmt("{s}{s}", .{ old.base, ext })) catch |e| if (e != error.FileNotFound) return e;
     }
 }
-fn execute(g: *Graph, cmd: Command, args: Args) !void {
+pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
     const cfg = try refs.readConfig(g.r);
     if (cmd == .stash) return @import("stash.zig").run(g, args);
     if (cmd == .fsck) return @import("fsck.zig").run(g, args);

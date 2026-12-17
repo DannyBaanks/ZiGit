@@ -8,7 +8,7 @@ const starts = @import("transport.zig").starts;
 
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     execute(c, cmd, args) catch |e| switch (e) {
-        error.NoPacks => c.exit(1),
+        error.NoPacks, error.InvalidMidx => c.exit(1),
         else => c.die("{s}: {t}", .{ cmd, e }),
     };
 }
@@ -19,6 +19,8 @@ fn execute(c: *Ctx, cmd: Str, args: Args) !void {
     var g: Graph = .{ .c = c, .r = &r };
     if (eq(cmd, "multi-pack-index")) return @import("midx_store.zig").run(&g, args);
     if (eq(cmd, "unpack-file")) return unpack(&g, args);
+    if (eq(cmd, "maintenance")) return @import("perf_maintenance.zig").run(&g, args);
+    if (eq(cmd, "pack-redundant")) return @import("perf_redundant.zig").run(&g, args);
     return error.UnknownCommand;
 }
 

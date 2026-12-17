@@ -574,7 +574,7 @@ done
 
 # F9. A failed rename may leave a completed pack, but all IDs from
 # before maintenance must still be readable, including staged-only data.
-for operation in repack gc; do
+for operation in repack gc midx-write maintenance-refs maintenance-loose; do
     fixture="$ROOT/maint-$operation"
     git init -qb main "$fixture" && cd "$fixture" &&
     echo base >file && git add file && git commit -qm base &&
@@ -583,6 +583,9 @@ for operation in repack gc; do
     git cat-file --batch-all-objects --batch-check | sort >"$ROOT/maint-ids" || exit 2
     args=(repack -adn)
     [[ $operation == gc ]] && args=(gc --quiet)
+    [[ $operation == midx-write ]] && args=(multi-pack-index write)
+    [[ $operation == maintenance-refs ]] && args=(maintenance run --task=pack-refs)
+    [[ $operation == maintenance-loose ]] && args=(maintenance run --task=loose-objects)
     cp -a "$fixture" "$fixture-probe" && cd "$fixture-probe" || exit 2
     trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
     mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")

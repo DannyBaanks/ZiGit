@@ -162,7 +162,7 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("cmd_worktree.zig").run(&ctx, "add", args);
     } else if (std.mem.eql(u8, cmd, "fsck-objects")) {
         @import("cmd_maint.zig").run(&ctx, "fsck", args);
-    } else if (std.mem.eql(u8, cmd, "multi-pack-index") or std.mem.eql(u8, cmd, "unpack-file") or std.mem.eql(u8, cmd, "for-each-repo")) {
+    } else if (std.mem.eql(u8, cmd, "pack-redundant") or std.mem.eql(u8, cmd, "maintenance") or std.mem.eql(u8, cmd, "multi-pack-index") or std.mem.eql(u8, cmd, "unpack-file") or std.mem.eql(u8, cmd, "for-each-repo")) {
         @import("cmd_perf.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_maint.zig").handles(cmd)) {
         @import("cmd_maint.zig").run(&ctx, cmd, args);

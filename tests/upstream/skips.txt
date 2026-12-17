@@ -2440,3 +2440,40 @@ t0007.17 MINGW shell paths are unavailable on Linux.
 t0007.3? AUTOIDENT: runs only where Git cannot derive an identity from the host (same answer as git var here).
 t5318.62 Split commit graphs and merging their generation overflow tables are not implemented.
 t5318.100 Writing changed-path Bloom filters is not implemented.
+
+# F12 perf
+t7900.2 requires Trace2 child command events
+t7900.3 requires Trace2 child command events
+t7900.4 requires Trace2 child command events
+t7900.5 requires Trace2 child command events
+t7900.6 requires Trace2 child command events
+t7900.7 requires Trace2 child command events
+t7900.10 prefetch and remote scheduling unsupported
+t7900.11 prefetch and remote scheduling unsupported
+t7900.13 requires Trace2 child command events
+t7900.15 EXPENSIVE 2 GiB fixture exceeds scratch budget
+t7900.16 requires Trace2 child command events
+t7900.17 requires Trace2 child command events
+t7900.18 requires Trace2 child command events
+t7900.19 schedule options and inheritance unsupported
+t7900.20 schedule options and inheritance unsupported
+t7900.21 schedule options and inheritance unsupported
+t7900.22 schedule options and inheritance unsupported
+t7900.27 scheduler integration explicitly out of scope
+t7900.28 scheduler integration explicitly out of scope
+t7900.29 scheduler integration explicitly out of scope
+t7900.30 scheduler integration explicitly out of scope
+t7900.31 scheduler integration explicitly out of scope
+t7900.32 scheduler integration explicitly out of scope
+t7900.33 scheduler integration explicitly out of scope
+t7900.34 scheduler integration explicitly out of scope
+t7900.35 scheduler integration explicitly out of scope
+t7900.36 scheduler integration explicitly out of scope
+t7900.37 scheduler integration explicitly out of scope
+t7900.41 scheduler integration explicitly out of scope
+t7900.12 initial repack needs the commits from skipped Trace2 setup in .7
+t5319.22 no cleanup of MIDX bitmap reverse-index sidecars in alternate stores
+t5319.59 forced large offset requires accepting a deliberately checksum-invalid pack index
+t5319.60 needs the synthetic large-offset store from .59
+t5319.61 needs the synthetic large-offset store from .59
+t5319.88 needs the synthetic large-offset store from .59

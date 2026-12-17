@@ -45,3 +45,32 @@ TZ=Asia/Kathmandu $G commit -qm local --allow-empty &&
 git cat-file -p HEAD | awk "/^(author|committer)/ {print \$NF}" &&
 rm -rf .git
 '
+t perf.maintenance-refs exact '
+git init -q && git commit -qm one --allow-empty && git branch other &&
+git config maintenance.gc.enabled false && git config maintenance.pack-refs.enabled true &&
+$G maintenance run && cat .git/packed-refs
+'
+t perf.maintenance-config exact '
+git init -q && $G maintenance register --config-file cfg &&
+git config -f cfg --get-all maintenance.repo && $G maintenance unregister --config-file cfg &&
+$G maintenance unregister --config-file cfg --force
+'
+t perf.maintenance-invalid exact 'git init -q && $G maintenance run --task=missing'
+t perf.maintenance-duplicate exact 'git init -q && $G maintenance run --task=gc --task=gc'
+t perf.maintenance-auto exact '
+git init -q && git commit -qm one --allow-empty &&
+$G maintenance run --auto && git count-objects -v
+'
+t perf.maintenance-loose exact '
+git init -q && git commit -qm one --allow-empty &&
+$G maintenance run --task=loose-objects >pack-id && test -s pack-id && git count-objects -v | grep -E "^(count|packs|in-pack):" &&
+$G maintenance run --task=loose-objects >pack-id && test ! -s pack-id && git count-objects -v | grep -E "^(count|packs|in-pack):" &&
+git fsck --strict && rm -rf .git/objects/pack
+'
+t perf.maintenance-graph exact '
+git init -q && git commit -qm one --allow-empty &&
+$G maintenance run --task=commit-graph && git commit-graph verify &&
+git rev-list --all --count && rm -rf .git/objects/info
+'
+t perf.redundant exact 'git init -q && $G pack-redundant --i-still-use-this --all </dev/null'
+t perf.redundant-refuse exact 'git init -q && $G pack-redundant --all </dev/null'

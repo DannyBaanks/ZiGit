@@ -40,14 +40,17 @@ fn publish(g: *Graph, dir: Dir, lock: *@import("index.zig").Lock, opt: Options, 
     }
     mem.sort(Str, names.items, {}, less);
     var rows: std.AutoArrayHashMapUnmanaged(Oid, m.Entry) = .empty;
-    const ages = try a.alloc(i64, names.items.len);
+    const ages = try a.alloc(i96, names.items.len);
     var preferred: ?usize = null;
     for (names.items, 0..) |name, i| {
         const idx = try g.r.pack_cache.idx.load(dir, c.io, name, g.r.algo);
         const path = g.fmt("{s}.pack", .{base(name)});
-        ages[i] = @intCast(@divFloor((try dir.statFile(c.io, path, .{})).mtime.nanoseconds, std.time.ns_per_s));
+        ages[i] = (try dir.statFile(c.io, path, .{})).mtime.nanoseconds;
         if (opt.preferred) |p| if (eq(name, p) or eq(path, p)) {
-            if (idx.rows.len == 0) return error.EmptyPreferredPack;
+            if (idx.rows.len == 0) {
+                try c.err.print("error: cannot select preferred pack with no objects: {s}\n", .{name});
+                return error.NoPacks;
+            }
             preferred = i;
         };
         for (idx.rows) |row| {
@@ -131,19 +134,89 @@ pub fn run(g: *Graph, args: Args) !void {
     if (opt.progress) try c.err.print("multi-pack-index {s}\n", .{action});
     var lock = if (!checking) try @import("index.zig").Lock.acquire(c.io, g.fmt("{s}.lock", .{path}), path) else undefined;
     defer if (!checking) lock.deinit(c.io);
-    if (writing) return publish(g, dir, &lock, opt, &.{});
+    if (writing) {
+        if (dir.readFileAlloc(c.io, m.file, c.gpa, .limited(128 << 20))) |old| {
+            if (@import("pack.zig").checked(g.r.algo, old)) |_| {} else |_| try c.err.writeAll("warning: multi-pack-index checksum mismatch\n");
+        } else |_| {}
+        return publish(g, dir, &lock, opt, &.{});
+    }
     const raw = dir.readFileAlloc(c.io, m.file, c.gpa, .unlimited) catch |e| if (e == error.FileNotFound) return else return e;
+    if (checking) {
+        check(g, dir, raw) catch |e| {
+            const reason: Str = switch (e) {
+                error.BadSignature => "invalid multi-pack-index signature",
+                error.BadVersion => "unsupported multi-pack-index version",
+                error.BadHash => "invalid hash version",
+                error.BadTable => "final chunk has non-zero id",
+                error.EarlyEnd => "terminating chunk id appears earlier than expected",
+                error.BadChunk => "improper chunk offset(s)",
+                error.MissingNames => "required pack-name chunk missing",
+                error.BadName => "invalid pack name or pack names out of order",
+                error.FileNotFound => "failed to load pack",
+                error.BadFanout => "oid fanout out of order",
+                error.BadOrder => "oid lookup out of order",
+                error.BadPackId => "bad pack-int-id",
+                error.BadOffset, error.IncorrectOffset, error.MissingBase => "incorrect object offset",
+                error.Checksum => "incorrect checksum",
+                else => @errorName(e),
+            };
+            try c.err.print("error: {s}\n", .{reason});
+            return error.InvalidMidx;
+        };
+        return;
+    }
     const v = try m.parse(c.gpa, g.r.algo, raw);
     try verify(g, dir, v);
-    if (checking) return;
+
     const cwd = try std.process.currentPathAlloc(c.io, c.gpa);
     if (!eq(try std.fs.path.resolve(c.gpa, &.{ cwd, root }), normal)) return error.ExternalStore;
     if (eq(action, "expire")) return expire(g, dir, v, &lock);
     if (v.names.len < 2) return;
-    if (opt.batch != 0) return error.UnsupportedBatch;
+    if (opt.batch < 0) return error.BadBatch;
+    const limit: u64 = @intCast(opt.batch);
+    const Candidate = struct {
+        id: usize,
+        age: i96,
+        size: u64,
+        fn earlier(_: void, x: @This(), y: @This()) bool {
+            return x.age < y.age;
+        }
+    };
+    const counts = try c.gpa.alloc(usize, v.names.len);
+    @memset(counts, 0);
+    for (0..v.len()) |j| counts[v.entry(j).pack_id] += 1;
+    var candidates: std.ArrayList(Candidate) = .empty;
+    for (v.names, 0..) |name, j| {
+        if (try protected(g, dir, name)) continue;
+        const st = try dir.statFile(c.io, g.fmt("{s}.pack", .{base(name)}), .{});
+        const idx = try g.r.pack_cache.idx.load(dir, c.io, name, g.r.algo);
+        if (idx.rows.len == 0) continue;
+        const size: u64 = @intCast(@as(u128, st.size) * counts[j] / idx.rows.len);
+        if (limit != 0 and size >= limit) continue;
+        try candidates.append(c.gpa, .{ .id = j, .age = st.mtime.nanoseconds, .size = size });
+    }
+    mem.sort(Candidate, candidates.items, {}, Candidate.earlier);
+    @memset(counts, 0);
+    var total: u64 = 0;
+    var selected: usize = 0;
+    for (candidates.items) |p| {
+        counts[p.id] = 1;
+        selected += 1;
+        total +|= p.size;
+        if (limit != 0 and total >= limit) break;
+    }
+    if (selected < 2) return;
     var ids: std.Io.Writer.Allocating = .init(c.gpa);
-    for (0..v.len()) |j| try ids.writer.print("{x}\n", .{v.entry(j).id.bytes()});
-    const name = try @import("cmd_maint.zig").writePack(g, ids.written(), false);
+    for (0..v.len()) |j| if (counts[v.entry(j).pack_id] != 0) try ids.writer.print("{x}\n", .{v.entry(j).id.bytes()});
+    const name = try @import("cmd_maint.zig").writePack(g, ids.written(), false, "pack");
     opt.preferred = g.fmt("{s}.idx", .{std.fs.path.basename(name.base)});
     try publish(g, dir, &lock, opt, &.{});
+}
+
+fn check(g: *Graph, dir: Dir, raw: Str) !void {
+    const h = g.r.algo.len();
+    if (raw.len < h) return error.Truncated;
+    const v = try m.structure(g.c.gpa, g.r.algo, raw[0 .. raw.len - h]);
+    try verify(g, dir, v);
+    _ = try @import("pack.zig").checked(g.r.algo, raw);
 }

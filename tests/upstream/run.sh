@@ -17,7 +17,7 @@ skips=$(awk '
     # "tNNNN.M?" marks a skip that depends on the host (a test prerequisite
     # such as AUTOIDENT): accepted when it happens, not forced, not required.
     { key = $1; optional = sub(/\?$/, "", key) }
-    key !~ /^(t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
+    key !~ /^(t5319|t5323|t7900|t0068|t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -43,6 +43,7 @@ cli_target () {
     case "$SUITE:$2" in t0012*:-h|t0012*:--help) return 0 ;; esac
     case "$SUITE:$1" in
         t1091*:sparse-checkout|t1091*:worktree|t781[02]*:grep|t7001*:mv|t7300*:clean|t240*:worktree|t2404*:config|t2407*:branch) return 0 ;;
+        t5319*:multi-pack-index|t7900*:maintenance|t0068*:for-each-repo|t5323*:pack-redundant) return 0 ;;
         t5318*:commit-graph) return 0 ;;
         t0007*:var) return 0 ;;
         t6050*:replace|t6050*:cat-file|t6050*:show) return 0 ;;
@@ -69,7 +70,7 @@ case "$SUITE" in
         }
         if hist_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
-    t5318-*|t0007-*|t6050-*|t9300-*|t9350-*|t500[0-4]-*|t5607-*|t6020-*|t1091-*|t781[02]-*|t7001-*|t7300-*|t240[0-7]-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
+    t5319-*|t7900-*|t0068-*|t5323-*|t5318-*|t0007-*|t6050-*|t9300-*|t9350-*|t500[0-4]-*|t5607-*|t6020-*|t1091-*|t781[02]-*|t7001-*|t7300-*|t240[0-7]-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
         if cli_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
 esac
@@ -206,7 +207,8 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-ascii t7001-mv t7300-clean t2400-worktree-add t2401-worktree-prune t2402-worktree-list t2403-worktree-move t2404-worktree-config t2405-worktree-submodule t2406-worktree-repair t2407-worktree-heads \
+for script in t5319-multi-pack-index t7900-maintenance t0068-for-each-repo t5323-pack-redundant \
+              t1091-sparse-checkout-builtin t7810-grep t7812-grep-icase-non-ascii t7001-mv t7300-clean t2400-worktree-add t2401-worktree-prune t2402-worktree-list t2403-worktree-move t2404-worktree-config t2405-worktree-submodule t2406-worktree-repair t2407-worktree-heads \
               t7513-interpret-trailers t4150-am t4151-am-abort t4152-am-subjects t0030-stripspace t5100-mailinfo t4204-patch-id t4014-format-patch t4100-apply-stat t4101-apply-nonl t4102-apply-rename t4103-apply-binary t4104-apply-boundary \
               t4105-apply-fuzz t4106-apply-stdin t4107-apply-ignore-whitespace t4108-apply-threeway t4109-apply-multifrag \
               t4110-apply-scan t4111-apply-subdir t4112-apply-renames t4113-apply-ending t4114-apply-typechange \

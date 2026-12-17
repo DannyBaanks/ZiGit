@@ -56,11 +56,20 @@ pub const View = struct {
 };
 
 pub fn parse(a: A, algo: o.Algo, raw: Str) !View {
-    const data = try pack.checked(algo, raw);
-    if (data.len < 12 or !mem.eql(u8, data[0..4], "MIDX") or data[4] != 1 or data[5] != version(algo) or data[7] != 0) return error.BadHeader;
+    return structure(a, algo, try pack.checked(algo, raw));
+}
+
+/// Verification diagnoses individual chunks before reporting a bad trailer.
+/// Mutators and ordinary readers always call parse first.
+pub fn structure(a: A, algo: o.Algo, data: Str) !View {
+    if (data.len < 12 or !mem.eql(u8, data[0..4], "MIDX")) return error.BadSignature;
+    if (data[4] != 1 or data[7] != 0) return error.BadVersion;
+    if (data[5] != version(algo)) return error.BadHash;
     const n: usize = data[6];
     const table = 24 + n * 12;
-    if (data.len < table or word(data, table - 12) != 0) return error.BadTable;
+    if (data.len < table) return error.BadChunk;
+    for (0..n) |i| if (word(data, 12 + i * 12) == 0) return error.EarlyEnd;
+    if (word(data, table - 12) != 0) return error.BadTable;
     var chunks = [_]Str{""} ** tags.len;
     for (0..n) |i| {
         const p = 12 + i * 12;
@@ -73,6 +82,7 @@ pub fn parse(a: A, algo: o.Algo, raw: Str) !View {
         };
     }
     const count: usize = word(data, 8);
+    if (chunks[0].len == 0) return error.MissingNames;
     if (count == 0 or count > chunks[0].len / 5 or chunks[1].len != 1024) return error.BadPacks;
     const names = try a.alloc(Str, count);
     var rest = chunks[0];
@@ -92,7 +102,8 @@ pub fn parse(a: A, algo: o.Algo, raw: Str) !View {
         const low = word(v.offsets, i * 8 + 4);
         if (v.large.len != 0 and low >= 1 << 31 and (low & 0x7fffffff) >= v.large.len / 8) return error.BadOffset;
         const e = v.entry(i);
-        if (e.pack_id >= count or e.offset < 12) return error.BadOffset;
+        if (e.pack_id >= count) return error.BadPackId;
+        if (e.offset < 12) return error.BadOffset;
         if (i > 0 and !Entry.less({}, v.entry(i - 1), e)) return error.BadOrder;
         freq[e.id.raw[0]] += 1;
     }
