@@ -1,0 +1,75 @@
+//! Only repository/user configuration supplies commands. The attribute
+//! selects a driver, and %f expands to one shell-quoted pathname.
+const std = @import("std");
+const ci = @import("cmd_index.zig");
+const State = ci.State;
+const Str = []const u8;
+const Value = @import("attr.zig").Value;
+
+fn expand(s: *State, command: Str, path: Str) !Str {
+    if (std.mem.indexOfScalar(u8, command, '%') == null) return command;
+    var out = std.Io.Writer.Allocating.init(s.ctx.gpa);
+    const w = &out.writer;
+    var i: usize = 0;
+    while (i < command.len) : (i += 1) {
+        if (command[i] == '%' and i + 1 < command.len) switch (command[i + 1]) {
+            'f' => {
+                try w.writeByte('\'');
+                for (path) |c| {
+                    if (c == '\'' or c == '!') try w.writeAll(&.{ '\'', '\\', c, '\'' }) else try w.writeByte(c);
+                }
+                try w.writeByte('\'');
+                i += 1;
+                continue;
+            },
+            '%' => i += 1,
+            else => {},
+        };
+        try w.writeByte(command[i]);
+    }
+    return out.written();
+}
+
+// Positional writes leave the input descriptor at offset zero. An anonymous
+// input file lets commands produce arbitrary output before reading stdin,
+// or exit without reading it. No filename, lock or pipe writer to clean up.
+fn run(s: *State, cmd: Str, data: Str, filter_name: ?Str) !?Str {
+    const io = s.ctx.io;
+    const linux = std.os.linux;
+    const fd = linux.memfd_create("zigit-filter", linux.MFD.CLOEXEC);
+    if (linux.errno(fd) != .SUCCESS) return error.FilterInput;
+    const input = std.Io.File{ .handle = @intCast(fd), .flags = .{ .nonblocking = false } };
+    defer input.close(io);
+    try input.writePositionalAll(io, data, 0);
+    try s.ctx.err.flush();
+    var child = try std.process.spawn(io, .{ .argv = &.{ "/bin/sh", "-c", cmd }, .cwd = .{ .path = s.root }, .stdin = .{ .file = input }, .stdout = .pipe });
+    defer child.kill(io);
+    var buf: [8192]u8 = undefined;
+    var reader = child.stdout.?.readerStreaming(io, &buf);
+    const output = try reader.interface.allocRemaining(s.ctx.gpa, .unlimited);
+    const term = try child.wait(io);
+    switch (term) {
+        .exited => |code| {
+            if (code == 0) return output;
+            if (filter_name) |name| try s.ctx.err.print("error: external filter '{s}' failed {d}\n", .{ name, code });
+        },
+        else => {},
+    }
+    return null;
+}
+
+pub fn apply(s: *State, path: Str, driver: Value, data: Str, comptime direction: Str) !Str {
+    if (driver != .value) return data;
+    const section = try std.mem.concat(s.ctx.gpa, u8, &.{ "filter.", driver.value });
+    const required = ci.enabled(s.cfg.get(section, "required"), false);
+    const command = s.cfg.get(section, direction) orelse "";
+    const process = s.cfg.get(section, "process") orelse "";
+    if (command.len != 0 and process.len == 0) {
+        const cmd = try expand(s, command, path);
+        if (try run(s, cmd, data, command)) |bytes| return bytes;
+        try s.ctx.err.print("error: external filter '{s}' failed\n", .{command});
+    }
+    if (!required) return data;
+    if (comptime std.mem.eql(u8, direction, "clean")) return s.fatal("{s}: clean filter '{s}' failed", .{ path, driver.value });
+    return s.fatal("{s}: smudge filter {s} failed", .{ path, driver.value });
+}

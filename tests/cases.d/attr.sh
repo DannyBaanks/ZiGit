@@ -123,3 +123,35 @@ git add .gitattributes 2>/dev/null && git commit -qm before &&
 git rm -q .gitattributes && printf "one\r\n" >f && git add f && git commit -qm after &&
 git checkout -q HEAD^ && $G checkout -q master && cat f
 '
+t attr.filters exact '
+git init -q && git config filter.rot.clean "tr a-z A-Z" &&
+git config filter.rot.smudge "tr A-Z a-z" && git config filter.rot.required true &&
+echo "*.rot filter=rot text eol=crlf" >.gitattributes &&
+mkdir sub && printf "abc\r\n" >sub/f.rot && (cd sub && $G add f.rot) &&
+git show :sub/f.rot && rm sub/f.rot && $G checkout -- sub/f.rot && cat sub/f.rot &&
+printf "def\r\n" >sub/f.rot && $G diff
+'
+t attr.filter-path exact '
+git init -q && git config filter.args.clean "echo %f; cat" &&
+echo "* filter=args" >.gitattributes && name="a !b \$var $(printf "\047") ;" &&
+echo payload >"$name" && $G hash-object "$name" && $G add "$name" && git show ":$name"
+'
+t attr.required exact '
+git init -q && git config filter.fail.clean false && git config filter.fail.required true &&
+echo "* filter=fail" >.gitattributes && echo data >f &&
+{ $G add f; echo $?; } && test ! -e .git/index.lock && git ls-files --stage
+'
+t attr.smudge-fail exact '
+git init -q && echo data >f && git add f && rm f &&
+echo "* filter=fail" >.gitattributes && git config filter.fail.clean cat && git config filter.fail.required true &&
+{ $G checkout -- f; echo $?; } && test ! -e .git/index.lock && test ! -e f
+'
+t attr.optional exact '
+git init -q && git config filter.opt.clean "echo %f; exit 2" &&
+echo "* filter=opt" >.gitattributes && echo data >f && $G add f && git show :f
+'
+t attr.empty-filter exact '
+git init -q && git config filter.head.clean "echo header; cat" &&
+git config filter.head.smudge "sed 1d" && echo "* filter=head" >.gitattributes &&
+>empty && $G add empty && git show :empty && rm empty && $G checkout-index empty && cat empty
+'

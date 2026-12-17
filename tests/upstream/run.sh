@@ -140,7 +140,7 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t0003-attributes t0020-crlf t0027-auto-crlf t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
+for script in t0003-attributes t0020-crlf t0021-conversion t0027-auto-crlf t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
               t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
               t1003-read-tree-prefix t3006-ls-files-long \
               t0001-init t7501-commit-basic-functionality t7502-commit-porcelain t4202-log t4205-log-pretty-formats \

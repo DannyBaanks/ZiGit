@@ -7,7 +7,7 @@ const State = ci.State;
 const attr = @import("attr.zig");
 const Oid = @import("object.zig").Oid;
 const Str = []const u8;
-const eq = @import("worktree.zig").eq;
+const filter = @import("convert_filter.zig");
 
 pub const Action = enum { inspect, diff, write, renormalize };
 
@@ -135,7 +135,7 @@ fn ident(s: *State, data: Str, id: ?Oid) !Str {
 pub fn clean(s: *State, path: Str, mode: u32, raw: Str, action: Action) !Str {
     if (mode & 0o170000 != 0o100000) return raw;
     const attrs = try attr.lookup(s, path);
-    var data = raw;
+    var data = try filter.apply(s, path, attrs.get("filter"), raw, "clean");
     if (Eol.policy(s, attrs)) |policy| data = try policy.normalize(s, path, data, action);
     if (attrs.get("ident") == .set) data = try ident(s, data, null);
     return data;
@@ -147,5 +147,5 @@ pub fn smudge(s: *State, e: @import("index.zig").Entry, raw: Str) !Str {
     var data = raw;
     if (attrs.get("ident") == .set) data = try ident(s, data, e.oid);
     if (Eol.policy(s, attrs)) |policy| data = try policy.expand(s, data);
-    return data;
+    return filter.apply(s, e.path, attrs.get("filter"), data, "smudge");
 }
