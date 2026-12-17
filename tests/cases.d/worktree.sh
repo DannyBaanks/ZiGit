@@ -134,3 +134,79 @@ t worktree.rm-parent-link exact '
 t worktree.rm-became-dir exact '
  git init -q; touch f; git add f; rm f; mkdir f; touch f/child; $G rm f; echo $?; ls f; git ls-files'
 t worktree.rm-lock exact 'git init -q; touch f; git add f; touch .git/index.lock; $G rm -f f; echo $?; ls; git ls-files'
+
+t worktree.status-empty exact 'git init -q; $G status; $G status -sb; $G status --porcelain=v2 --branch'
+t worktree.status-unborn exact '
+ git init -q -b next; echo hi >file; git add file; echo new >file; touch other; $G status; $G status -sb; $G status --porcelain=v2 -b'
+t worktree.status-clean exact '
+ git init -q; touch x; git add x; git commit -qm base; $G status; $G status -uno; $G status -sb'
+t worktree.status-mixed exact '
+ git init -q; touch a b c; git add .; git commit -qm base; git rm -q a; echo first >b; echo new >d; git add b d
+ echo second >b; rm c; touch other; $G status; $G status --porcelain; $G status --porcelain=v2 -b'
+t worktree.status-intent exact '
+ git init -q; echo x >a; echo x >b; git add -N a b; rm b; $G status --porcelain=v2; $G status; $G status -s'
+t worktree.status-ignored exact '
+ git init -q; mkdir -p dir/sub mixed only; touch dir/sub/a mixed/hi mixed/foo.o only/foo.o
+ printf "*.o\ndir/\n" >.gitignore; $G status --ignored; $G status -s --ignored -uall; $G status --porcelain=v2 --ignored=matching'
+t worktree.status-untracked exact '
+ git init -q; mkdir -p a/b c; touch a/b/file c/f; $G status --untracked-files=no; $G status --short --untracked-files=normal; $G status --porcelain --untracked-files=all'
+t worktree.status-filter exact '
+ git init -q; mkdir d; touch a d/f d/g; git add a d/f; $G status -s -- d; $G status --porcelain=v2 -- d/f'
+t worktree.status-subdir exact '
+ git init -q; mkdir -p d/a other; touch top d/a/file other/c; git add top; cd d; $G status; $G status -sb; $G status --porcelain=v1; $G status -sz'
+t worktree.status-quote exact '
+ git init -q; touch "a b" "ñ" "$(printf "tab\tname")"; git add "a b"; $G status; $G status -s; $G status --porcelain=v2; git config core.quotePath false; $G status --porcelain'
+t worktree.status-zero exact '
+ git init -q; touch "one two" "$(printf "a\nb")"; git add "one two"; $G status -zb; $G status --porcelain=v2 -b -z'
+t worktree.status-symlink exact '
+ git init -q; touch f; ln -s a l; git add .; git commit -qm base; rm f l; ln -s hi f; ln -s b l
+ $G status; $G status --porcelain=v2; git add f; $G status --short'
+t worktree.status-modes exact '
+ git init -q; touch f; git add f; git commit -qm base; chmod +x f; $G status --porcelain=v2; git config core.filemode false; $G status'
+t worktree.status-detached exact '
+ git init -q; touch a; git add .; git commit -qm base; git checkout -q --detach; $G status; $G status -sb; $G status --porcelain=v2 -b'
+t worktree.status-tag exact '
+ git init -q; touch a; git add .; git commit -qm base; git tag start; git checkout -q start; $G status; git commit -qm next --allow-empty; $G status'
+t worktree.status-track exact '
+ git init -q; touch a; git add .; git commit -qm base; git branch up; git branch --set-upstream-to=up >/dev/null
+ $G status; $G status -sb; git commit --allow-empty -qm ahead; $G status --porcelain=v2 -b; $G status -sb; $G status'
+t worktree.status-diverge exact '
+ git init -q; git commit --allow-empty -qm base; git checkout -qb other; git commit --allow-empty -qm ahead
+ git checkout -q master; git commit --allow-empty -qm behind; git branch --set-upstream-to=other >/dev/null
+ $G status; $G status -sb; $G status --porcelain=v2 --branch; $G status --porcelain=v2 -b --no-ahead-behind'
+t worktree.status-upstream-gone exact '
+ git init -q; git commit --allow-empty -qm base; git config branch.master.remote .; git config branch.master.merge refs/heads/gone
+ $G status; $G status -sb; $G status --porcelain=v2 -b'
+t worktree.status-unmerged exact '
+ git init -q; echo base >a; git add a; git commit -qm base; git checkout -qb other; echo theirs >a; git commit -qam other
+ git checkout -q master; echo ours >a; git commit -qam main; git merge other >/dev/null; $G status; $G status -s; $G status --porcelain=v2'
+t worktree.status-hints exact '
+ git init -q; git config advice.statusHints false; $G status; touch a; $G status; git add a; $G status; $G status -uno'
+t worktree.status-config exact '
+ git init -q; touch a; git config status.short true; git config status.branch true; $G status; $G status --porcelain; $G status --no-short'
+t worktree.status-stash exact '
+ git init -q; echo text >a; git add .; git commit -qm base; echo other >a; git stash -q; $G status --show-stash; $G status --porcelain=v2 --branch --show-stash'
+t worktree.status-invalid exact '
+ git init -q; $G status --ignored=bad; $G status --untracked-files=weird; $G status --porcelain=bogus; $G status --long -z'
+t worktree.status-refresh exact '
+ git init -q; echo one >a; git add a; git commit -qm base; touch -d @1000000000 a
+ cp .git/index snapshot; $G status -uno; cmp -s .git/index snapshot; echo $?; cp .git/index refreshed
+ git status -uno >/dev/null; cmp refreshed .git/index'
+t worktree.status-lock exact '
+ git init -q; echo one >a; git add a; git commit -qm base; touch -d @1000000000 a
+ cp .git/index snapshot; echo held >.git/index.lock; $G status -uno; cmp .git/index snapshot; cat .git/index.lock'
+t worktree.status-optional exact '
+ git init -q; echo one >a; git add a; touch -d @1000000000 a; cp .git/index snapshot
+ GIT_OPTIONAL_LOCKS=0 $G status -uno; cmp .git/index snapshot; test ! -e .git/index.lock'
+t worktree.status-racy-clean exact '
+ git init -q; echo clean >a; git add a; git commit -qm base; touch -d @1000000000 .git/index
+ $G status -uno; test "$(stat -c %Y .git/index)" != 1000000000 && echo refreshed'
+t worktree.status-racy-dirty exact '
+ git init -q; git config core.trustctime false; echo one >a; touch -d @1000000000.100 a; git add a; git commit -qm base
+ echo two >a; touch -d @1000000000.100 a; touch -d @1000000000.900 .git/index
+ $G status --short; git ls-files --debug | grep size; $G status --short; git status --short'
+t worktree.status-stat-hit exact '
+ git init -q; git config core.trustctime false; echo one >a; touch -d @1000000000 a; git add a; git commit -qm base
+ echo two >a; touch -d @1000000000 a; $G status'
+t worktree.status-sha256 exact '
+ git init -q --object-format=sha256; echo a >a; git add a; git commit -qm base; rm a; touch b; git add b; $G status --porcelain=v2 --branch'

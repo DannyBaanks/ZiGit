@@ -144,13 +144,17 @@ pub fn same(a: index.Entry, b: index.Entry) bool {
 // Entries as new as the index can be rewritten within one timestamp tick.
 // Verify those contents even on a full stat hit. Size zero also represents
 // an entry smudged on an earlier index write.
+pub fn racy(st: index.Stat, stamp: i96) bool {
+    // The Git 2.43 Linux oracle compares whole seconds for this test.
+    return stamp != 0 and st.mtime != 0 and st.mtime >= @divFloor(stamp, std.time.ns_per_s);
+}
+
 pub fn modified(s: *State, e: index.Entry, now: index.Stat, stamp: i96) !bool {
     const old = e.stat;
     if (old.mode == 0o160000) return false;
     if (old.mode != now.mode or e.flags & index.intent != 0) return true;
     if (old.size != 0 and old.size != now.size) return true;
-    const mtime = @as(i96, now.mtime) * std.time.ns_per_s + now.mtime_ns;
-    if (mtime < stamp and mem.eql(u32, &.{ old.mtime, old.mtime_ns, old.size, old.ino, old.uid, old.gid }, &.{ now.mtime, now.mtime_ns, now.size, now.ino, now.uid, now.gid }) and
+    if (!racy(old, stamp) and mem.eql(u32, &.{ old.mtime, old.mtime_ns, old.size, old.ino, old.uid, old.gid }, &.{ now.mtime, now.mtime_ns, now.size, now.ino, now.uid, now.gid }) and
         (!ci.enabled(s.cfg.get("core", "trustctime"), true) or (old.ctime == now.ctime and old.ctime_ns == now.ctime_ns))) return false;
     return s.changed(e, now);
 }

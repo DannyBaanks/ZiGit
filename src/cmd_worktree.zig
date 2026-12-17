@@ -158,14 +158,15 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
     if (ctx.env.get("GIT_WORK_TREE") == null and (eq(cwd, repo.path) or (starts(cwd, repo.path) and cwd[repo.path.len] == '/'))) return bare(ctx);
     const prefix = if (cwd.len > root.len and starts(cwd, root) and cwd[root.len] == '/') try mem.concat(a, u8, &.{ cwd[root.len + 1 ..], "/" }) else "";
     var s: State = .{ .ctx = ctx, .repo = &repo, .cfg = cfg, .root = root, .prefix = prefix };
-    const o = try Options.parse(&s, cmd, args);
+    const status = if (eq(cmd, "status")) try @import("status.zig").Options.parse(&s, args) else null;
+    const o = if (status) |opts| Options{ .paths = opts.paths } else try Options.parse(&s, cmd, args);
     const file = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ repo.path, "index" });
     const check = eq(cmd, "check-ignore");
     var lock: ?index.Lock = null;
     defer if (lock) |*l| l.deinit(ctx.io);
-    if (!check) {
+    if (!check and (status == null or ci.enabled(ctx.env.get("GIT_OPTIONAL_LOCKS"), true))) {
         const lock_path = try mem.concat(a, u8, &.{ file, ".lock" });
-        lock = index.Lock.acquire(ctx.io, lock_path, file) catch |err| switch (err) {
+        lock = index.Lock.acquire(ctx.io, lock_path, file) catch |err| if (status != null) null else switch (err) {
             error.PathAlreadyExists => return ci.lockFailed(&s, lock_path),
             else => return s.fatal("Unable to create '{s}': {t}", .{ lock_path, err }),
         };
@@ -189,11 +190,21 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !u8 {
         p.* = mem.trimEnd(u8, path, "/");
         if (removing and path.len != p.len and !try wt.trackedBelow(&s, p.*)) p.* = path;
     }
-    if (eq(cmd, "rm")) try remove(&s, o, paths, stamp) else try add(&s, o, paths, stamp);
-    if (s.dirty and !o.dry) {
+    if (status) |opts| try opts.run(&s, paths, stamp) else if (eq(cmd, "rm")) try remove(&s, o, paths, stamp) else try add(&s, o, paths, stamp);
+    if (s.dirty and !o.dry and lock != null) {
+        // Moving the index timestamp forward must not make an unchecked
+        // stat hit trustworthy on the next invocation.
+        for (s.idx.entries.items) |*e| {
+            if (e.stage != 0 or e.flags != 0 or e.stat.size == 0 or !wt.racy(e.stat, stamp)) continue;
+            if (status != null and wt.selected(paths, e.path)) continue;
+            const st = (wt.stat(&s, e) catch continue) orelse continue;
+            if (st.size == e.stat.size and st.mode == e.stat.mode and (s.changed(e.*, st) catch true)) e.stat.size = 0;
+        }
         if (s.idx.version == 0) s.idx.version = try s.initialVersion();
         const bytes = try s.idx.encode(a, repo.algo);
-        lock.?.commit(ctx.io, bytes) catch return error.WriteIndex;
+        lock.?.commit(ctx.io, bytes) catch if (status == null) {
+            return error.WriteIndex;
+        };
     }
     return s.code;
 }
@@ -371,7 +382,7 @@ fn stage(s: *State, o: Options, path: Str, st: index.Stat, old: ?index.Entry, st
     const intent = o.intent and old == null;
     if (old) |e| {
         if (e.stage == 0 and std.meta.eql(st, e.stat) and
-            @as(i96, st.mtime) * std.time.ns_per_s + st.mtime_ns < stamp and e.flags & index.intent == 0) return;
+            !wt.racy(st, stamp) and e.flags & index.intent == 0) return;
     }
     const data: Str = if (intent) "" else s.content(path, st.mode) catch |e| {
         try s.ctx.err.print("error: open(\"{s}\"): {s}\n", .{ path, if (e == error.AccessDenied) "Permission denied" else if (e == error.IsDir) "Is a directory" else @errorName(e) });
