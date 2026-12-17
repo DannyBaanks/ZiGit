@@ -2173,3 +2173,11 @@ t4014.198  Interdiff unavailable
 t4014.199  Interdiff unavailable
 t4014.200  Interdiff unavailable
 t4014.202  format.noprefix unavailable
+
+# F11 mailinfo
+t5100.5  ISO-2022-JP conversion unavailable
+t5100.9  In-body author and header precedence differs
+t5100.11  Bare in-body subject without a header is retained as body
+t5100.12  Nested MIME body or header selection differs
+t5100.16  Malformed author fallback differs
+t5100.24  Hebrew character set conversion unavailable

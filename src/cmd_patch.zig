@@ -15,7 +15,7 @@ const Str = []const u8;
 const Args = []const [:0]const u8;
 const cwd = std.Io.Dir.cwd;
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
+    return eq(cmd, "stripspace") or eq(cmd, "mailinfo") or eq(cmd, "mailsplit") or eq(cmd, "patch-id") or eq(cmd, "apply") or eq(cmd, "format-patch");
 }
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     const code = execute(c, cmd, args) catch |e| switch (e) {
@@ -286,6 +286,9 @@ fn execute(c: *Ctx, cmd: Str, args: Args) !u8 {
     var r: ?repo.Repo = repo.open(c.io, c.gpa, c.env, &failure) catch |e| if (e == error.NotARepository) null else return e;
     var s: ci.State = if (r) |*v| try ci.initState(c, v, dir) else .{ .ctx = c, .cfg = .{}, .root = dir, .prefix = "", .repo = undefined };
     if (r) |*v| s.cfg = try @import("cmd_config.zig").effective(c, @import("attr.zig").commonPath(v));
+    if (eq(cmd, "stripspace")) return stripspace(&s, args);
+    if (eq(cmd, "mailinfo")) return @import("patch_mail.zig").mailinfo(&s, args);
+    if (eq(cmd, "mailsplit")) return @import("patch_mail.zig").mailsplit(c, args);
     if (eq(cmd, "patch-id")) return @import("patch_id.zig").run(&s, args, r != null);
     if (eq(cmd, "format-patch")) {
         if (r == null) _ = c.openRepo();
@@ -385,4 +388,32 @@ fn execute(c: *Ctx, cmd: Str, args: Args) !u8 {
         try files.appendSlice(c.gpa, try patch.parse(c, if (stdin) "<stdin>" else name, data, a.parse));
     }
     return a.process(files.items);
+}
+
+fn stripspace(s: *ci.State, args: Args) !u8 {
+    const c = s.ctx;
+    var comment = false;
+    var remove = false;
+    for (args) |arg| {
+        if (eq(arg, "--comment-lines") or eq(arg, "-c")) {
+            comment = true;
+        } else if (eq(arg, "--strip-comments") or eq(arg, "-s")) {
+            remove = true;
+        } else c.usage("git stripspace [-s | --strip-comments]");
+        if (comment and remove) {
+            try c.err.print("error: {s} is incompatible with {s}\n", .{ arg, args[0] });
+            return 129;
+        }
+    }
+    const setting = s.cfg.get("core", "commentchar") orelse "#";
+    const ch = if (setting.len == 1) setting[0] else '#';
+    const raw = c.readStdin();
+    if (comment) {
+        for (try patch.split(c.gpa, raw)) |line| {
+            try c.out.writeByte(ch);
+            if (line[0] != '\t' and line[0] != '\n') try c.out.writeByte(' ');
+            try c.out.print("{s}\n", .{patch.chomp(line)});
+        }
+    } else try c.out.writeAll(try @import("cmd_commit.zig").cleanup(c.gpa, raw, if (remove) .strip else .whitespace, ch));
+    return 0;
 }
