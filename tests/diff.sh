@@ -82,6 +82,10 @@ t() {
 }
 
 source "$HERE/cases.sh"
+# One file per area from F2 on (cases.d/refs.sh, ...), so parallel work never edits the same file.
+for f in "$HERE"/cases.d/*.sh; do
+	[ -e "$f" ] && source "$f"
+done
 
 echo
 echo "git: $(git --version)  zigit: $("$ZIGIT" --version)"
