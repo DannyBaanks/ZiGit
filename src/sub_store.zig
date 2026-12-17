@@ -258,9 +258,51 @@ pub fn embedded(s: *State, path: Str, warning: bool, dry: bool, verbose: bool) !
     }
 }
 
-// Flatten only the in-memory view used by ls-files. Keeping the original
+// A flattened name still belongs to its original object database. Keep
+// only one extra repository open while grep consumes consecutive blobs.
+pub const Sources = struct {
+    revision: bool = false,
+    dirs: std.StringHashMapUnmanaged(Str) = .empty,
+    opened: ?@import("repo.zig").Repo = null,
+    last: Str = "",
+
+    pub fn deinit(self: *Sources) void {
+        if (self.opened) |*r| r.deinit();
+        self.opened = null;
+    }
+    // The print order follows the original gitlink, so x/a can precede
+    // x.txt. Restore byte order for Index.find after grep saves its names.
+    pub fn prepareLookup(self: *Sources, s: *State) void {
+        if (self.dirs.count() == 0) return;
+        std.mem.sort(index.Entry, s.idx.entries.items, {}, struct {
+            fn less(_: void, a: index.Entry, b: index.Entry) bool {
+                if (eq(a.path, b.path)) return a.stage < b.stage;
+                return wt.less({}, a.path, b.path);
+            }
+        }.less);
+    }
+    pub fn blob(self: *Sources, s: *State, e: *const index.Entry) !Str {
+        var parent = std.fs.path.dirname(e.path);
+        while (parent) |p| : (parent = std.fs.path.dirname(p)) {
+            const dir = self.dirs.get(p) orelse continue;
+            if (self.opened == null or !eq(dir, self.last)) {
+                self.deinit();
+                self.opened = try @import("transport.zig").open(s.ctx, dir);
+                self.last = dir;
+            }
+            return (try self.opened.?.readObject(&e.oid)).data;
+        }
+        return (try s.repo.readObject(&e.oid)).data;
+    }
+};
+
+// Flatten only the in-memory view used by ls-files and grep. Keeping the original
 // entry metadata lets the normal pathspec, quoting and stage printers run.
-pub fn expand(s: *State, depth: usize) anyerror!void {
+pub fn expand(s: *State, sources: ?*Sources) !void {
+    try expandAt(s, sources, "", 0);
+}
+
+fn expandAt(s: *State, sources: ?*Sources, prefix: Str, depth: usize) anyerror!void {
     if (depth > 64) return error.ExcessiveRecursion;
     s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
     const modules = try sub.Modules.load(s);
@@ -280,8 +322,12 @@ pub fn expand(s: *State, depth: usize) anyerror!void {
                         ctx.env = &env;
                         var child = try @import("cmd_index.zig").initState(&ctx, &nested, work);
                         child.root = work;
-                        try sub.loadIndex(&child);
-                        try expand(&child, depth + 1);
+                        const full = fmt(s, "{s}{s}", .{ prefix, e.path });
+                        if (sources) |view| try view.dirs.put(s.ctx.gpa, full, dir);
+                        if (sources != null and sources.?.revision) {
+                            child.idx = try @import("cmd_checkout.zig").tree(&child, sub.hex(s, e.oid));
+                        } else try sub.loadIndex(&child);
+                        try expandAt(&child, sources, fmt(s, "{s}/", .{full}), depth + 1);
                         for (child.idx.entries.items) |item| {
                             var entry = item;
                             entry.path = fmt(s, "{s}/{s}", .{ e.path, item.path });

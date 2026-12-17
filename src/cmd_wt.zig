@@ -457,7 +457,7 @@ fn add(s: *State, all: []Tree, o: Options) !void {
             const who = tx.ident;
             const ident = fmt(s, "{s} <{s}> {s}", .{ who.name, who.email, who.date });
             var z: [64]u8 = undefined;
-            const reset = if (o.checkout) fmt(s, "{s} {s} {s}\treset: moving to HEAD\n", .{ hex, hex, ident }) else "";
+            const reset = if (o.checkout and !detached) fmt(s, "{s} {s} {s}\treset: moving to HEAD\n", .{ hex, hex, ident }) else "";
             try cwd().createDir(io, join(s, admin, "logs"), .default_dir);
             try write(s, join(s, admin, "logs/HEAD"), fmt(s, "{s} {s} {s}\n{s}", .{ zero.hex(&z), hex, ident, reset }));
         }

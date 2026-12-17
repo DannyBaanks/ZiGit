@@ -627,7 +627,7 @@ fn list(s: *State, args: Args) !void {
     }
     if (recurse) {
         if (l.deleted or l.modified or l.others or l.unmerged) return s.fatal("ls-files --recurse-submodules unsupported mode", .{});
-        try @import("sub_store.zig").expand(s, 0);
+        try @import("sub_store.zig").expand(s, null);
     }
     try l.globs.prepare(s, error_unmatch);
     l.stage = l.stage or l.unmerged;

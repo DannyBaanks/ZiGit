@@ -240,3 +240,29 @@ git -c protocol.file.allow=always -C d/x submodule add -q ../u inner &&
 git -C d/x commit -qm nested && $G submodule foreach --recursive "echo \$sm_path \$displaypath" &&
 $G ls-files --recurse-submodules
 '
+t sub-grep exact "$sub_fixture"'
+echo staged >d/x/f && git -C d/x add f && echo working >d/x/f &&
+$G grep --recurse-submodules -n working &&
+$G grep --cached --recurse-submodules staged &&
+$G grep --recurse-submodules first HEAD &&
+$G -c submodule.recurse=true grep working -- d &&
+git config submodule.lib.active false && $G grep --recurse-submodules working
+'
+t sub-grep-nested exact "$sub_fixture"'
+git -c protocol.file.allow=always -C d/x submodule add -q ../u inner &&
+$G grep --recurse-submodules first &&
+$G grep --recurse-submodules --cached first -- d/x/inner
+'
+t sub-worktree exact "$sub_fixture"'
+$G worktree add -q --detach ../linked HEAD && test -d ../linked/d/x && test ! -f ../linked/d/x/.git &&
+$G -C ../linked -c protocol.file.allow=always submodule update -q --init &&
+cat ../linked/d/x/.git && git -C ../linked/d/x config core.worktree &&
+git -C ../linked/d/x fsck && git -C ../linked/d/x status -sb &&
+git -C d/x status -sb && rm -rf .git/worktrees/linked/modules
+'
+t sub-grep-untracked exact "$sub_fixture"'
+$G grep --recurse-submodules --untracked first
+'
+t sub-grep-order exact "$sub_fixture"'
+echo first >d/x.txt && git add d/x.txt && $G grep --cached --recurse-submodules first
+'
