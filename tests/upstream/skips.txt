@@ -277,33 +277,13 @@ t1300.219  includeIf.hasconfig:remote.*.url is unsupported
 t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing
 
 # t0001
-t0001.3 aliases run in built Git outside ZiGit dispatch
-t0001.4 aliases run in built Git outside ZiGit dispatch
-t0001.5 aliases run in built Git outside ZiGit dispatch
-t0001.6 aliases run in built Git outside ZiGit dispatch
-t0001.16 custom template selection and copying unsupported
-t0001.17 custom template selection and copying unsupported
-t0001.18 custom template selection and copying unsupported
-t0001.19 custom template selection and copying unsupported
-t0001.20 shared repository permissions unsupported
-t0001.21 shared repository permissions unsupported
-t0001.22 --template path handling unsupported
-t0001.28 shared repository umask unsupported
-t0001.32 leading --bare runs in built Git
-t0001.33 leading --bare runs in built Git
-t0001.37 linked worktree discovery unsupported
 t0001.44 linked worktree relocation unsupported
 t0001.45 linked worktree relocation unsupported
 t0001.46 requires MINGW
 t0001.47 requires MINGW
-t0001.49 linked worktree reinit and info/exclude templates unsupported
-t0001.50 rev-parse --show-object-format unavailable in F2
-t0001.51 rev-parse --show-object-format unavailable in F2
-t0001.52 rev-parse --show-object-format unavailable in F2
-t0001.53 depends on hash-specific repositories created by 50
 t0001.54 requires MINGW
 t0001.55 requires MINGW
-t0001.58 leading -c color.advice invokes built Git
+t0001.58 colored advice output unavailable
 
 # t7501
 t7501.5 -C reuse of message unsupported
@@ -2067,3 +2047,87 @@ t3905.3 Empty nested untracked directory remains after cleanup
 t3905.16 No --all capture of ignored files
 t3905.24 No --all capture of ignored files
 t3905.25 No --all capture of ignored files
+
+# F10 command front end
+t0012.8 help -c configuration catalogue unavailable
+t0012.11 config completion catalogue unavailable
+t0012.14 config section completion catalogue unavailable
+t0012.17 HTML browser integration unavailable
+t0012.23 HTML browser integration unavailable
+t0012.24 interface guide catalogue unavailable
+t0012.25 help -c configuration catalogue unavailable
+t0012.26 config completion catalogue unavailable
+t0012.27 config section completion catalogue unavailable
+t0012.30 verbose command categories unavailable
+t0014.4 GIT_TRACE of external command searches unavailable
+t1305.14 config --blob input unavailable
+t1305.15 config --blob input unavailable
+t5505.6 partial clone filter display unavailable
+t5505.13 custom fetch destinations and local branch removal advice unsupported
+t5505.24 detailed multi-branch push and stale ref report unsupported
+t5505.25 negative fetch refspec report unsupported
+t5505.26 upstream TODO for stale negative refspecs
+t5505.27 cached multi-branch push report unsupported
+t5505.34 mirror pruning outside refs/remotes unsupported
+t5505.37 mirror pruning outside refs/remotes unsupported
+t5505.45 custom refspec pruning unsupported
+t5505.50 remote update groups unavailable
+t5505.51 remote update arguments unavailable
+t5505.52 remote update --prune unavailable
+t5505.53 remote update default unavailable
+t5505.54 remote update default group unavailable
+t5505.55 remote update remotes.default unavailable
+t5505.58 rename --progress trace2 events unavailable
+t5505.71 legacy remotes file migration unavailable
+t5505.72 legacy branches file migration unavailable
+t5505.73 legacy branches file migration unavailable
+t5505.74 dangling symref warning and side2 fixture depend on remote update
+t5505.77 remote set-branches unavailable
+t5505.78 remote set-branches for mirrors unavailable
+t5505.31 depends on remote two created by skipped show test
+t5505.111 depends on remote two created by skipped show test
+t5520.6 staged paths in unborn-branch merge unsupported
+t5520.14 fetch --all unavailable
+t5520.18 refspec updating checked-out branch unsupported
+t5520.19 refspec updating checked-out branch unsupported
+t5520.23 rebase --autostash unavailable
+t5520.24 rebase.autostash unavailable
+t5520.28 rebase.autostash unavailable
+t5520.29 rebase --autostash override unavailable
+t5520.30 rebase --autostash override unavailable
+t5520.31 rebase --autostash unavailable
+t5520.32 rebase --no-autostash override unavailable
+t5520.33 rebase --no-autostash unavailable
+t5520.34 rebase --no-autostash unavailable
+t5520.35 merge.autostash unavailable
+t5520.36 merge --autostash override unavailable
+t5520.37 merge --autostash override unavailable
+t5520.38 merge --autostash unavailable
+t5520.39 merge --no-autostash override unavailable
+t5520.40 merge --no-autostash unavailable
+t5520.41 merge --no-autostash unavailable
+t5520.43 pull.rebase with --autostash unavailable
+t5520.44 pull.rebase with --no-autostash unavailable
+t5520.47 verify-signatures unavailable
+t5520.48 no-verify-signatures unavailable
+t5520.53 interactive rebase unavailable
+t5520.54 interactive rebase unavailable
+t5520.60 fork point after upstream rewrite unsupported
+t5520.61 forced fetch with rewritten upstream unsupported
+t5520.62 fork point after default upstream rewrite unsupported
+t5520.63 fork point after separate fetch unsupported
+t5520.64 early dirty worktree check before fetch unavailable
+t5520.66 early staged worktree diagnostic on unborn branch unavailable
+t5520.69 upstream patch equivalence unavailable
+t5520.72 local upstream patch equivalence unavailable
+t5521.12 forced multi-remote fetch unavailable
+t5521.13 multi-remote fetch unavailable
+t5521.14 fetch dry run unavailable
+t5521.15 multi-remote dry run unavailable
+t5521.18 merge signoff options unavailable
+t5521.19 merge signoff unavailable
+t5521.20 merge signoff override unavailable
+t5521.21 commit-msg hook options unavailable
+t5521.22 commit-msg hook verification unavailable
+t5520.70 fixture depends on upstream fetched during skipped patch-equivalence test 69
+t5520.71 depends on rewritten history from skipped test 70

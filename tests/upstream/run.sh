@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -28,6 +28,26 @@ cd "$tmp"
 mkdir bin
 cat >bin/git <<'WRAPPER'
 #!/bin/sh
+# F10 checks global options in ZiGit too. Inspect a copy of argv.
+cli_target () {
+    while :; do
+        case "$1" in
+            -C|-c|--work-tree|--git-dir) shift 2 ;;
+            --bare|--git-dir=*|--work-tree=*|--no-pager) shift ;;
+            *) break ;;
+        esac
+    done
+    case "$SUITE:$2" in t0012*:-h|t0012*:--help) return 0 ;; esac
+    case "$SUITE:$1" in
+        t0001*:init|t0001*:aliasedinit|t0001*:script|t0012*:--list-cmds=builtins|t0012*:help|t0012*:--help|t0012*:|t0014*:nested-*|t0014*:loop-*|t0014*:frotz|t0034*:status|t1305*:config|t150[14]*:rev-parse|t5505*:remote|t552[01]*:pull) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+case "$SUITE" in
+    t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
+        if cli_target "$@"; then exec "$ZIGIT" "$@"; fi
+        exec "$BUILT_GIT" "$@" ;;
+esac
 # t1006 also uses "git -C all-two cat-file ...".
 while test "$1" = -C; do
     cd "$2" || exit 1
@@ -124,7 +144,8 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
+for script in t0012-help t0014-alias t0034-root-safe-directory t1305-config-include t1501-work-tree t1504-ceiling-dirs t5505-remote t5520-pull t5521-pull-options \
+              t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
               t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
               t1003-read-tree-prefix t3006-ls-files-long \
               t0001-init t7501-commit-basic-functionality t7502-commit-porcelain t4202-log t4205-log-pretty-formats \
@@ -147,6 +168,11 @@ for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t14
             sh "./$script.sh" --root="$tmp" --no-color
     ) >"$script.log" 2>&1 || status=1
 
+    # This entire suite requires explicit opt-in to sudo. There are no TAP cases.
+    if [[ $script == t0034-* ]] && grep -q '^1\.\.0 # SKIP You must set env var GIT_TEST_ALLOW_SUDO' "$script.log"; then
+        echo "$script: skipped (requires GIT_TEST_ALLOW_SUDO=YES)"
+        continue
+    fi
     counts="test-results/$script.counts"
     if [[ ! -s $counts ]]; then
         cat "$script.log" >&2
