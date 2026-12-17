@@ -52,7 +52,7 @@ pub const Set = struct {
         return eq(v, "--all") or starts(v, "--glob=") or eq(key, "--branches") or eq(key, "--tags") or eq(key, "--remotes");
     }
     pub fn special(v: Str) bool {
-        return starts(v, "--exclude=") or selector(v) or eq(v, "--not") or eq(v, "--symbolic") or starts(v, "^") or (!starts(v, ":") and (mem.indexOf(u8, v, "..") != null or mem.endsWith(u8, v, "^@") or mem.endsWith(u8, v, "^!") or mem.indexOf(u8, v, "^-") != null));
+        return starts(v, "--exclude-hidden=") or starts(v, "--exclude=") or selector(v) or eq(v, "--not") or eq(v, "--symbolic") or starts(v, "^") or (!starts(v, ":") and (mem.indexOf(u8, v, "..") != null or mem.endsWith(u8, v, "^@") or mem.endsWith(u8, v, "^!") or mem.indexOf(u8, v, "^-") != null));
     }
     fn select(s: *Set, v: Str) !void {
         const prefix: Str = if (starts(v, "--branches")) "refs/heads/" else if (starts(v, "--tags")) "refs/tags/" else if (starts(v, "--remotes")) "refs/remotes/" else "";

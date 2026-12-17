@@ -170,7 +170,7 @@ pub const Walker = struct {
 
     pub fn walk(w: *Walker, opts: Options) ![]*const Record {
         const a = w.repo.gpa;
-        var queue = std.PriorityQueue(*Node, Order, Node.priority).initContext(.normal);
+        var queue = std.PriorityQueue(*Node, Order, Node.priority).initContext(if (opts.order == .input) .input else .normal);
         var serial: usize = 0;
         for (w.tips.items) |tip| {
             if (tip.excluded or tip.seen) continue;

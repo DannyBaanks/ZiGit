@@ -99,6 +99,7 @@ git log HEAD | $G shortlog -se
 git log --pretty=raw | $G shortlog -n
 '
 t history.select exact "$history_setup"'
+GIT_COMMITTER_DATE="1112920000 +0000" git commit -q --allow-empty -m newest --date="1112920000 +0000" --author="New <n@example.com>"
 $G show -s --format=%s HEAD~2 HEAD
 $G log --format=%s --grep Left
 $G rev-parse --exclude=si* --branches --tags
@@ -107,4 +108,17 @@ $G tag -n v1
 $G tag --no-contains HEAD
 git tag -m hi release HEAD
 $G name-rev --tags --name-only release
+'
+t history.fields exact "$history_setup"'
+git config transfer.hideRefs refs/tags/
+$G rev-parse --exclude-hidden=fetch --all
+$G rev-parse --verify ^HEAD
+$G log --format="%<(10,trunc)%s|%>(8,ltrunc)%an|%><(7)%s%n%-b%+b" HEAD^
+'
+t history.lock exact "$history_setup"'
+touch .git/refs/tags/test.lock
+$G tag test 2>/dev/null
+echo $?
+test -f .git/refs/tags/test.lock && test ! -e .git/refs/tags/test
+mv .git/refs/tags/test.lock saved-lock && $G tag test && git rev-parse test
 '

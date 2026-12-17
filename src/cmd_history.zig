@@ -16,6 +16,9 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
     var symbolic = false;
     var full = false;
     var verify = false;
+    var hidden = false;
+    var expanded = false;
+    var width: usize = 64;
     var quiet = false;
     for (args) |v| {
         if (eq(v, "--symbolic")) {
@@ -24,6 +27,31 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
         }
         if (eq(v, "--symbolic-full-name")) {
             full = true;
+            continue;
+        }
+        if (starts(v, "--exclude-hidden=")) {
+            if (hidden) ctx.die("--exclude-hidden= passed more than once", .{});
+            hidden = true;
+            const section = v[17..];
+            if (!eq(section, "fetch") and !eq(section, "receive") and !eq(section, "uploadpack")) ctx.die("unsupported section for hidden refs: {s}", .{section});
+            const cfg = try @import("cmd_config.zig").read(ctx, &r);
+            for ([_][]const u8{ "transfer", section }) |key| if (cfg.get(key, "hideRefs")) |value| {
+                const prefix = std.mem.trimEnd(u8, value, "/");
+                try set.parse(store.fmt("--exclude={s}", .{prefix}));
+                try set.parse(store.fmt("--exclude={s}/*", .{prefix}));
+            };
+            continue;
+        }
+        if (hidden and hist.Set.selector(v)) {
+            if (!eq(v, "--all") and !starts(v, "--glob=")) {
+                try ctx.err.print("error: --exclude-hidden cannot be used together with {s}\n", .{std.mem.sliceTo(v, '=')});
+                ctx.exit(1);
+            }
+            hidden = false;
+        }
+        if (eq(v, "--short") or starts(v, "--short=")) {
+            width = if (v.len == 7) 7 else std.fmt.parseInt(usize, v[8..], 10) catch 4;
+            verify = true;
             continue;
         }
         if (eq(v, "--verify")) {
@@ -39,6 +67,7 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
             try ctx.out.print("{s}\n", .{v});
             continue;
         }
+        if (hist.Set.special(v) and !starts(v, "^") and !eq(v, "--not")) expanded = true;
         set.parse(v) catch {
             if (verify) {
                 if (quiet) ctx.exit(128);
@@ -50,11 +79,11 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
     }
     for (set.tips.items) |tip| {
         var buf: [64]u8 = undefined;
-        const text = if (full) (store.lookup(tip.name) orelse continue).name else if (symbolic) tip.name else tip.id.hex(&buf);
+        const text = if (full) (store.lookup(tip.name) orelse continue).name else if (symbolic) tip.name else refs.abbrev(&r, tip.id, width, &buf);
         if (tip.negative) try ctx.out.writeByte('^');
         try ctx.out.print("{s}\n", .{text});
     }
-    if (verify) {
+    if (verify and (expanded or set.tips.items.len != 1)) {
         if (quiet) ctx.exit(128);
         ctx.die("Needed a single revision", .{});
     }

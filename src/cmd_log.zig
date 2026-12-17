@@ -118,6 +118,8 @@ const Command = struct {
             } else if (eq(v, "--header") and c.list) {
                 c.header = true;
                 c.format = .raw;
+            } else if (eq(v, "--no-color") or eq(v, "--color=auto") or eq(v, "--color=never")) {
+                continue;
             } else if (eq(v, "-z")) {
                 c.separator = 0;
             } else if (eq(v, "--no-walk") or starts(v, "--no-walk=")) {
@@ -355,6 +357,8 @@ const Command = struct {
         const w = &out.writer;
         const msg = try log.Message.parse(c.ctx.gpa, rec.message);
         const t = c.template;
+        const Pad = @import("history_pretty.zig").Pad;
+        var pad: ?Pad = null;
         var i: usize = 0;
         while (i < t.len) : (i += 1) {
             if (t[i] != '%' or i + 1 == t.len) {
@@ -362,6 +366,16 @@ const Command = struct {
                 continue;
             }
             i += 1;
+            if (t[i] == '<' or t[i] == '>') {
+                if (mem.indexOfScalarPos(u8, t, i, ')')) |end| if (Pad.parse(t[i..end])) |spec| {
+                    pad = spec;
+                    i = end;
+                    continue;
+                };
+            }
+            const magic = if (i + 1 < t.len and mem.indexOfScalar(u8, "+- ", t[i]) != null) t[i] else 0;
+            if (magic != 0) i += 1;
+            const at = w.end;
             const ch = t[i];
             switch (ch) {
                 '%' => try w.writeByte('%'),
@@ -427,6 +441,19 @@ const Command = struct {
                     i += 1;
                 },
                 else => try w.print("%{c}", .{ch}),
+            }
+            if (pad) |spec| {
+                try spec.apply(w, at);
+                pad = null;
+            }
+            if (w.end == at) {
+                if (magic == '-') while (w.end != 0 and w.buffer[w.end - 1] == '\n') {
+                    w.end -= 1;
+                };
+            } else if (magic == '+' or magic == ' ') {
+                try w.writeByte(0);
+                mem.copyBackwards(u8, w.buffer[at + 1 .. w.end], w.buffer[at .. w.end - 1]);
+                w.buffer[at] = if (magic == '+') '\n' else ' ';
             }
         }
         return out.written();
