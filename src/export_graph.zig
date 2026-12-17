@@ -129,7 +129,7 @@ fn encode(c: *Ctx, r: *Repo, chunks: Chunks) !Str {
     return buf.written();
 }
 
-fn parse(c: *Ctx, r: *Repo, raw: Str) !Chunks {
+pub fn parse(c: *Ctx, r: *const Repo, raw: Str) !Chunks {
     const h = r.algo.len();
     if (raw.len < 8 + 4 * 12 + 1024 + h) return reject(c, "commit-graph file is too small", .{});
     if (!tr.starts(raw, "CGPH")) return reject(c, "commit-graph signature is invalid", .{});

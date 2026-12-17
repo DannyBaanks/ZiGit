@@ -211,6 +211,6 @@ pub fn resolveMode(ctx: *Ctx, cfg: *const Config, comptime who: Str, override: ?
     const timestamp = if (raw) |v| date(ctx, v) catch {
         try ctx.err.print("fatal: invalid date format: {s}\n", .{v});
         return error.Reported;
-    } else try fmt(a, "{d} +0000", .{dates.now(ctx)});
+    } else @import("export_time.zig").now(ctx);
     return .{ .ident = .{ .name = try clean(a, who_name.?), .email = try clean(a, mail.?), .date = timestamp }, .email_given = email_given, .name_given = name_given };
 }

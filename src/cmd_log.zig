@@ -225,6 +225,11 @@ pub const Command = struct {
             if (tip.negative) try c.walker.exclude(oid) else try c.walker.include(oid);
         }
         if (!explicit and !c.list and c.filter.ancestry and c.head.value.oid != null) try c.revision(&set, "HEAD");
+        if (c.list and c.count and args.len == 2 and (eq(args[0], "--all") or eq(args[1], "--all")) and
+            refs.boolean(c.cfg.get("core", "commitgraph"), true))
+        {
+            if (@import("perf_graph.zig").count(ctx, &c.walker)) |n| return ctx.out.print("{d}\n", .{n}) else |_| {}
+        }
         try c.filter.prepare(r, set.tips.items);
         c.opts.filter = &c.filter;
         if (!explicit) {

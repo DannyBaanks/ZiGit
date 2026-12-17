@@ -93,7 +93,6 @@ t1300.217  includeIf.hasconfig:remote.*.url is unsupported
 t1300.218  includeIf.hasconfig:remote.*.url is unsupported
 t1300.219  includeIf.hasconfig:remote.*.url is unsupported
 t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing
-
 # t0001
 t0001.44 linked worktree relocation unsupported
 t0001.45 linked worktree relocation unsupported
@@ -102,7 +101,6 @@ t0001.47 requires MINGW
 t0001.54 requires MINGW
 t0001.55 requires MINGW
 t0001.58 colored advice output unavailable
-
 # t7501
 t7501.5 -C reuse of message unsupported
 t7501.6 partial commit compatibility checks unsupported
@@ -147,7 +145,6 @@ t7501.66 partial staging and --only unsupported
 t7501.67 partial staging and --only unsupported
 t7501.68 dry-run status modes unsupported
 t7501.69 dry-run status modes unsupported
-
 # t7502
 t7502.4 completing a pending merge unsupported
 t7502.6 partial commits unsupported
@@ -211,7 +208,6 @@ t7502.76 editor invocation and status templates unsupported
 t7502.77 editor invocation and status templates unsupported
 t7502.78 leading -c core.commentchar and editor unsupported
 t7502.79 leading -c core.commentchar and editor unsupported
-
 # t4202
 t4202.6 wrapping directives unsupported
 t4202.7 wrapping directives unsupported
@@ -319,7 +315,6 @@ t4202.133 broken HEAD diagnostics differ
 t4202.138 --source labels and fixtures unsupported
 t4202.139 --source labels and fixtures unsupported
 t4202.140 --source labels and fixtures unsupported
-
 # t4205
 t4205.15 upstream expected failure for NUL termination with --stat
 t4205.16 reflog walks unsupported
@@ -400,7 +395,6 @@ t4205.121 expensive large payload prerequisites unavailable
 t4205.122 expensive large payload prerequisites unavailable
 t4205.123 expensive large payload prerequisites unavailable
 t4205.124 upstream expected failure for wide and decomposed display columns
-
 # t6000
 t6000.2 object enumeration with pathspecs unsupported
 t6000.3 object enumeration with pathspecs unsupported
@@ -417,7 +411,6 @@ t6000.13 bisect traversal unsupported
 t6000.14 requires second commit from skipped --objects fixtures
 t6000.17 --count with --objects unsupported
 t6000.18 pack and unpacked traversal unsupported
-
 # t6006
 t6006.12 display-width truncation unsupported
 t6006.20 color escapes unsupported
@@ -1386,7 +1379,6 @@ t5601.102 Requires partial clone or on-demand fetching
 t5601.103 Requires partial clone or on-demand fetching
 t5601.104 Requires partial clone or on-demand fetching
 t5601.105 Requires partial clone or on-demand fetching
-
 # F5 merge
 t3206.22  ANSI dual coloring is unsupported.
 t3206.32  Range comparison currently omits default notes.
@@ -1480,7 +1472,6 @@ t3403.16  Interactive rebase scripts and edited todo actions are outside F5.
 t3403.17  Interactive rebase scripts and edited todo actions are outside F5.
 t3403.18  Interactive rebase scripts and edited todo actions are outside F5.
 t3403.19  Interactive rebase scripts and edited todo actions are outside F5.
-
 # F8 history
 t1507.2 upstream tracking syntax and reflog selectors unsupported
 t1507.3 upstream tracking syntax and reflog selectors unsupported
@@ -1793,7 +1784,6 @@ t3905.3 Empty nested untracked directory remains after cleanup
 t3905.16 No --all capture of ignored files
 t3905.24 No --all capture of ignored files
 t3905.25 No --all capture of ignored files
-
 # F10 command front end
 t0012.8 help -c configuration catalogue unavailable
 t0012.11 config completion catalogue unavailable
@@ -1968,7 +1958,6 @@ t0021.39  Progress for delayed process filters unsupported
 t0021.40  Progress for delayed process filters unsupported
 t0021.41  Progress for delayed process filters unsupported
 t0021.42  Progress for delayed process filters unsupported
-
 # F11 linked worktrees
 t2400.214 post-checkout hooks are not run by worktree add
 t2400.215 post-checkout hooks are not run by worktree add
@@ -2010,7 +1999,6 @@ t7300.35 Git known breakage for empty bare repository inside .git
 t7300.36 Git known breakage for cloned bare repository inside .git
 t7300.51 requires MINGW long paths
 t7300.53 trace2 directory visitation counters are not implemented
-
 # F11 grep
 t7810.38 requires PCRE/PCRE2 in the upstream build
 t7810.39 expects unconditional -P rejection, ZiGit accepts a limited Perl syntax subset
@@ -2061,7 +2049,6 @@ t7812.15 requires Icelandic gettext/regex locale or PCRE2
 t7812.16 requires Icelandic gettext/regex locale or PCRE2
 t7812.17 requires Icelandic gettext/regex locale or PCRE2
 t7812.18 requires Icelandic gettext/regex locale or PCRE2
-
 # F11 sparse checkout
 t1091.20 compressed sparse index format is unsupported
 t1091.33 Git known breakage with unmerged paths and add outside the cone
@@ -2366,7 +2353,6 @@ t0007.17 MINGW shell paths are unavailable on Linux.
 t0007.3? AUTOIDENT: runs only where Git cannot derive an identity from the host (same answer as git var here).
 t5318.62 Split commit graphs and merging their generation overflow tables are not implemented.
 t5318.100 Writing changed-path Bloom filters is not implemented.
-
 # F12 network
 t5560.3 Dumb HTTP static files are outside the smart CGI service.
 t5560.5 Dumb HTTP static files with export marker are not served.
@@ -2456,3 +2442,39 @@ t5526.51 Unpopulated name-conflict test needs the fixture in 49.
 t5526.52 Local transport lacks fetch --all.
 t5526.53 Multiple remotes require fetch --all.
 t5526.54 Disabling recursion with fetch --all requires multi-remote support.
+# F12 perf
+t7900.2 requires Trace2 child command events
+t7900.3 requires Trace2 child command events
+t7900.4 requires Trace2 child command events
+t7900.5 requires Trace2 child command events
+t7900.6 requires Trace2 child command events
+t7900.7 requires Trace2 child command events
+t7900.10 prefetch and remote scheduling unsupported
+t7900.11 prefetch and remote scheduling unsupported
+t7900.13 requires Trace2 child command events
+t7900.15 EXPENSIVE 2 GiB fixture exceeds scratch budget
+t7900.16 requires Trace2 child command events
+t7900.17 requires Trace2 child command events
+t7900.18 requires Trace2 child command events
+t7900.19 schedule options and inheritance unsupported
+t7900.20 schedule options and inheritance unsupported
+t7900.21 schedule options and inheritance unsupported
+t7900.22 schedule options and inheritance unsupported
+t7900.27 scheduler integration explicitly out of scope
+t7900.28 scheduler integration explicitly out of scope
+t7900.29 scheduler integration explicitly out of scope
+t7900.30 scheduler integration explicitly out of scope
+t7900.31 scheduler integration explicitly out of scope
+t7900.32 scheduler integration explicitly out of scope
+t7900.33 scheduler integration explicitly out of scope
+t7900.34 scheduler integration explicitly out of scope
+t7900.35 scheduler integration explicitly out of scope
+t7900.36 scheduler integration explicitly out of scope
+t7900.37 scheduler integration explicitly out of scope
+t7900.41 scheduler integration explicitly out of scope
+t7900.12 initial repack needs the commits from skipped Trace2 setup in .7
+t5319.22 no cleanup of MIDX bitmap reverse-index sidecars in alternate stores
+t5319.59 forced large offset requires accepting a deliberately checksum-invalid pack index
+t5319.60 needs the synthetic large-offset store from .59
+t5319.61 needs the synthetic large-offset store from .59
+t5319.88 needs the synthetic large-offset store from .59

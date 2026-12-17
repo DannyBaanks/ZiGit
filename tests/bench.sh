@@ -1,89 +1,62 @@
 #!/usr/bin/env bash
-# BENCH_RUNS=3 zig build bench -Doptimize=ReleaseFast -- after
+# BENCH_RUNS=5 zig build bench -Doptimize=ReleaseFast -- after
 source tests/bench-fixture.sh
-runs=${BENCH_RUNS:-3}
+runs=${BENCH_RUNS:-5}
 label=${1:-local}
 [[ $label =~ ^[a-zA-Z0-9_-]+$ && $runs =~ ^[1-9][0-9]*$ ]]
-mkdir -p "$root/docs/f10/bench"
-out=$root/docs/f10/bench/$label.tsv
-printf 'case\ttool\trun\twall_ms\ttime_wall\tmax_rss_KiB\n' > "$out"
-stress
-read -r delta depth < delta
-old=$(git -C stress rev-list --max-parents=0 HEAD)
-tip=$(git -C stress rev-parse HEAD)
-# A second remote with one new commit for an incremental local fetch.
-git clone -q stress remote
-git -C remote commit --allow-empty -qm next
-measure() {
-    local name=$1 start end
-    shift
-    start=$EPOCHREALTIME
-    /usr/bin/time -v -o ../timing "$tool" "$@" > "../$name.$impl"
-    end=$EPOCHREALTIME
-    awk -v start="$start" -v end="$end" -v name="$name" -v tool="$impl" -v run="$i" '
-        /Elapsed \(wall/ {wall=$NF}
-        /Maximum resident/ {printf "%s\t%s\t%d\t%.3f\t%s\t%d\n",name,tool,run,(end-start)*1000,wall,$NF}
-    ' ../timing | tee -a "$out"
-}
-for ((i=1;i<=runs;i++)); do
-    for impl in git zigit; do
-        tool=git
-        [[ $impl == git ]] || tool=$z
-        # Refresh the copied index outside the timer, once for both tools.
-        cp -a stress work
-        (
-            cd work
-            git update-index --refresh
-            measure clean status --porcelain=v2
-            measure log log -n 1000
-            measure short log -n 1000 --oneline
-            measure count rev-list --all --count
-            measure diff diff --no-renames "$old" "$tip"
-            measure delta cat-file tree "$delta"
-            measure fsck fsck --full --strict
-            measure checkout checkout -q "$old"
-            test "$(git rev-parse HEAD)" = "$old"
-            git diff --quiet HEAD
-            git checkout -q main
-            python3 - <<'PY'
-import pathlib
-for path in pathlib.Path('files').glob('*/*'):
-    with path.open('a') as f:
-        f.write('dirty\n')
+export GIT_OPTIONAL_LOCKS=0
+git init -q -b main history
+python3 - <<'PY' | git -C history fast-import --quiet
+for i in range(20000):
+    print('commit refs/heads/main')
+    print('committer Tester <test@example.org>', 1600000000+i, '+0000')
+    print('data <<END\nrevision', i, '\nEND')
+    if i % 10 == 0:
+        print('M 100644 inline counter\ndata <<END\n', i, '\nEND')
+    if i == 19990:
+        print('M 100644 inline long.txt\ndata <<END')
+        for j in range(1500):
+            print('benchmark line', j)
+        print('END')
+    print()
 PY
-            measure dirty status --porcelain=v2
-            measure add add files
-            git write-tree > ../staged.$impl
-            git reset -q --hard
-            measure fetch fetch "$scratch/remote" main
-            test "$(git rev-parse FETCH_HEAD)" = "$(git -C ../remote rev-parse HEAD)"
-            measure clone clone "$scratch/stress" ../copy
-            test "$(git -C ../copy rev-parse HEAD)" = "$tip"
-            git -C ../copy fsck --full --strict
-        )
-        rm -rf copy work
-        for task in gc repack; do
-            cp -a stress work
-            (
-                cd work
-                if [[ $task == gc ]]; then measure gc gc
-                else measure repack repack -ad; fi
-                git fsck --full --strict
-            )
-            rm -rf work
-        done
-    done
-    for name in clean dirty log short count diff delta staged; do
-        cmp "$name.git" "$name.zigit"
-    done
-done
-python3 - "$out" <<'PY'
-import csv, statistics, sys
-groups = {}
-with open(sys.argv[1]) as f:
-    for r in csv.DictReader(f, delimiter='\t'):
-        groups.setdefault((r['case'], r['tool']), []).append(r)
-for key, rows in groups.items():
-    print(*key, *(statistics.median(float(r[k]) for r in rows)
-                  for k in ('wall_ms', 'max_rss_KiB')))
+git -C history reset --hard -q
+git -C history commit-graph write --reachable
+du -sk history
+python3 -u - "$root" "$z" "$runs" "$label" <<'PY'
+import os, resource, statistics, subprocess, sys, time
+root, z, runs, label = sys.argv[1:]
+timer = ['/usr/bin/time','-v','-o',os.path.abspath('timing')] if os.access('/usr/bin/time',os.X_OK) else []
+with open(f'{root}/.zig-cache/{label}.tsv','w') as log:
+    def emit(*row):
+        print(*row, sep='\t')
+        print(*row, sep='\t', file=log, flush=True)
+    emit('repo','command','tool','median_ms','max_KiB','samples_ms')
+    for repo, cwd, path, pattern in [('checkout',root,'src/refs.zig','const'),('history','history','long.txt','benchmark')]:
+        for cmd in ['status','log -n 1000','log --oneline','rev-list --all --count','diff HEAD~50',
+                    'ls-files','show HEAD','blame '+path,'grep '+pattern,'cat-file --batch-all-objects --batch-check']:
+            if os.getenv('BENCH_FILTER','') not in repo+' '+cmd:
+                continue
+            for tool in ['git', z]:
+                # getrusage reports the largest child so far. Start a fresh
+                # parent per group to isolate that maximum from other commands.
+                if not timer:
+                    pid = os.fork()
+                    if pid:
+                        if os.waitpid(pid, 0)[1]:
+                            sys.exit(1)
+                        continue
+                samples, peaks = [], []
+                for _ in range(int(runs)):
+                    start = time.monotonic_ns()
+                    subprocess.run(timer+[tool]+cmd.split(),cwd=cwd,stdout=subprocess.DEVNULL,check=True)
+                    samples.append(round((time.monotonic_ns()-start)/1e6,3))
+                    if timer:
+                        with open('timing') as f:
+                            peaks.append(next(int(l.split()[-1]) for l in f if 'Maximum resident' in l))
+                    else:
+                        peaks.append(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+                emit(repo,cmd,os.path.basename(tool),statistics.median(samples),max(peaks),*samples)
+                if not timer:
+                    sys.exit(0)
 PY

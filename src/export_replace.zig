@@ -13,7 +13,7 @@ const prefix = "refs/replace/";
 pub const Map = std.AutoHashMapUnmanaged(Oid, Oid);
 
 pub fn rawCommand(cmd: Str) bool {
-    for ([_]Str{ "replace", "pack-objects", "index-pack", "unpack-objects", "verify-pack", "fsck", "prune", "gc", "repack", "upload-pack", "receive-pack", "fetch", "push", "clone", "bundle", "fast-import", "commit-graph", "update-server-info" }) |name| if (eq(cmd, name)) return true;
+    for ([_]Str{ "replace", "pack-objects", "index-pack", "unpack-objects", "verify-pack", "fsck", "fsck-objects", "maintenance", "multi-pack-index", "prune", "gc", "repack", "upload-pack", "receive-pack", "fetch", "push", "clone", "bundle", "fast-import", "commit-graph", "update-server-info" }) |name| if (eq(cmd, name)) return true;
     return false;
 }
 
