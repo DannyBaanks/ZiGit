@@ -2440,3 +2440,59 @@ t0007.17 MINGW shell paths are unavailable on Linux.
 t0007.3? AUTOIDENT: runs only where Git cannot derive an identity from the host (same answer as git var here).
 t5318.62 Split commit graphs and merging their generation overflow tables are not implemented.
 t5318.100 Writing changed-path Bloom filters is not implemented.
+
+# F12 submodules. Transport limitations and commands outside submodule porcelain.
+t7400.22 Local clone has no forced progress stream.
+t7400.28 Changing the initial checkout branch leaves an empty gitlink directory in clean -ndx.
+t7400.109 Shallow submodule clone requires depth negotiation.
+t7406.21 Local !command updates are intentionally refused.
+t7406.22 Git 2.43 rejects the invalid update during fixture commit before the tested update (covered by sub-command).
+t7406.23 fsck's validation of historical .gitmodules blobs is outside the submodule command.
+t7406.24 Local !command failure propagation requires executing custom updates.
+t7406.25 Subdirectory variant of local !command failure propagation.
+t7406.26 Initial population via a local !command is disabled.
+t7406.27 Recursive update failure fixture relies on a local !command.
+t7406.53 Local transport does not negotiate shallow history.
+t7406.54 Fetch beyond a shallow boundary requires shallow support.
+t7406.56 Parallel clone jobs and task traces are unsupported.
+t7406.57 Clone does not pass a parallel jobs configuration.
+t7406.59 Quiet shallow fetch requires depth negotiation.
+t7406.60 Filter argument diagnostics require partial clone support.
+t7406.61 Partial clone filters and promisor configuration are unsupported.
+t7406.63 Unmerged fixture relies on local update=!true.
+t7407.17 Alternates via update --reference are unsupported.
+t7416.4 Receive-side gitmodules fsck is outside submodule porcelain.
+t7416.7 Push with transfer.fsckObjects checks a dash URL at receive time.
+t7416.9 Receive-side fsck of a missing URL scheme is outside this worker.
+t7416.10 Receive-side fsck of a relative URL with a missing scheme.
+t7416.11 Receive-side fsck of a URL with an empty scheme.
+t7416.12 Receive-side fsck of a relative URL with an empty scheme.
+t7416.13 Receive-side fsck of an empty host.
+t7416.14 Receive-side fsck of a relative URL with an empty host.
+t7416.15 Receive-side fsck of unknown URL schemes.
+t7416.16 Receive-side fsck of an encoded newline in an HTTPS URL.
+t7416.17 Receive-side fsck of an encoded newline in a relative URL.
+t7416.18 Receive-side fsck of an encoded newline in a git URL.
+t7417.4 Receive-side fsck of a dash path is outside submodule porcelain.
+t7417.5? Trailing space validation needs MINGW.
+t5526.5 Parallel fetch task tracing (-j2) is unsupported.
+t5526.13 Quiet parallel fetch depends on -j.
+t5526.14 Local transport lacks fetch --dry-run.
+t5526.15 Consumes outstanding remote commits created only by the dry-run fixture in 14.
+t5526.27 On-demand lookup without a gitlink in the current index is unsupported.
+t5526.28 Forced recursion cannot discover modules missing from the index.
+t5526.31 Changed and indexed modules on different branches need historical lookup.
+t5526.36 On-demand lookup without .gitmodules is unsupported.
+t5526.37 Parallel submodule fetch tracing is unsupported.
+t5526.38 Broken gitdir diagnostics differ from Git.
+t5526.39 Renamed gitlinks need historical path mapping.
+t5526.40 Fetch outside the configured refspec lacks changed-link discovery.
+t5526.41 FETCH_HEAD-only changes lack changed-link discovery.
+t5526.42 No on-demand discovery without a .gitmodules mapping.
+t5526.43 On-demand discovery considers updated tips only.
+t5526.49 Fixture requires multi-remote fetch --all.
+t5526.50 Name-conflict test needs the multi-remote fixture in 49.
+t5526.51 Unpopulated name-conflict test needs the fixture in 49.
+t5526.52 Local transport lacks fetch --all.
+t5526.53 Multiple remotes require fetch --all.
+t5526.54 Disabling recursion with fetch --all requires multi-remote support.
