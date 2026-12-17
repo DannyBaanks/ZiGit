@@ -78,6 +78,7 @@ fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const base = try cwd.realPathFileAlloc(io, target orelse ".", a);
     const entry = try path.resolve(a, &.{ base, git_dir orelse if (bare) @as(Str, ".") else ".git" });
     if (work_tree == null and !eq(path.basename(entry), ".git") and git_dir != null) bare = true;
+    if (bare and separate != null) ctx.die("--separate-git-dir incompatible with bare repository", .{});
     const original = try repo.readGitfile(io, a, path.dirname(entry) orelse "/", entry) orelse entry;
     const dest = if (separate) |d| try path.resolve(a, &.{ here, d }) else original;
     const cfg = try @import("cmd_config.zig").read(ctx, null);
@@ -113,7 +114,8 @@ fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const desc = try path.join(a, &.{ dest, "description" });
     if (!exists(ctx, desc)) try publish(ctx, desc, "Unnamed repository; edit this file 'description' to name the repository.\n");
     if (!reinit) {
-        const default = cfg.get("init", "defaultBranch") orelse ctx.env.get("GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME");
+        const override = ctx.env.get("GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME") orelse "";
+        const default = if (override.len > 0) override else cfg.get("init", "defaultBranch");
         const b = branch orelse default orelse "master";
         const ref = try std.mem.concat(a, u8, &.{ "refs/heads/", b });
         if (!refs.valid(ref, false, false)) {

@@ -38,6 +38,11 @@ const Command = struct {
     count: bool = false,
     abbrev: bool = false,
     width: usize = 7,
+    header: bool = false,
+    no_header: bool = false,
+    separator: u8 = '\n',
+    latin1: bool = false,
+    cfg: @import("config.zig").Config = .{},
     date: dates.Mode = .default,
     decorate: Decorate = .no,
     head: refs.Ref = undefined,
@@ -46,7 +51,12 @@ const Command = struct {
     fn number(c: *Command, v: Str) usize {
         return std.fmt.parseInt(usize, v, 10) catch c.ctx.die("invalid number: {s}", .{v});
     }
-    fn pretty(c: *Command, v: Str) void {
+    fn pretty(c: *Command, value: Str) void {
+        var v = value;
+        for (0..32) |_| {
+            if (std.meta.stringToEnum(Format, v) != null or mem.indexOfScalar(u8, v, '%') != null or starts(v, "format:") or starts(v, "tformat:")) break;
+            v = c.cfg.get("pretty", v) orelse break;
+        }
         c.terminator = true;
         if (std.meta.stringToEnum(Format, v)) |f| {
             if (f == .custom or f == .ids) c.ctx.die("invalid --pretty format: {s}", .{v});
@@ -73,7 +83,10 @@ const Command = struct {
         const ctx = c.ctx;
         const r = c.store.repo;
         c.head = try c.store.follow("HEAD");
+        c.cfg = try @import("cmd_config.zig").read(ctx, r);
+        c.latin1 = isLatin1(c.cfg.get("i18n", "logOutputEncoding") orelse c.cfg.get("i18n", "commitEncoding") orelse "");
         var explicit = false;
+        var end_options = false;
         var all = false;
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
@@ -81,6 +94,18 @@ const Command = struct {
             if (eq(v, "--")) {
                 if (i + 1 < args.len) ctx.die("pathspec limiting is not supported", .{});
                 break;
+            } else if (end_options) {
+                explicit = true;
+                try c.revision(v, v, false);
+            } else if (eq(v, "--end-of-options")) {
+                end_options = true;
+            } else if (eq(v, "--no-commit-header") and c.list) {
+                c.no_header = true;
+            } else if (eq(v, "--header") and c.list) {
+                c.header = true;
+                c.format = .raw;
+            } else if (eq(v, "-z")) {
+                c.separator = 0;
             } else if (eq(v, "--all")) {
                 all = true;
                 explicit = true;
@@ -123,18 +148,28 @@ const Command = struct {
         }
         const records = try c.walker.walk(c.opts);
         if (c.count) return ctx.out.print("{d}\n", .{records.len});
-        for (records, 0..) |rec, j| {
+        for (records, 0..) |record, j| {
+            var display = record.*;
+            // Keep the original bytes available to commit --amend.
+            if (!c.latin1 and isLatin1(encoding(record))) {
+                var converted: std.ArrayList(u8) = .empty;
+                for (record.message) |b| {
+                    if (b < 128) try converted.append(ctx.gpa, b) else try converted.appendSlice(ctx.gpa, &.{ 0xc0 | (b >> 6), 0x80 | (b & 63) });
+                }
+                display.message = converted.items;
+            }
+            const rec = &display;
             if (c.format == .custom) {
-                if (!c.terminator and j > 0) try ctx.out.writeByte('\n');
-                if (c.list) try ctx.out.print("commit {s}\n", .{try c.hex(rec.oid, c.abbrev)});
+                if (!c.list and !c.terminator and j > 0) try ctx.out.writeByte(c.separator);
+                if (c.list and !c.no_header) try ctx.out.print("commit {s}\n", .{try c.hex(rec.oid, c.abbrev)});
                 const text = try c.expand(rec);
                 try ctx.out.writeAll(text);
-                if (c.terminator and (!c.list or (text.len > 0 and text[text.len - 1] != '\n'))) try ctx.out.writeByte('\n');
+                if (if (c.list) text.len != 0 else c.terminator) try ctx.out.writeByte(c.separator);
             } else {
                 const long = c.format != .ids and c.format != .oneline;
                 if (!c.list and long and j > 0) try ctx.out.writeByte('\n');
                 try c.builtin(rec);
-                if (c.list and long) try ctx.out.writeByte('\n');
+                if (c.list and long) try ctx.out.writeByte(if (c.header) 0 else '\n');
             }
         }
     }
@@ -174,7 +209,7 @@ const Command = struct {
         const f = c.format;
         const hash = try c.hex(rec.oid, c.abbrev);
         if (f == .ids) return w.print("{s}\n", .{hash});
-        if (f != .oneline) try w.writeAll("commit ");
+        if (f != .oneline and !c.header) try w.writeAll("commit ");
         try w.writeAll(hash);
         if (c.decorate != .no) try c.labelsFor(w, rec.oid, true);
         const msg = try log.Message.parse(c.ctx.gpa, rec.message);
@@ -219,6 +254,7 @@ const Command = struct {
                 'P', 'p' => try c.parents(w, rec, ch == 'p'),
                 's' => try w.writeAll(msg.subject),
                 'b' => try w.writeAll(msg.body),
+                'e' => try w.writeAll(encoding(rec)),
                 'B' => try w.writeAll(rec.message),
                 'd', 'D' => try c.labelsFor(w, rec.oid, ch == 'd'),
                 'x' => {
@@ -242,7 +278,7 @@ const Command = struct {
                         't' => .unix,
                         else => null,
                     };
-                    if (mode) |m| try w.writeAll(try dates.format(c.ctx, who.date, m)) else if (code == 'n') try w.writeAll(who.name) else if (code == 'e') try w.writeAll(who.email) else {
+                    if (mode) |m| try w.writeAll(try dates.format(c.ctx, who.date, m)) else if (code == 'n') try w.writeAll(who.name) else if (code == 'e') try w.writeAll(who.email) else if (code == 'l') try w.writeAll(who.email[0 .. mem.indexOfScalar(u8, who.email, '@') orelse who.email.len]) else {
                         try w.print("%{c}", .{ch});
                         continue;
                     }
@@ -254,3 +290,13 @@ const Command = struct {
         return out.written();
     }
 };
+
+fn encoding(rec: *const log.Record) Str {
+    var lines = mem.splitScalar(u8, rec.headers, '\n');
+    while (lines.next()) |line| if (starts(line, "encoding ")) return line[9..];
+    return "";
+}
+
+fn isLatin1(name: Str) bool {
+    return std.ascii.eqlIgnoreCase(name, "ISO8859-1") or std.ascii.eqlIgnoreCase(name, "ISO-8859-1");
+}
