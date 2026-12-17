@@ -450,7 +450,7 @@ const Remote = struct {
         return data.items;
     }
 };
-fn localPath(c: *Ctx, url: Str) !Str {
+pub fn localPath(c: *Ctx, url: Str) !Str {
     if (starts(url, "file://")) {
         const raw = if (starts(url, "file://localhost/")) url[16..] else url[7..];
         if (!starts(raw, "/")) return error.UnsupportedHost;

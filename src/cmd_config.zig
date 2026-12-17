@@ -15,7 +15,7 @@ const Source = struct {
     file: ?Str = null,
     scope: Scope = .command,
 };
-const Filter = struct {
+pub const Filter = struct {
     fixed: ?Str = null,
     re: ?Regex = null,
     negate: bool = false,
