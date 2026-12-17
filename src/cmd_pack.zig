@@ -159,6 +159,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
     if (check) return verify(c, algo, path, .quiet);
     const writing = cmd == .@"pack-objects";
     const data = if (writing) try write.encode(&r.?, try stdin(c), opt) else if (input or cmd == .@"unpack-objects") try stdin(c) else try Dir.cwd().readFileAlloc(c.io, path, c.gpa, .limited(pack.limit));
+    if (data.len < 12 + algo.len() and (data.len < 4 or starts(data, "PACK"))) c.die("early EOF", .{});
     const p = try pack.decode(c.gpa, algo, data);
     if (cmd == .@"index-pack" and r != null and algo == r.?.algo) {
         // Only probe loose files here. Reopening and decoding a resident
@@ -210,10 +211,13 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         }
     }
     if (promisor) |msg| try list.append(c.gpa, .{ .dir = dir, .path = try suffix(c, name, "promisor"), .data = try std.fmt.allocPrint(c.gpa, "{s}\n", .{msg}) });
-    if (input or writing) try list.append(c.gpa, .{ .dir = dir, .path = name, .data = data });
+    if (input or writing) try list.append(c.gpa, .{ .dir = dir, .path = name, .data = data, .exclusive = input and !local });
     if (rev) try list.append(c.gpa, .{ .dir = dest, .path = try suffix(c, idx, "rev"), .data = files.rev });
     try list.append(c.gpa, .{ .dir = dest, .path = idx, .data = files.idx });
-    try write.publish(c.gpa, c.io, list.items);
+    write.publish(c.gpa, c.io, list.items) catch |e| {
+        if (e == error.PathAlreadyExists and input and !local) c.die("unable to create '{s}': File exists", .{name});
+        return e;
+    };
     try c.out.print("{s}{x}\n", .{ if (!input) "" else if (kept) "keep\t" else "pack\t", p.sum.bytes() });
 }
 fn count(c: *Ctx, r: *const repo_mod.Repo, mode: Mode) !void {

@@ -89,11 +89,12 @@ t pack.keep exact '
 t pack.garbage exact '
     git init -q && echo garbage >.git/objects/pack/unknown && "$G" count-objects -v
 '
-t pack.truncated exit '
+t pack.truncated exact '
     git init -q && git pack-objects --stdout </dev/null | head -c 12 >short.pack &&
     "$G" index-pack short.pack 2>err
     rc=$?
-    test -s err && test ! -e short.idx && test ! -e short.rev && echo rejected
+    cat err >&2
+    test ! -e short.idx && test ! -e short.rev && echo rejected
     exit "$rc"
 '
 t pack.crc exit '
@@ -101,4 +102,13 @@ t pack.crc exit '
     git index-pack p.pack && chmod +w p.idx &&
     python3 -c "import hashlib,pathlib; p=pathlib.Path(\"p.idx\"); b=bytearray(p.read_bytes()[:-20]); b[1052]^=1; p.write_bytes(b+hashlib.sha1(b).digest())" &&
     "$G" verify-pack p.idx
+'
+t pack.existing exact '
+    git init -q && git pack-objects --stdout </dev/null >input &&
+    echo original >existing.pack &&
+    "$G" index-pack --stdin existing.pack <input
+    rc=$?
+    cat existing.pack
+    test ! -e existing.idx && test ! -e existing.rev && echo preserved
+    exit "$rc"
 '

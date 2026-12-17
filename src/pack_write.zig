@@ -84,7 +84,7 @@ pub fn encode(repo: *const Repo, input: Str, opt: Options) !Str {
 }
 
 const Dir = std.Io.Dir;
-pub const Output = struct { dir: Dir, path: Str, data: Str };
+pub const Output = struct { dir: Dir, path: Str, data: Str, exclusive: bool = false };
 /// Stage every file before publishing. Keep a hard link to any old file
 /// until the index (last) is visible, so earlier renames can be undone.
 pub fn publish(a: A, io: std.Io, files: []const Output) !void {
@@ -111,6 +111,7 @@ pub fn publish(a: A, io: std.Io, files: []const Output) !void {
         var w = file.writer(io, &.{});
         try w.interface.writeAll(f.data);
         try w.interface.flush();
+        if (f.exclusive) continue;
         const backup = try std.fmt.allocPrint(a, "{s}.old", .{tmp[i]});
         f.dir.hardLink(f.path, f.dir, backup, io, .{}) catch |e| switch (e) {
             error.FileNotFound => continue,
@@ -119,7 +120,7 @@ pub fn publish(a: A, io: std.Io, files: []const Output) !void {
         old[i] = backup;
     }
     for (files, 0..) |f, i| {
-        try f.dir.rename(tmp[i], f.dir, f.path, io);
+        if (f.exclusive) try f.dir.renamePreserve(tmp[i], f.dir, f.path, io) else try f.dir.rename(tmp[i], f.dir, f.path, io);
         done += 1;
     }
 }

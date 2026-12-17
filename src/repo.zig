@@ -18,6 +18,7 @@ pub const Repo = struct {
     /// Directory that held the `.git` file, when the repository was found through one.
     gitfile_root: ?[]const u8 = null,
 
+    pack_cache: *packed_store.Cache,
     common: ?worktree.Common = null,
 
     pub fn commonDir(repo: *const Repo) Dir {
@@ -25,6 +26,8 @@ pub const Repo = struct {
     }
 
     pub fn deinit(repo: *Repo) void {
+        repo.pack_cache.arena.deinit();
+        repo.gpa.destroy(repo.pack_cache);
         if (repo.common) |c| c.close(repo.io, repo.gpa);
         repo.dir.close(repo.io);
         repo.gpa.free(repo.path);
@@ -196,7 +199,9 @@ pub fn open(io: Io, gpa: Allocator, env: *const std.process.Environ.Map, failure
     if (!hasStore(io, shared)) return error.NotARepository;
 
     const algo = try readFormat(io, gpa, shared, failure);
-    return .{ .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
+    const cache = try gpa.create(packed_store.Cache);
+    cache.* = .{};
+    return .{ .pack_cache = cache, .io = io, .gpa = gpa, .path = git_dir, .dir = dir, .algo = algo, .gitfile_root = gitfile_root, .common = common };
 }
 
 pub fn discover(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8) OpenError![]const u8 {

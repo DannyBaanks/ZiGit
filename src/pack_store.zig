@@ -5,7 +5,22 @@ const Repo = @import("repo.zig").Repo;
 const o = @import("object.zig");
 const Str = []const u8;
 
+/// A command may walk many objects from the same pack. Retain only the
+/// last verified pack, evicting it before decoding another.
+pub const Cache = struct {
+    arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    current: ?pack.Pack = null,
+
+    fn get(cache: *Cache, repo: *const Repo, id: o.Oid) !?o.Object {
+        const p = cache.current orelse return null;
+        const obj = p.entries[p.by_id.get(id) orelse return null].obj;
+        return .{ .kind = obj.kind, .data = try repo.gpa.dupe(u8, obj.data) };
+    }
+};
+
 pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Object {
+    const cache = repo.pack_cache;
+    if (id) |wanted| if (try cache.get(repo, wanted)) |obj| return obj;
     var dir = repo.commonDir().openDir(repo.io, "objects/pack", .{ .iterate = true }) catch return null;
     defer dir.close(repo.io);
     var it = dir.iterate();
@@ -21,11 +36,13 @@ pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Ob
             if (id) |wanted| {
                 if (!row.id.eql(wanted)) continue;
                 const name = try std.fmt.allocPrint(a, "{s}.pack", .{file.name[0 .. file.name.len - 4]});
-                const data = dir.readFileAlloc(repo.io, name, a, .limited(pack.limit)) catch break;
-                const p = pack.decode(a, repo.algo, data) catch break;
+                cache.current = null;
+                _ = cache.arena.reset(.free_all);
+                const data = dir.readFileAlloc(repo.io, name, cache.arena.allocator(), .limited(pack.limit)) catch break;
+                const p = pack.decode(cache.arena.allocator(), repo.algo, data) catch break;
                 idx.verify(p) catch break;
-                const obj = p.entries[p.by_id.get(wanted).?].obj;
-                return .{ .kind = obj.kind, .data = try repo.gpa.dupe(u8, obj.data) };
+                cache.current = p;
+                return cache.get(repo, wanted);
             }
             if (std.mem.startsWith(u8, row.id.hex(&buf), prefix)) {
                 if (found.*) |old| if (!old.eql(row.id)) return error.Ambiguous;
