@@ -118,3 +118,34 @@ t tools.diagnose-all exact '
 t tools.diagnose-mode exact '
     git init -q && $G diagnose --mode=invalid
 '
+t tools.imap-to exact '
+    $G imap-send --to </dev/null
+'
+t tools.imap-folder exact '
+    $G imap-send --no-curl </dev/null
+'
+t tools.imap-empty exact '
+    $G -c imap.folder=Drafts -c imap.tunnel=false imap-send --no-curl </dev/null
+'
+t tools.imap-tunnel exact '
+    git init -q && echo contents >file && git add file && git commit -qm example &&
+    git format-patch --stdout --root >mbox &&
+    cat >server <<\SERVER &&
+printf "* PREAUTH [CAPABILITY IMAP4rev1 LITERAL+] ready\r\n"
+while read -r id op rest
+do
+    echo "$id $op $rest" >>protocol
+    case "$op" in
+    APPEND)
+        bytes=${rest##*\{}
+        dd bs=1 count="${bytes%%+*}" of=message 2>/dev/null
+        read -r trailer
+        ;;
+    LOGOUT*) printf "%s OK bye\r\n" "$id"; exit ;;
+    esac
+    printf "%s OK received\r\n" "$id"
+done
+SERVER
+    $G -c imap.folder=Drafts -c imap.tunnel="sh server" imap-send --no-curl <mbox &&
+    cat protocol message
+'

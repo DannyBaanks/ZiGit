@@ -5,7 +5,7 @@ const Str = []const u8;
 const Args = []const [:0]const u8;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "filter-branch") or eq(cmd, "quiltimport") or eq(cmd, "sh-i18n--envsubst") or eq(cmd, "bugreport") or eq(cmd, "diagnose");
+    return eq(cmd, "filter-branch") or eq(cmd, "quiltimport") or eq(cmd, "sh-i18n--envsubst") or eq(cmd, "bugreport") or eq(cmd, "diagnose") or eq(cmd, "imap-send");
 }
 
 pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
@@ -22,6 +22,7 @@ fn execute(ctx: *Ctx, cmd: Str, args: Args) !void {
     if (eq(cmd, "quiltimport")) return @import("tools_quilt.zig").run(ctx, args);
     if (eq(cmd, "sh-i18n--envsubst")) return subst(ctx, args);
     if (eq(cmd, "bugreport") or eq(cmd, "diagnose")) return @import("tools_report.zig").run(ctx, cmd, args);
+    if (eq(cmd, "imap-send")) return @import("tools_imap.zig").run(ctx, args);
     unreachable;
 }
 
