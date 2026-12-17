@@ -177,7 +177,7 @@ pub fn summary(s: *State, id: Oid, date: bool, stats: bool) !void {
     try w.print("[{s} {s}] {s}\n", .{ name, branch.short(s, id), (try log.Message.parse(s.ctx.gpa, rec.message)).subject });
     if (!std.mem.eql(u8, rec.author.name, rec.committer.name) or !std.mem.eql(u8, rec.author.email, rec.committer.email)) try w.print(" Author: {s} <{s}>\n", .{ rec.author.name, rec.author.email });
     if (date) try w.print(" Date: {s}\n", .{try @import("log_date.zig").format(s.ctx, rec.author.date, .default)});
-    if (stats) try display(s, try tree(s, rec.parents[0]), s.idx, w, .{ .short = true, .summary = true });
+    if (stats) try display(s, try tree(s, if (rec.parents.len == 0) null else rec.parents[0]), s.idx, w, .{ .short = true, .summary = true });
 }
 pub fn clear(b: *Batch, names: []const Str) !void {
     for (names) |name| try b.state(name, null);

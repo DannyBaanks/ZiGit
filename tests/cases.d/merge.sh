@@ -101,3 +101,45 @@ t merge.in-file exact '
     git checkout -qb edit && sed -i "1s/a/aa/" f && git commit -qam first &&
     git checkout -q master && sed -i "7s/g/gg/" f && git commit -qam last &&
     $G merge --no-edit edit && merge_check'
+merge_series() {
+    merge_history && git checkout -q side &&
+    echo extra >h && git add h && git commit -qm extra &&
+    git checkout -q master
+}
+t merge.pick exact '
+    merge_clean && $G cherry-pick -x side && merge_check'
+t merge.pick-n exact '
+    merge_clean && $G cherry-pick -n side && cat .git/MERGE_MSG && merge_check'
+t merge.pick-many exact '
+    merge_series && git reset -q --hard root &&
+    $G cherry-pick -x root..side && git log -2 --format=raw && merge_check'
+t merge.pick-conflict exact '
+    merge_history && $G cherry-pick side; echo $?; cat f .git/{CHERRY_PICK_HEAD,MERGE_MSG,AUTO_MERGE} && git ls-files -u'
+t merge.pick-abort exact '
+    merge_history && ($G cherry-pick side || test $? = 1) && $G cherry-pick --abort && merge_check'
+t merge.pick-continue exact '
+    merge_history && ($G cherry-pick -x side || test $? = 1) && echo solved >f && git add f &&
+    GIT_EDITOR=true $G cherry-pick --continue && merge_check'
+t merge.pick-sequence exact '
+    merge_series && ($G cherry-pick -x side^ side || test $? = 1) &&
+    cat .git/sequencer/* && $G cherry-pick --skip && merge_check'
+t merge.pick-rollback exact '
+    merge_series && ($G cherry-pick side side^ || test $? = 1) &&
+    cat .git/sequencer/* && $G cherry-pick --abort && merge_check'
+t merge.revert exact '
+    merge_history && $G revert --no-edit HEAD && merge_check'
+t merge.revert-many exact '
+    merge_series && git checkout -q side &&
+    $G revert --no-edit HEAD HEAD^ && git log -2 --format=raw && merge_check'
+t merge.revert-n exact '
+    merge_history && $G revert -n HEAD && cat .git/{MERGE_MSG,REVERT_HEAD} && merge_check'
+t merge.revert-continue exact '
+    merge_history && ($G revert side || test $? = 1) && cat .git/{REVERT_HEAD,MERGE_MSG} &&
+    echo solved >f && git add f && GIT_EDITOR=true $G revert --continue && merge_check'
+t merge.mainline exact '
+    merge_clean && git merge -q -m join side && $G revert -m 1 HEAD && merge_check'
+t merge.pick-root exact '
+    merge_history && git checkout -q --orphan fresh && git rm -q -rf . &&
+    $G cherry-pick root && git log -1 --format=raw && git ls-files -s'
+t merge.signoff exact '
+    merge_clean && $G cherry-pick -s side && git log -1 --format=raw'

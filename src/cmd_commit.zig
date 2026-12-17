@@ -147,7 +147,7 @@ fn cleanup(a: mem.Allocator, raw: Str, mode: Cleanup, comment: u8) !Str {
     return out.written();
 }
 
-fn signoff(a: mem.Allocator, raw: Str, id: commit.Ident) !Str {
+pub fn signoff(a: mem.Allocator, raw: Str, id: commit.Ident) !Str {
     const trailer = try fmt(a, "Signed-off-by: {s} <{s}>\n", .{ id.name, id.email });
     if (mem.endsWith(u8, raw, trailer)) return raw;
     const last = if (mem.lastIndexOf(u8, raw, "\n\n")) |off| raw[off + 2 ..] else "";

@@ -15,7 +15,7 @@ pub fn handles(cmd: Str, args: Args) bool {
         };
         return n == 3;
     }
-    return eq(cmd, "merge");
+    return eq(cmd, "merge") or eq(cmd, "cherry-pick") or eq(cmd, "revert");
 }
 pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
     var r = ctx.openRepo();
@@ -33,6 +33,7 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
 fn execute(s: *ci.State, cmd: Str, args: Args) !void {
     if (eq(cmd, "read-tree")) return @import("merge_tree.zig").read(s, args);
     if (eq(cmd, "merge")) return merge(s, args);
+    return @import("sequencer.zig").run(s, cmd, args);
 }
 const m = @import("merge.zig");
 const base = @import("merge_base.zig");
