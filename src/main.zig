@@ -70,7 +70,9 @@ pub fn main(init: std.process.Init) !void {
     const args = argv[2..];
 
     if (std.mem.eql(u8, cmd, "init")) {
-        cmdInit(&ctx, args);
+        @import("cmd_init.zig").run(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "log") or std.mem.eql(u8, cmd, "rev-list")) {
+        @import("cmd_log.zig").run(&ctx, args, std.mem.eql(u8, cmd, "rev-list"));
     } else if (std.mem.eql(u8, cmd, "config")) {
         @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
@@ -79,6 +81,8 @@ pub fn main(init: std.process.Init) !void {
         cmdCatFile(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "mktree")) {
         cmdMktree(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "commit")) {
+        @import("cmd_commit.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "commit-tree")) {
         cmdCommitTree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "check-ref-format")) {

@@ -225,7 +225,7 @@ fn discoverFrom(io: Io, gpa: Allocator, cwd: []const u8, ceilings: ?[]const u8, 
 }
 
 /// A `.git` file (submodules, linked worktrees) holds `gitdir: <path>`, relative to its directory.
-fn readGitfile(io: Io, gpa: Allocator, base: []const u8, file: []const u8) OpenError!?[]const u8 {
+pub fn readGitfile(io: Io, gpa: Allocator, base: []const u8, file: []const u8) OpenError!?[]const u8 {
     var buf: [4096]u8 = undefined;
     const text = Dir.cwd().readFile(io, file, &buf) catch return null;
     const line = std.mem.trimEnd(u8, text, "\r\n");

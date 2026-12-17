@@ -43,7 +43,24 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) void {
     ctx.exit(code);
 }
 
+/// Combined read for porcelain commands, using the same includes and precedence.
+/// With no repository (init), do not discover an enclosing repository.
+pub fn read(ctx: *Ctx, local: ?*const repo.Repo) !cfg.Config {
+    var result: cfg.Config = .{};
+    var c: Command = .{ .ctx = ctx, .a = ctx.gpa, .collect = &result };
+    if (local) |r| c.local = try path.join(c.a, &.{ r.path, "config" });
+    _ = try c.execute(&.{"--list"});
+    return result;
+}
+
+/// Reuse the config editor when relocating a symlinked repository.
+pub fn setFile(ctx: *Ctx, file: Str, key: [:0]const u8, value: Str) !void {
+    var c: Command = .{ .ctx = ctx, .a = ctx.gpa, .action = .set, .key = key, .result = .init(ctx.gpa) };
+    if (try c.edit(file, &.{ key, try ctx.gpa.dupeZ(u8, value) }) != 0) return error.Reported;
+}
+
 const Command = struct {
+    collect: ?*cfg.Config = null,
     ctx: *Ctx,
     a: std.mem.Allocator,
     status: u8 = 0,
@@ -161,7 +178,7 @@ const Command = struct {
         if (!valid) return c.usage("wrong number of arguments");
         if (c.names and c.action != .list and c.action != .regexp) return c.usage("--name-only is only applicable to --list or --get-regexp");
         if (c.fallback != null and c.action != .get) return c.usage("--default is only applicable to --get");
-        if (c.selected == null) if (c.env("GIT_CONFIG")) |f| {
+        if (c.collect == null and c.selected == null) if (c.env("GIT_CONFIG")) |f| {
             c.file = f;
             c.selected = .command;
         };
@@ -247,7 +264,7 @@ const Command = struct {
 
     fn execute(c: *Command, args: []const [:0]const u8) !u8 {
         const rest = try c.options(args);
-        try c.discover();
+        if (c.collect == null) try c.discover();
         const write = switch (c.action) {
             .get, .all, .regexp, .list => false,
             else => true,
@@ -386,6 +403,19 @@ const Command = struct {
     }
 
     fn record(c: *Command, src: Source, key: Str, value: ?Str, line: usize) !void {
+        if (c.collect) |dest| {
+            const dot = std.mem.lastIndexOfScalar(u8, key, '.') orelse return;
+            return dest.entries.append(c.a, .{
+                .section = key[0..dot],
+                .key = key[dot + 1 ..],
+                .name = key,
+                .value = value orelse "true",
+                .implicit = value == null,
+                .line = line,
+                .start = 0,
+                .end = 0,
+            });
+        }
         if (c.key_re) |re| {
             if (!re.matches(key)) return;
         } else if (c.action != .list and !eq(c.key, key)) return;
