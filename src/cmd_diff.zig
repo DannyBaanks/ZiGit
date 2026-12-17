@@ -316,7 +316,7 @@ const State = struct {
         }
         if (st.kind != .file) return error.UnsupportedFile;
         const data = try cwd.readFileAlloc(io, path, a, .unlimited);
-        return File.disk(path, if (st.permissions.toMode() & 0o100 != 0) 0o100755 else 0o100644, algo, data);
+        return File.disk(path, if (std.Io.File.Permissions.has_executable_bit and st.permissions.toMode() & 0o100 != 0) 0o100755 else 0o100644, algo, data);
     }
 
     fn equivalent(s: *State, c: *Change) !bool {

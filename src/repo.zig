@@ -9,6 +9,8 @@ const Dir = Io.Dir;
 const Oid = object.Oid;
 
 pub const Repo = struct {
+    // Zig 0.16 setReadOnly references a missing Windows constant.
+    pub const object_permissions: Io.File.Permissions = if (@import("builtin").os.tag == .windows) @enumFromInt(1) else .fromMode(0o444);
     io: Io,
     gpa: Allocator,
     /// Absolute path of the git directory, without trailing slash.
@@ -77,7 +79,7 @@ pub const Repo = struct {
     /// left behind on failure: the temporary file is unnamed (link) or deleted (rename).
     fn writeFileOnce(repo: *const Repo, path: []const u8, bytes: []const u8, how: enum { link, rename }) !void {
         var af = try repo.commonDir().createFileAtomic(repo.io, path, .{
-            .permissions = .fromMode(0o444),
+            .permissions = Repo.object_permissions,
             .make_path = true,
             .replace = how == .rename,
         });

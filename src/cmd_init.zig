@@ -8,7 +8,7 @@ const Lock = @import("index.zig").Lock;
 const Algo = @import("object.zig").Algo;
 const Str = []const u8;
 const path = std.fs.path;
-const cwd = std.Io.Dir.cwd();
+const cwd = std.Io.Dir.cwd;
 const usage = "git init [--bare] [-q] [-b <branch-name>] [<directory>]";
 
 fn eq(a: Str, b: Str) bool {
@@ -16,7 +16,7 @@ fn eq(a: Str, b: Str) bool {
 }
 
 fn exists(ctx: *Ctx, p: Str) bool {
-    cwd.access(ctx.io, p, .{}) catch return false;
+    cwd().access(ctx.io, p, .{}) catch return false;
     return true;
 }
 
@@ -80,10 +80,10 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const work_tree = ctx.env.get("GIT_WORK_TREE");
     if (work_tree != null and (git_dir == null or bare)) ctx.die("GIT_WORK_TREE (or --work-tree=<directory>) not allowed without specifying GIT_DIR (or --git-dir=<directory>)", .{});
     const here = try std.process.currentPathAlloc(io, a);
-    if (target) |t| try cwd.createDirPath(io, t);
-    const base = try cwd.realPathFileAlloc(io, target orelse ".", a);
+    if (target) |t| try cwd().createDirPath(io, t);
+    const base = try cwd().realPathFileAlloc(io, target orelse ".", a);
     const requested = try path.resolve(a, &.{ base, git_dir orelse if (bare) @as(Str, ".") else ".git" });
-    const entry: Str = cwd.realPathFileAlloc(io, requested, a) catch |e| switch (e) {
+    const entry: Str = cwd().realPathFileAlloc(io, requested, a) catch |e| switch (e) {
         error.FileNotFound => requested,
         else => return e,
     };
@@ -118,17 +118,17 @@ pub fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     var link: ?Lock = null;
     defer if (link) |*l| l.deinit(io);
     var moved = false;
-    errdefer if (moved) cwd.rename(dest, cwd, original, io) catch {};
+    errdefer if (moved) cwd().rename(dest, cwd(), original, io) catch {};
     if (separate != null and !eq(original, dest)) {
         link = try Lock.acquire(io, try std.mem.concat(a, u8, &.{ entry, ".lock" }), entry);
         if (exists(ctx, original)) {
             if (!reinit) return error.InvalidRepository;
-            try cwd.rename(original, cwd, dest, io);
+            try cwd().rename(original, cwd(), dest, io);
             moved = true;
         }
     }
-    try cwd.createDirPath(io, dest);
-    var gd = try cwd.openDir(io, dest, .{});
+    try cwd().createDirPath(io, dest);
+    var gd = try cwd().openDir(io, dest, .{});
     defer gd.close(io);
     for ([_]Str{ "branches", "hooks", "info", "objects/info", "objects/pack", "refs/heads", "refs/tags" }) |d| try gd.createDirPath(io, d);
     const desc = try path.join(a, &.{ dest, "description" });

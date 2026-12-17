@@ -105,7 +105,7 @@ pub fn publish(a: A, io: std.Io, files: []const Output) !void {
         io.random(std.mem.asBytes(&nonce));
         const name = try std.fmt.allocPrint(a, "tmp_pack_{x}", .{nonce});
         tmp[i] = try std.fs.path.join(a, &.{ parent, name });
-        const file = try f.dir.createFile(io, tmp[i], .{ .exclusive = true, .permissions = .fromMode(0o444) });
+        const file = try f.dir.createFile(io, tmp[i], .{ .exclusive = true, .permissions = Repo.object_permissions });
         staged += 1;
         defer file.close(io);
         var w = file.writer(io, &.{});

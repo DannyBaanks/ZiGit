@@ -67,7 +67,7 @@ fn user(ctx: *Ctx) User {
         const login = fields.next() orelse continue;
         _ = fields.next();
         const uid = std.fmt.parseInt(u32, fields.next() orelse continue, 10) catch continue;
-        if (uid != linux.getuid()) continue;
+        if (@import("builtin").os.tag != .linux or uid != linux.getuid()) continue;
         _ = fields.next();
         const info = fields.next() orelse "";
         return .{ .login = login, .name = info[0 .. mem.indexOfScalar(u8, info, ',') orelse info.len], .bogus = false };
@@ -94,6 +94,7 @@ fn gecos(a: mem.Allocator, u: User) !Str {
 /// (getaddrinfo with AI_CANONNAME); if that has no dot either, "<host>.(none)"
 /// and the address is bogus.
 fn domainName(ctx: *Ctx) struct { host: Str, bogus: bool } {
+    if (@import("builtin").os.tag != .linux) return .{ .host = "localhost.(none)", .bogus = true };
     var uts: linux.utsname = undefined;
     const host: Str = if (linux.uname(&uts) == 0) (ctx.gpa.dupe(u8, mem.sliceTo(&uts.nodename, 0)) catch "localhost") else "localhost";
     if (mem.indexOfScalar(u8, host, '.') != null) return .{ .host = host, .bogus = false };

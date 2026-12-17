@@ -6,7 +6,7 @@ const cfg = @import("config.zig");
 const repo = @import("repo.zig");
 const Regex = @import("config_regex.zig").Regex;
 const Str = []const u8;
-const cwd = std.Io.Dir.cwd();
+const cwd = std.Io.Dir.cwd;
 const path = std.fs.path;
 const Action = enum { get, all, regexp, list, set, add, replace, unset, unset_all, rename, remove };
 const Scope = enum { system, global, local, worktree, command };
@@ -109,7 +109,7 @@ const Command = struct {
         return c.ctx.env.get(name);
     }
     fn exists(c: *Command, file: Str) bool {
-        cwd.access(c.ctx.io, file, .{}) catch return false;
+        cwd().access(c.ctx.io, file, .{}) catch return false;
         return true;
     }
 
@@ -258,7 +258,7 @@ const Command = struct {
             } else |_| {}
         }
         if (c.local) |f| {
-            if (cwd.readFileAlloc(c.ctx.io, f, c.a, .unlimited)) |bytes| {
+            if (cwd().readFileAlloc(c.ctx.io, f, c.a, .unlimited)) |bytes| {
                 var conf = try cfg.parsePrefix(c.a, bytes);
                 defer conf.deinit(c.a);
                 if (conf.bad_line) |line| return c.badLine(.{ .file = c.display(f) }, line);
@@ -334,7 +334,7 @@ const Command = struct {
             const root = path.dirname(path.dirname(c.local.?).?).?;
             if (f.len > root.len and starts(f, root) and f[root.len] == '/') src.file = f[root.len + 1 ..];
         }
-        const text = if (stdin) c.ctx.readStdin() else cwd.readFileAlloc(c.ctx.io, f, c.a, .unlimited) catch |err| {
+        const text = if (stdin) c.ctx.readStdin() else cwd().readFileAlloc(c.ctx.io, f, c.a, .unlimited) catch |err| {
             if (depth == 0 and c.selected != null and c.action == .list) return c.fail(128, "fatal: unable to read config file '{s}': {s}", .{ src.file.?, reason(err) });
             return;
         };
@@ -373,7 +373,7 @@ const Command = struct {
         const user = v[1..slash];
         var home: ?Str = if (user.len == 0) c.env("HOME") else null;
         if (user.len != 0) {
-            const db = cwd.readFileAlloc(c.ctx.io, "/etc/passwd", c.a, .limited(4 << 20)) catch "";
+            const db = cwd().readFileAlloc(c.ctx.io, "/etc/passwd", c.a, .limited(4 << 20)) catch "";
             var lines = std.mem.tokenizeScalar(u8, db, '\n');
             while (lines.next()) |line| {
                 var fields = std.mem.splitScalar(u8, line, ':');
@@ -457,7 +457,7 @@ const Command = struct {
         var target = file;
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         for (0..40) |_| {
-            const n = cwd.readLink(c.ctx.io, target, &buf) catch |err| switch (err) {
+            const n = cwd().readLink(c.ctx.io, target, &buf) catch |err| switch (err) {
                 error.NotLink, error.FileNotFound => return target,
                 else => return err,
             };
@@ -476,19 +476,19 @@ const Command = struct {
         const io = c.ctx.io;
         const target = try c.resolveTarget(file);
         const lock = try c.fmtAlloc("{s}.lock", .{target});
-        const fd = cwd.createFile(io, lock, .{ .exclusive = true }) catch |err| return c.fail(255, "error: could not lock config file {s}: {s}", .{ c.display(file), reason(err) });
+        const fd = cwd().createFile(io, lock, .{ .exclusive = true }) catch |err| return c.fail(255, "error: could not lock config file {s}: {s}", .{ c.display(file), reason(err) });
         var published = false;
-        defer if (!published) cwd.deleteFile(io, lock) catch {};
+        defer if (!published) cwd().deleteFile(io, lock) catch {};
         defer fd.close(io);
 
-        const stat = cwd.statFile(io, target, .{}) catch |err| switch (err) {
+        const stat = cwd().statFile(io, target, .{}) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return c.fail(3, "error: unable to read config file {s}: {s}", .{ file, reason(err) }),
         };
         const text = if (stat) |st| blk: {
             if (st.kind != .file) return c.fail(3, "error: invalid config file {s}", .{file});
             try fd.setPermissions(io, st.permissions);
-            break :blk try cwd.readFileAlloc(io, target, c.a, .unlimited);
+            break :blk try cwd().readFileAlloc(io, target, c.a, .unlimited);
         } else "";
         const conf = try cfg.parsePrefix(c.a, text);
         if (conf.bad_line) |line| return c.badLine(.{ .file = c.display(file) }, line);
@@ -521,7 +521,7 @@ const Command = struct {
             };
         }
         fd.writeStreamingAll(io, c.result.written()) catch |err| return c.fail(4, "error: failed to write new configuration file {s}: {s}", .{ lock, reason(err) });
-        cwd.rename(lock, cwd, target, io) catch |err| return c.fail(4, "error: could not write config file {s}: {s}", .{ file, reason(err) });
+        cwd().rename(lock, cwd(), target, io) catch |err| return c.fail(4, "error: could not write config file {s}: {s}", .{ file, reason(err) });
         published = true;
         return 0;
     }

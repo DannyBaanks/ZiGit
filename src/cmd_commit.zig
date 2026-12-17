@@ -15,7 +15,7 @@ const staging = @import("cmd_index.zig");
 const Str = []const u8;
 const Args = []const [:0]const u8;
 const fmt = std.fmt.allocPrint;
-const cwd = std.Io.Dir.cwd();
+const cwd = std.Io.Dir.cwd;
 const usage = "git commit [<options>] [-m <msg> | -F <file>]";
 const Cleanup = enum { strip, whitespace, verbatim };
 
@@ -112,7 +112,7 @@ const Options = struct {
                 var reader = std.Io.File.stdin().readerStreaming(ctx.io, &buf);
                 return reader.interface.allocRemaining(ctx.gpa, .unlimited);
             }
-            return cwd.readFileAlloc(ctx.io, f, ctx.gpa, .unlimited) catch |err| {
+            return cwd().readFileAlloc(ctx.io, f, ctx.gpa, .unlimited) catch |err| {
                 try ctx.err.print("fatal: could not read log file '{s}': {s}\n", .{ f, if (err == error.FileNotFound) "No such file or directory" else @errorName(err) });
                 return error.Reported;
             };
@@ -266,7 +266,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         else => return e,
     };
     defer lock.deinit(ctx.io);
-    const bytes = cwd.readFileAlloc(ctx.io, path, a, .unlimited) catch |e| switch (e) {
+    const bytes = cwd().readFileAlloc(ctx.io, path, a, .unlimited) catch |e| switch (e) {
         error.FileNotFound => null,
         else => return e,
     };
@@ -299,7 +299,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         // A fresh index timestamp would make a formerly racy entry appear
         // clean to Git. Mark a same-size unstaged change for rechecking.
         if (!o.all and bytes != null) {
-            const old_stat = try cwd.statFile(ctx.io, path, .{});
+            const old_stat = try cwd().statFile(ctx.io, path, .{});
             const seconds = @divFloor(old_stat.mtime.nanoseconds, std.time.ns_per_s);
             for (s.idx.entries.items) |*entry| {
                 if (entry.stat.mtime < seconds or entry.stat.size == 0 or
