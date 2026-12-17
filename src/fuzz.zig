@@ -230,6 +230,8 @@ pub fn run(gpa: Allocator, seed: u64, iterations: u64) !Stats {
                 // keep it mostly ASCII-structured so line-based parsers get past the first check
                 for (raw) |*b| b.* = "tree parent author committer object type tag tagger <>@ +-0123456789abcdef\n\x00 "[b.* % 74];
             }
+            @import("pktline.zig").fuzz(raw);
+            @import("pktline.zig").fuzz(input);
             checkPayload(algo, rand.enumValue(object.Kind), raw);
             const a = arena.allocator();
             const delta = @import("delta.zig");
