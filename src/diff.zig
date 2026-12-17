@@ -271,8 +271,8 @@ fn myers(a: Allocator, lines: [2]Lines, matches: *Matches, minimal: bool) !void 
             seq[side] = tokens[0..kept];
         }
         const size = seq[0].len + seq[1].len + 3;
-        const search = Search{ .front = try a.alloc(isize, size), .back = try a.alloc(isize, size), .matches = matches, .limit = if (minimal) std.math.maxInt(usize) else @max(256, threshold(size)) };
-        search.walk(seq[0], seq[1]);
+        const search = Search{ .front = try a.alloc(isize, size), .back = try a.alloc(isize, size), .matches = matches, .limit = @max(256, threshold(size)) };
+        search.walk(seq[0], seq[1], minimal);
     }
     while (tail > 0) : (tail -= 1) matches.appendAssumeCapacity(.{ x.len - tail, y.len - tail });
 }
@@ -292,7 +292,9 @@ const Search = struct {
     matches: *Matches,
     limit: usize,
 
-    fn walk(self: Search, x: Seq, y: Seq) void {
+    const Split = struct { p: Point, exact: enum { left, right, both } = .both };
+
+    fn walk(self: Search, x: Seq, y: Seq, minimal: bool) void {
         const n = @min(x.len, y.len);
         var start: usize = 0;
         while (start < n and x[start].id == y[start].id) : (start += 1)
@@ -302,15 +304,57 @@ const Search = struct {
         if (start + suffix < n) {
             const u = x[start .. x.len - suffix];
             const v = y[start .. y.len - suffix];
-            const p = self.middle(u, v);
-            self.walk(u[0..p[0]], v[0..p[1]]);
-            self.walk(u[p[0]..], v[p[1]..]);
+            const cut = self.middle(u, v, minimal);
+            const p = cut.p;
+            self.walk(u[0..p[0]], v[0..p[1]], cut.exact != .right);
+            self.walk(u[p[0]..], v[p[1]..], cut.exact != .left);
         }
         while (suffix > 0) : (suffix -= 1)
             self.matches.appendAssumeCapacity(.{ x[x.len - suffix].line, y[y.len - suffix].line });
     }
 
-    fn middle(self: Search, a: Seq, b: Seq) Point {
+    // When the search gets expensive, prefer an interior run of at
+    // least twenty matches which advances both coordinates substantially.
+    // At the cost ceiling, take the most advanced frontier instead.
+    fn shortcut(self: Search, a: Seq, b: Seq, low: [2]isize, high: [2]isize, depth: usize, long_run: bool) ?Split {
+        const n = signed(a.len);
+        const m = signed(b.len);
+        var farthest: ?Split = null;
+        var distance: isize = 0;
+        for ([_][]isize{ self.front, self.back }, 0..) |wave, side| {
+            var rank = signed(depth) * 2;
+            var candidate: ?Split = null;
+            var k = high[side];
+            while (k >= low[side]) : (k -= 2) {
+                const raw = wave[unsigned(k + m + 1)];
+                const x = std.math.clamp(raw, @max(0, k), @min(n, m + k));
+                const y = x - k;
+                const p = Split{ .p = .{ unsigned(x), unsigned(y) }, .exact = if (side == 0) .left else .right };
+                const dx = if (side == 0) x else n - x;
+                const dy = if (side == 0) y else m - y;
+                // Keep the first equal-distance diagonal in each wave.
+                // Between waves a tie favors the backward search.
+                const d = dx + dy;
+                if (d > 0 and d < n + m and (d > distance or (d == distance and side == 1 and farthest.?.exact == .left))) {
+                    distance = d;
+                    farthest = p;
+                }
+                if (!long_run or depth <= 256 or @min(dx, dy) <= rank or dx >= n or dy >= m) continue;
+                const i = unsigned(if (side == 0) x - 20 else x);
+                const j = unsigned(if (side == 0) y - 20 else y);
+                for (0..20) |r| {
+                    if (a[i + r].id != b[j + r].id) break;
+                } else {
+                    candidate = p;
+                    rank = @min(dx, dy);
+                }
+            }
+            if (candidate != null) return candidate;
+        }
+        return if (depth >= self.limit) farthest else null;
+    }
+
+    fn middle(self: Search, a: Seq, b: Seq, minimal: bool) Split {
         const n = signed(a.len);
         const m = signed(b.len);
         const offset = m + 1;
@@ -321,8 +365,7 @@ const Search = struct {
         self.back[unsigned(n + 1)] = n;
         var depth: usize = 1;
         while (true) : (depth += 1) {
-            var best: Point = .{ 0, 0 };
-            var progress: isize = -1;
+            var long_run = false;
             for ([_][]isize{ self.front, self.back }, 0..) |wave, side| {
                 const forward = side == 0;
                 const other = if (forward) self.back else self.front;
@@ -335,25 +378,21 @@ const Search = struct {
                 while (k >= low[side]) : (k -= 2) {
                     const j = unsigned(k + offset);
                     var i = if (forward) @max(wave[j - 1] + 1, wave[j + 1]) else @min(wave[j - 1], wave[j + 1] - 1);
+                    const start = i;
                     if (forward) {
                         while (i < n and i - k < m and a[unsigned(i)].id == b[unsigned(i - k)].id) i += 1;
                     } else {
                         while (i > 0 and i - k > 0 and a[unsigned(i - 1)].id == b[unsigned(i - k - 1)].id) i -= 1;
                     }
+                    if (@abs(i - start) > 20) long_run = true;
                     wave[j] = i;
                     if (odd == forward and k >= low[1 - side] and k <= high[1 - side] and
-                        (if (forward) i >= other[j] else i <= other[j])) return .{ unsigned(i), unsigned(i - k) };
-                    if (depth >= self.limit) {
-                        const at = std.math.clamp(i, @max(0, k), @min(n, m + k));
-                        const dist = if (forward) 2 * at - k else n + m - 2 * at + k;
-                        if (dist >= progress and dist > 0 and dist < n + m) {
-                            progress = dist;
-                            best = .{ unsigned(at), unsigned(at - k) };
-                        }
-                    }
+                        (if (forward) i >= other[j] else i <= other[j])) return .{ .p = .{ unsigned(i), unsigned(i - k) } };
                 }
             }
-            if (progress > 0) return best;
+            if (!minimal and (depth >= self.limit or (depth > 256 and long_run))) {
+                if (self.shortcut(a, b, low, high, depth, long_run)) |p| return p;
+            }
         }
     }
 };

@@ -11,6 +11,7 @@ parser.add_argument("binary", type=Path)
 parser.add_argument("count", type=int, nargs="?", default=500)
 parser.add_argument("--seed", type=int, default=43)
 parser.add_argument("--algorithm", default="myers")
+parser.add_argument("--large", action="store_true", help="stress Myers cost cutoff")
 args = parser.parse_args()
 rng = random.Random(args.seed)
 tokens = ["", "  x", "x", "}", "{", "    foo();", "\tbar", "$abc ", "_fn", " ", "1"]
@@ -46,7 +47,12 @@ failed = 0
 with tempfile.TemporaryDirectory(dir=cache) as directory:
     work = Path(directory)
     for i in range(args.count):
-        sample()
+        if args.large:
+            rng.seed(args.seed + i)
+            for name in ("before", "after"):
+                (work / name).write_text("".join(f"{rng.randrange(14)}\n" for _ in range(900)))
+        else:
+            sample()
         flags = [f"-U{rng.randrange(5)}", f"--inter-hunk-context={rng.randrange(4)}",
                  f"--diff-algorithm={args.algorithm}"]
         if rng.randrange(4) == 0:
