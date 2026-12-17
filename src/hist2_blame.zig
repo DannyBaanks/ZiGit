@@ -130,6 +130,7 @@ fn revision(s: *State, name: Str) !Oid {
     return refs.peel(s.repo, try refs.resolve(s.repo, if (name.len == 0) "HEAD" else name, null), .commit);
 }
 const Source = struct {
+    mapped: bool = false,
     rec: log.Record,
     path: Str,
     data: Str,
@@ -385,6 +386,7 @@ fn emit(b: *Engine, path: Str, text: []const Str) !void {
     var groups: std.ArrayList(Group) = .empty;
     var paths: std.AutoHashMapUnmanaged(Oid, Str) = .empty;
     var seen: std.AutoHashMapUnmanaged(Oid, void) = .empty;
+    const mailmap = try @import("sign_mailmap.zig").Map.load(ctx, s.repo, &s.cfg);
     var authors: usize = 0;
     var names: usize = 0;
     var numbers: usize = 0;
@@ -405,6 +407,11 @@ fn emit(b: *Engine, path: Str, text: []const Str) !void {
         try groups.append(a, .{ .start = first, .end = i, .order = src.order, .number = b.lines[first].number });
         const p = try paths.getOrPut(a, src.rec.oid);
         if (!p.found_existing) p.value_ptr.* = src.path else if (!eq(p.value_ptr.*, src.path)) p.value_ptr.* = "";
+        if (!src.mapped) {
+            src.rec.author = mailmap.apply(src.rec.author);
+            src.rec.committer = mailmap.apply(src.rec.committer);
+            src.mapped = true;
+        }
         if (opt.mode != .normal) continue;
         if (src.date.len == 0) {
             src.display = if (opt.email) try fmt(a, "<{s}>", .{src.rec.author.email}) else src.rec.author.name;

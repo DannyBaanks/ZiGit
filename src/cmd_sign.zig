@@ -6,6 +6,7 @@ fn eq(a: Str, b: Str) bool {
     return std.mem.eql(u8, a, b);
 }
 pub fn run(c: *Ctx, cmd: Str, args: []const [:0]const u8) !void {
+    if (eq(cmd, "check-mailmap")) return @import("sign_mailmap.zig").check(c, args);
     var r = c.openRepo();
     const cfg = try @import("cmd_config.zig").read(c, &r);
     const tag = eq(cmd, "verify-tag");

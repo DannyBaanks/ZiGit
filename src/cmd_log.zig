@@ -46,6 +46,8 @@ pub const Command = struct {
     filter: @import("history_filter.zig").Filter = .{},
     show_parents: bool = false,
     opts: log.Options = .{},
+    mailmap: @import("sign_mailmap.zig").Map = .{},
+    use_map: bool = false,
     show_signature: bool = false,
     format: Format,
     template: Str = "",
@@ -97,6 +99,7 @@ pub const Command = struct {
         const r = c.store.repo;
         c.head = try c.store.follow("HEAD");
         c.cfg = try @import("cmd_config.zig").read(ctx, r);
+        c.use_map = !c.list and refs.boolean(c.cfg.get("log", "mailmap"), true);
         c.show_signature = refs.boolean(c.cfg.get("log", "showSignature"), false);
         c.width = @import("pack_store.zig").autoWidth(r);
         c.latin1 = isLatin1(c.cfg.get("i18n", "logOutputEncoding") orelse c.cfg.get("i18n", "commitEncoding") orelse "");
@@ -109,7 +112,9 @@ pub const Command = struct {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const v = args[i];
-            if (!end_options and (eq(v, "--show-signature") or eq(v, "--no-show-signature"))) {
+            if (!end_options and (eq(v, "--mailmap") or eq(v, "--use-mailmap") or eq(v, "--no-mailmap") or eq(v, "--no-use-mailmap"))) {
+                c.use_map = !starts(v, "--no-");
+            } else if (!end_options and (eq(v, "--show-signature") or eq(v, "--no-show-signature"))) {
                 c.show_signature = eq(v, "--show-signature");
             } else if (eq(v, "--")) {
                 c.filter.paths = args[i + 1 ..];
@@ -234,6 +239,8 @@ pub const Command = struct {
         {
             if (@import("perf_graph.zig").count(ctx, &c.walker)) |n| return ctx.out.print("{d}\n", .{n}) else |_| {}
         }
+        if (c.use_map or c.format == .custom) c.mailmap = try @import("sign_mailmap.zig").Map.load(ctx, r, &c.cfg);
+        if (c.use_map) c.filter.mailmap = c.mailmap;
         try c.filter.prepare(r, set.tips.items);
         c.opts.filter = &c.filter;
         if (!explicit) {
@@ -285,6 +292,10 @@ pub const Command = struct {
             } else {
                 const long = c.format != .ids and c.format != .oneline and c.format != .reference;
                 if (!c.list and long and j > 0) try ctx.out.writeByte(c.separator);
+                if (c.use_map) {
+                    display.author = c.mailmap.apply(display.author);
+                    display.committer = c.mailmap.apply(display.committer);
+                }
                 try c.builtin(rec);
                 if (!c.list) try c.notes.write(&c.store, ctx.out, rec.oid, false, c.format == .oneline);
                 if (c.list and long) try ctx.out.writeByte(if (c.header) 0 else '\n');
@@ -461,6 +472,9 @@ pub const Command = struct {
                     };
                     if (mode) |m| {
                         try w.writeAll(try dates.format(c.ctx, who.date, m));
+                    } else if (code == 'N' or code == 'E' or code == 'L') {
+                        const mapped = c.mailmap.apply(who);
+                        try w.writeAll(if (code == 'N') mapped.name else if (code == 'E') mapped.email else mem.sliceTo(mapped.email, '@'));
                     } else if (code == 'n') {
                         try w.writeAll(who.name);
                     } else if (code == 'e') {

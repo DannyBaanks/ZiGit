@@ -42,3 +42,36 @@ git tag -am msg unsigned &&
 $G log --format="%G?|%GS|%GK|%GF|%GP|%GT|%GG" &&
 $G verify-tag unsigned; $G verify-commit HEAD
 '
+t sign-mailmap exact '
+git init -q &&
+echo one >f && git add f && git commit -qm one &&
+echo "Author <real@example.com> <AUTHOR@example.com>" >.mailmap &&
+echo "Tester <committer@example.com>" >>.mailmap &&
+$G check-mailmap "A <author@example.com>" &&
+$G log --no-mailmap --format="%an %aN %ae %aE %cN %cE" &&
+$G log --use-mailmap --author=Author &&
+$G shortlog -se HEAD &&
+$G blame --porcelain f
+'
+t sign-mailmap-sources exact '
+git init -q &&
+echo "Generic <author@example.com>" >.mailmap &&
+echo "Exact <match> A U Thor <author@example.com>" >map &&
+git add map && git commit -qm one &&
+git config mailmap.blob HEAD:map &&
+echo "File Name <author@example.com>" >extra &&
+git config mailmap.file extra &&
+printf "%s\n" "Another <author@example.com>" | $G check-mailmap --stdin "a u thor <author@example.com>" &&
+$G log --format="%aN <%aE>"
+'
+t sign-mailmap-empty exact '
+git init -q &&
+printf "%s\n" "A <a> <>" "B <> <b>" >.mailmap &&
+$G check-mailmap "Empty <>" "Bee <b>"
+'
+t sign-mailmap-lookup exact '
+git init -q && git commit --allow-empty -qm base &&
+echo "Mapped <mapped> <author@example.com>" >.mailmap &&
+$G commit --author=Mapped --allow-empty -qm next &&
+git log -1 --format="%an <%ae>"
+'

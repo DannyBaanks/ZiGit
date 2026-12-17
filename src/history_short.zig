@@ -19,9 +19,11 @@ const Groups = struct {
     a: mem.Allocator,
     items: std.ArrayList(Group) = .empty,
     email: bool = false,
+    mailmap: @import("sign_mailmap.zig").Map = .{},
     fn add(g: *Groups, ident: Str, title: Str) !void {
         const end = mem.indexOfScalar(u8, ident, '>') orelse return;
-        const name = if (g.email) ident[0 .. end + 1] else mem.trimEnd(u8, mem.sliceTo(ident, '<'), " ");
+        const who = g.mailmap.apply(@import("log.zig").identity(ident[0 .. end + 1]) catch return);
+        const name = if (g.email) try std.fmt.allocPrint(g.a, "{s} <{s}>", .{ who.name, who.email }) else who.name;
         const group = for (g.items.items) |*item| {
             if (eq(item.name, name)) break item;
         } else blk: {
@@ -54,7 +56,7 @@ const Groups = struct {
 };
 
 pub fn run(ctx: *Ctx, args: []const [:0]const u8) !void {
-    var groups = Groups{ .a = ctx.gpa };
+    var groups = Groups{ .a = ctx.gpa, .mailmap = try @import("sign_mailmap.zig").Map.discover(ctx) };
     var summary = false;
     var numbered = false;
     var committer = false;

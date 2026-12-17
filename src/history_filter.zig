@@ -18,6 +18,7 @@ fn date(v: Str) !u64 {
 }
 
 pub const Filter = struct {
+    mailmap: @import("sign_mailmap.zig").Map = .{},
     patterns: std.ArrayList(Pattern) = .empty,
     fold: bool = false,
     mode: enum { basic, extended, fixed } = .basic,
@@ -151,7 +152,11 @@ pub const Filter = struct {
             if (bit == 4) total += 1;
             var lines = mem.tokenizeScalar(u8, if (bit == 4) rec.message else rec.headers, '\n');
             while (lines.next()) |line| {
-                const text = if (bit == 4) line else if (bit == 1 and starts(line, "author ")) line[7..] else if (bit == 2 and starts(line, "committer ")) line[10..] else continue;
+                var text = if (bit == 4) line else if (bit == 1 and starts(line, "author ")) line[7..] else if (bit == 2 and starts(line, "committer ")) line[10..] else continue;
+                if (bit != 4 and f.mailmap.entries.items.len != 0) {
+                    const who = f.mailmap.apply(if (bit == 1) rec.author else rec.committer);
+                    text = try std.fmt.allocPrint(r.gpa, "{s} <{s}> {s}", .{ who.name, who.email, who.date });
+                }
                 const hay = if (f.fold) try std.ascii.allocLowerString(r.gpa, text) else text;
                 if (if (p.re) |re| re.matches(hay) else mem.indexOf(u8, hay, p.text) != null) {
                     found |= bit;

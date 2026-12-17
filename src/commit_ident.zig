@@ -43,8 +43,9 @@ pub fn lookup(ctx: *Ctx, store: *refs.Store, arg: Str) !Ident {
     if ((try store.follow("HEAD")).value.oid) |id| try walk.include(id);
     const Regex = @import("config_regex.zig").Regex;
     const regex = Regex.compile(ctx.gpa, try std.ascii.allocLowerString(ctx.gpa, arg)) catch return error.NoAuthor;
+    const mailmap = try @import("sign_mailmap.zig").Map.discover(ctx);
     for (try walk.walk(.{})) |rec| {
-        const id = rec.author;
+        const id = mailmap.apply(rec.author);
         const line = try fmt(ctx.gpa, "{s} <{s}>", .{ id.name, id.email });
         if (regex.matches(try std.ascii.allocLowerString(ctx.gpa, line))) return id;
     }
