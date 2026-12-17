@@ -11,20 +11,20 @@ const Oid = object.Oid;
 
 pub const version = "0.0.1";
 
-const Ctx = struct {
+pub const Ctx = struct {
     io: Io,
     gpa: Allocator,
     env: *const std.process.Environ.Map,
     out: *Io.Writer,
     err: *Io.Writer,
 
-    fn exit(ctx: *Ctx, code: u8) noreturn {
+    pub fn exit(ctx: *Ctx, code: u8) noreturn {
         ctx.out.flush() catch {};
         ctx.err.flush() catch {};
         std.process.exit(code);
     }
 
-    fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
+    pub fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
         ctx.out.flush() catch {};
         ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
         ctx.exit(128);
@@ -48,7 +48,7 @@ const Ctx = struct {
         };
     }
 
-    fn readStdin(ctx: *Ctx) []u8 {
+    pub fn readStdin(ctx: *Ctx) []u8 {
         var buf: [4096]u8 = undefined;
         var r = Io.File.stdin().readerStreaming(ctx.io, &buf);
         return r.interface.allocRemaining(ctx.gpa, .unlimited) catch |e| ctx.die("could not read from stdin: {t}", .{e});
@@ -71,6 +71,8 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, cmd, "init")) {
         cmdInit(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "config")) {
+        @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
         cmdHashObject(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "cat-file")) {

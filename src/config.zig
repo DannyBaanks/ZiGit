@@ -255,8 +255,9 @@ pub fn integer(comptime T: type, value: Str) error{ InvalidCharacter, Overflow }
     };
     if (scale != 1) s = s[0 .. s.len - 1];
     const hex = s.len >= 2 and s[0] == '0' and std.ascii.toLower(s[1]) == 'x';
-    const base: u8 = if (hex) 16 else if (s.len > 1 and s[0] == '0') 8 else 10;
-    if (hex) s = s[2..];
+    const binary = s.len >= 2 and s[0] == '0' and std.ascii.toLower(s[1]) == 'b';
+    const base: u8 = if (hex) 16 else if (binary) 2 else if (s.len > 1 and s[0] == '0') 8 else 10;
+    if (hex or binary) s = s[2..];
     if (s.len == 0) return error.InvalidCharacter;
     var n: T = 0;
     for (s) |c| {
