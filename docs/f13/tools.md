@@ -132,3 +132,84 @@ fixtures let us compare exact object IDs and raw commits.
   selection and launch logic, so they were deferred. t9001 exercises
   Perl send-email and was excluded. The local v2.43.0 tree has no shell
   test referencing quiltimport.
+
+## Upstream routing
+
+The runner sends filter-branch, bugreport, diagnose and the envsubst
+calls from gettext fallbacks to ZiGit. t3040 routes fsck and the diff
+family. Git builds fixtures and supplies independent assertions.
+With the same skips, the 85d05931 binary reported
+`t7003-filter-branch: 9 passed, 36 failed, 3 skipped`, including failures
+of tests 46 through 48. The added scripts on the new binary reported the
+following results.
+
+```text
+t7003-filter-branch: 45 passed, 0 failed, 3 skipped
+t0091-bugreport: 13 passed, 0 failed, 0 skipped
+t0092-diagnose: 4 passed, 0 failed, 0 skipped
+t0201-gettext-fallbacks: 8 passed, 0 failed, 0 skipped
+t3040-subprojects-basic: 11 passed, 0 failed, 0 skipped
+81 passed, 0 failed, 3 skipped
+```
+
+Both t7003.13 and .14 require state-branch persistence. The optional
+.30 skip covers the GPG prerequisite on this host. F12's t5323 still
+reports `t5323-pack-redundant: 17 passed, 0 failed, 0 skipped`.
+
+## Verification
+
+Zig 0.16.0, serial `nice zig build <step> -j1 --summary all`, with
+TMPDIR under .zig-cache and ZIG_GLOBAL_CACHE_DIR under .zig-cache/global.
+The faults step used `ZIGIT_FAULT_INJECTOR="$PWD/tests/refsfaults_inject.py"`.
+
+```text
+$ nice zig build test -j1 --summary all
+Build Summary: 3/3 steps succeeded; 23/23 tests passed
+test success
+$ nice zig build diff -j1 --summary all
+pass=1560 fail=0 known=4
+Build Summary: 3/3 steps succeeded
+diff success
+$ nice zig build faults -j1 --summary all
+faults: pass=464 fail=0
+Build Summary: 3/3 steps succeeded
+faults success
+$ nice zig build upstream -j1 --summary all
+t3403-rebase-skip: 8 passed, 0 failed, 12 skipped
+Build Summary: 3/3 steps succeeded
+upstream success
+```
+
+Summing the upstream TAP counters gave 236 scripts with 10914 passed,
+0 failed and 2422 skipped. Seven additional scripts were omitted in full.
+The baseline runner skips credential-cache (t0301). Loopback sockets were
+unavailable for t5570, t5700, t5702 and t5811. Apache was unavailable for
+t5812 and t0034 requires explicit sudo opt-in. The differential harness
+also skipped its TCP loopback checks. No transport files changed.
+The four known differences are the pre-existing loose object size,
+trailing content, trailing zlib bytes and hash mismatch checks.
+
+## Object reader fuzzing
+
+After rebuilding with `nice zig build -j1`, ran
+`nice python3 tests/fuzz_git.py zig-out/bin/zigit 10000 <seed>`
+serially with the following results.
+
+```text
+fuzz_git seed=20261217 inputs=10000 checks=30000 same=27213 stricter=2787 bugs=0
+  stricter (bytes after the zlib stream): 276
+  stricter (content does not match its name): 972
+  stricter (payload length differs from header): 1539
+fuzz_git seed=20261218 inputs=10000 checks=30000 same=27282 stricter=2718 bugs=0
+  stricter (bytes after the zlib stream): 296
+  stricter (content does not match its name): 914
+  stricter (payload length differs from header): 1508
+fuzz_git seed=20261219 inputs=10000 checks=30000 same=27257 stricter=2743 bugs=0
+  stricter (bytes after the zlib stream): 328
+  stricter (content does not match its name): 934
+  stricter (payload length differs from header): 1481
+```
+
+Total `inputs=30000 checks=90000 same=81752 stricter=8248 bugs=0`.
+All stricter results were in documented classes. This fuzzer mutates
+loose objects and exercises cat-file. It does not exercise filter scripts.
