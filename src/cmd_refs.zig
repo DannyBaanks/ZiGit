@@ -562,7 +562,7 @@ fn charClass(set: Str, c: u8) bool {
 
 // Track matching prefixes without recursive backtracking. '*' stays within
 // a component. A whole '**' component can consume directory separators too.
-fn matchesRef(gpa: mem.Allocator, name: Str, p: Str) !bool {
+pub fn matchesRef(gpa: mem.Allocator, name: Str, p: Str) !bool {
     if (mem.indexOfAny(u8, p, "*?[") == null)
         return starts(name, p) and (name.len == p.len or mem.endsWith(u8, p, "/") or name[p.len] == '/');
     const state = try gpa.alloc(bool, name.len + 1);
