@@ -5,12 +5,13 @@ const Args = []const [:0]const u8;
 const eq = @import("worktree.zig").eq;
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "fast-import") or eq(cmd, "fast-export") or eq(cmd, "bundle") or eq(cmd, "archive") or eq(cmd, "get-tar-commit-id");
+    return eq(cmd, "replace") or eq(cmd, "fast-import") or eq(cmd, "fast-export") or eq(cmd, "bundle") or eq(cmd, "archive") or eq(cmd, "get-tar-commit-id");
 }
 
 pub fn run(c: *Ctx, cmd: Str, args: Args) void {
     execute(c, cmd, args) catch |err| switch (err) {
         error.Reported => c.exit(128),
+        error.ReplaceFailed => c.exit(255),
         error.Rejected => c.exit(1),
         error.Usage => c.usage(cmd),
         else => c.die("{s}: {t}", .{ cmd, err }),
@@ -18,6 +19,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
 }
 
 fn execute(c: *Ctx, cmd: Str, args: Args) !void {
+    if (eq(cmd, "replace")) return @import("export_replace.zig").run(c, args);
     if (eq(cmd, "fast-import") or eq(cmd, "fast-export")) return @import("export_fast.zig").run(c, args, eq(cmd, "fast-import"));
     if (eq(cmd, "bundle")) return @import("export_bundle.zig").run(c, args);
     if (eq(cmd, "archive")) return @import("export_archive.zig").run(c, args);

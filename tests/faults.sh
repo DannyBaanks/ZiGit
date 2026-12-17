@@ -267,7 +267,7 @@ ref_faults() {
 					[[ $rc == 0 && -s err ]] || exit 2
 					sym_result[$fault]=$dir
 				else
-					[[ $rc == 1 || $rc == 128 ]] || exit 2
+					[[ $rc == 1 || $rc == 128 || ( $scenario == replace && $rc == 255 ) ]] || exit 2
 				fi
 				[[ ${oracle[$key]:-$rc} == "$rc" ]] || exit 2
 				oracle[$key]=$rc
@@ -307,7 +307,7 @@ ref_faults() {
 declare -A oracle sym_result
 refs_start=$((pass + fail))
 git_injections=0
-for scenario in loose existing missing-log new packed packed-branch packed-head symbolic batch head branch; do
+for scenario in replace loose existing missing-log new packed packed-branch packed-head symbolic batch head branch; do
 	base=$ROOT/refs-$scenario
 	before=$base/before
 	after=$base/git-probe
@@ -322,6 +322,8 @@ for scenario in loose existing missing-log new packed packed-branch packed-head 
 	git_writes=(ref ref)
 	zig_writes=(ref)
 	case $scenario in
+	replace)
+		args=(replace "$first" "$second") ;;
 	loose)
 		args=(update-ref refs/tags/no-log "$second")
 		git update-ref refs/tags/no-log "$first" || exit 2 ;;

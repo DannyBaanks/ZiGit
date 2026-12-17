@@ -181,14 +181,7 @@ const Batch = struct {
             return w.print("{s} missing{c}", .{ name, sep });
         } orelse return);
         var buf: [64]u8 = undefined;
-        var actual = id;
-        if (!b.o.all and ctx.env.get("GIT_NO_REPLACE_OBJECTS") == null) {
-            var store = refs.Store{ .repo = r };
-            for (0..5) |_| {
-                const v = try store.raw(store.fmt("refs/replace/{s}", .{actual.hex(&buf)}));
-                actual = v.oid orelse break;
-            } else ctx.die("replace depth too high for object {s}", .{id.hex(&buf)});
-        }
+        const actual = @import("export_replace.zig").resolve(r, id) catch ctx.die("replace depth too high for object {s}", .{id.hex(&buf)});
         if (b.alternates.len != 0 and !r.hasObject(&actual)) {
             for (b.alternates) |alt| if (alt.hasObject(&actual)) {
                 r.dir = alt.dir;
@@ -297,7 +290,10 @@ pub fn run(ctx: *Ctx, args: Args) !void {
     var b = Batch{ .ctx = ctx, .r = &r, .o = o };
     b.alternates = try b.openAlternates();
     defer for (b.alternates) |alt| alt.dir.close(ctx.io);
-    if (o.all) return b.enumerate();
+    if (o.all) {
+        r.replacements.clearRetainingCapacity();
+        return b.enumerate();
+    }
     var buf: [8192]u8 = undefined;
     var input = std.Io.File.stdin().readerStreaming(ctx.io, &buf);
     const in = &input.interface;

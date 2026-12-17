@@ -70,6 +70,10 @@ pub const Front = struct {
                 self.bare = true;
                 continue;
             }
+            if (eq(flag, "--no-replace-objects")) {
+                try self.env.put("GIT_NO_REPLACE_OBJECTS", "1");
+                continue;
+            }
             if (eq(flag, "--no-optional-locks")) {
                 try self.env.put("GIT_OPTIONAL_LOCKS", "0");
                 continue;
@@ -104,6 +108,7 @@ pub const Front = struct {
         };
         if (eq(rest[0], "help")) return self.help(rest[1..]);
         if (rest.len == 2 and eq(rest[1], "-h")) try @import("cli_help.zig").short(c, rest[0]);
+        if (@import("export_replace.zig").rawCommand(rest[0])) try self.env.put("GIT_NO_REPLACE_OBJECTS", "1");
         if (!eq(rest[0], "init")) try @import("cli_discovery.zig").check(c);
         return rest;
     }

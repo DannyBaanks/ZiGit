@@ -169,3 +169,16 @@ git init -q --bare dest &&
 git fast-export HEAD | git -C dest fast-import --quiet &&
 printf "reset refs/heads/master\nfrom %s\ndone\n" "$(git rev-parse HEAD~)" |
 $G -C dest fast-import --quiet --force && git -C dest show-ref'
+
+t export.replace-create exact "$export_fixture"'$G replace HEAD HEAD~ && git replace -l --format=long'
+t export.replace-list exact "$export_fixture"'git replace HEAD HEAD~ && $G replace -l --format=medium "*"'
+t export.replace-delete exact "$export_fixture"'git replace HEAD HEAD~ && $G replace -d HEAD && git replace'
+t export.replace-duplicate exact "$export_fixture"'git replace HEAD HEAD~ && $G replace HEAD HEAD~'
+t export.replace-missing exact "$export_fixture"'$G replace -d HEAD'
+t export.replace-type exact "$export_fixture"'$G replace HEAD HEAD:dir/a'
+t export.replace-force exact "$export_fixture"'$G replace -f HEAD HEAD:dir/a && git cat-file -p HEAD'
+t export.replace-graft exact "$export_fixture"'$G replace --graft HEAD && git cat-file -p HEAD'
+t export.replace-convert exact "$export_fixture"'git rev-parse HEAD >.git/info/grafts && $G replace --convert-graft-file && test ! -f .git/info/grafts && git replace --format=long'
+t export.replace-read exact "$export_fixture"'git replace HEAD HEAD~ && $G cat-file -p HEAD && GIT_NO_REPLACE_OBJECTS=1 $G cat-file -p HEAD'
+t export.replace-packed exact "$export_fixture"'git replace HEAD HEAD~ && git pack-refs --all && $G log --format=%s && $G --no-replace-objects log --format=%s'
+t export.replace-config exact "$export_fixture"'git replace HEAD HEAD~ && $G cat-file -p HEAD && $G -c core.useReplaceRefs=false cat-file -p HEAD'

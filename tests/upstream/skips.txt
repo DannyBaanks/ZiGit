@@ -2120,3 +2120,9 @@ t9350.38 Export walker requires tags that peel to commits.
 t9350.39 Export walker requires tags that peel to commits.
 t9350.40 Nested tag ordering and references are incomplete.
 t9350.51 First-parent limitation after the path separator is unsupported.
+t6050.27 Interactive replacement editing is outside F11.
+t6050.28 Editor failure handling requires --edit.
+t6050.33 Missing GPG for signed fixture.
+t6050.34 Missing GPG for signed graft.
+t6050.35 Missing GPG for mergetag fixture.
+t6050.36 Missing GPG for mergetag graft.
