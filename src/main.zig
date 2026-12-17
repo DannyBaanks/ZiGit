@@ -148,6 +148,8 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         @import("cmd_diff.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_transport.zig").handles(cmd)) {
         @import("cmd_transport.zig").run(&ctx, cmd, args);
+    } else if (@import("cmd_export.zig").handles(cmd)) {
+        @import("cmd_export.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_maint.zig").handles(cmd)) {
         @import("cmd_maint.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_pack.zig").handles(cmd)) {
