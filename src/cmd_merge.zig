@@ -200,7 +200,7 @@ fn merge(s: *State, args: Args) !void {
     const fast = ff != .no and common.len > 0 and common[0].eql(head);
     if (!fast and ff == .only) {
         try b.finish("", &.{});
-        if (refs.boolean(s.cfg.get("advice", "diverging"), true)) try s.ctx.err.writeAll("hint: Diverging branches can't be fast-forwarded, you need to either:\nhint: \nhint: \tgit merge --no-ff\nhint: \nhint: or:\nhint: \nhint: \tgit rebase\nhint: \nhint: Disable this message with \"git config advice.diverging false\"\n");
+        if (refs.boolean(s.cfg.get("advice", "diverging"), true)) try s.ctx.err.writeAll(diverging_hint);
         return s.fatal("Not possible to fast-forward, aborting.", .{});
     }
     const ours = try m.tree(s, head);
@@ -260,6 +260,8 @@ fn merge(s: *State, args: Args) !void {
         try b.state("SQUASH_MSG", try squashMessage(s, head, side));
         try b.finish("", &.{});
         if (!quiet) try w.writeAll("Squash commit -- not updating HEAD\n");
-    } else try b.finish(fmt(s, "merge {s}: {s}", .{ target, action }), &.{.{ .name = "HEAD", .old = head, .new = id }});
+    } else try b.finish(fmt(s, "{s}: {s}", .{ s.ctx.env.get("GIT_REFLOG_ACTION") orelse fmt(s, "merge {s}", .{target}), action }), &.{.{ .name = "HEAD", .old = head, .new = id }});
     if (stats and !quiet and (fast or !squash)) try m.display(s, ours, if (fast) theirs else s.idx, w, .{ .stat = true, .summary = true });
 }
+
+pub const diverging_hint = "hint: Diverging branches can't be fast-forwarded, you need to either:\nhint: \nhint: \tgit merge --no-ff\nhint: \nhint: or:\nhint: \nhint: \tgit rebase\nhint: \nhint: Disable this message with \"git config advice.diverging false\"\n";
