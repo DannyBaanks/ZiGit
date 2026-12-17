@@ -1,5 +1,12 @@
 const std = @import("std");
 const Ctx = @import("main.zig").Ctx;
+const index = @import("index.zig");
+const tree = @import("tree.zig");
+const refs = @import("refs.zig");
+const Repo = @import("repo.zig").Repo;
+const Oid = @import("object.zig").Oid;
+const Work = @import("cmd_index.zig").State;
+const List = std.ArrayList(File);
 const output = @import("diff_output.zig");
 const File = output.File;
 const Change = output.Change;
@@ -38,6 +45,15 @@ const State = struct {
     exit_code: bool = false,
     different: bool = false,
     explicit: bool = false,
+    cached: bool = false,
+    root: bool = false,
+    recurse: bool = false,
+    trees: bool = false,
+    stdin: bool = false,
+    hide_id: bool = false,
+    delimiter: bool = false,
+    ignore_missing: bool = false,
+    work: Work = undefined,
 
     fn parse(s: *State, args: Args) !void {
         const o = &s.out;
@@ -50,26 +66,70 @@ const State = struct {
             }
             if (eq(arg, "--")) {
                 literal = true;
+                s.delimiter = true;
                 continue;
             }
             if (arg.len < 2 or arg[0] != '-') {
                 try s.operands.append(s.ctx.gpa, arg);
                 continue;
             }
-            if (eq(arg, "--no-index")) {
+            if (eq(arg, "--root")) {
+                s.root = true;
+            } else if (eq(arg, "--no-commit-id")) {
+                s.hide_id = true;
+            } else if (eq(arg, "--stdin")) {
+                s.stdin = true;
+            } else if (eq(arg, "--cached") or eq(arg, "--staged")) {
+                s.cached = true;
+            } else if (eq(arg, "--no-index")) {
                 s.no_index = true;
                 s.exit_code = true;
             } else if (eq(arg, "--quiet")) {
                 s.quiet = true;
                 s.exit_code = true;
-            } else if (eq(arg, "--exit-code")) s.exit_code = true else if (eq(arg, "--no-color") or eq(arg, "--color=never") or eq(arg, "--no-renames")) continue else if (eq(arg, "--no-prefix")) {
+            } else if (eq(arg, "--exit-code")) {
+                s.exit_code = true;
+            } else if (eq(arg, "--no-color") or eq(arg, "--color=never") or eq(arg, "--no-renames")) {
+                continue;
+            } else if (eq(arg, "--no-prefix")) {
                 o.src = "";
                 o.dst = "";
-            } else if (value(arg, "--src-prefix=")) |v| o.src = v else if (value(arg, "--dst-prefix=")) |v| o.dst = v else if (eq(arg, "--text")) o.text = true else if (eq(arg, "--minimal") or eq(arg, "--diff-algorithm=minimal")) o.lines.minimal = true else if (eq(arg, "--diff-algorithm=myers") or eq(arg, "--diff-algorithm=default")) o.lines.minimal = false else if (eq(arg, "--no-indent-heuristic")) o.lines.indent = false else if (eq(arg, "--indent-heuristic")) o.lines.indent = true else if (value(arg, "--inter-hunk-context=")) |v| o.lines.inter = try number(v) else if (eq(arg, "--full-index")) o.full = true else if (eq(arg, "--abbrev")) o.raw_len = o.abbrev else if (value(arg, "--abbrev=")) |v| {
+            } else if (value(arg, "--src-prefix=")) |v| {
+                o.src = v;
+            } else if (value(arg, "--dst-prefix=")) |v| {
+                o.dst = v;
+            } else if (eq(arg, "--text")) {
+                o.text = true;
+            } else if (eq(arg, "--minimal") or eq(arg, "--diff-algorithm=minimal")) {
+                o.lines.minimal = true;
+            } else if (eq(arg, "--diff-algorithm=myers") or eq(arg, "--diff-algorithm=default")) {
+                o.lines.minimal = false;
+            } else if (eq(arg, "--no-indent-heuristic")) {
+                o.lines.indent = false;
+            } else if (eq(arg, "--indent-heuristic")) {
+                o.lines.indent = true;
+            } else if (value(arg, "--inter-hunk-context=")) |v| {
+                o.lines.inter = try number(v);
+            } else if (eq(arg, "--full-index")) {
+                o.full = true;
+            } else if (eq(arg, "--abbrev")) {
+                o.raw_len = o.abbrev;
+            } else if (value(arg, "--abbrev=")) |v| {
                 o.abbrev = std.math.clamp(try number(v), 4, 64);
                 o.raw_len = o.abbrev;
             } else if (arg[1] != '-') {
                 for (arg[1..], 2..) |c, next| switch (c) {
+                    'r' => s.recurse = true,
+                    't' => {
+                        s.recurse = true;
+                        s.trees = true;
+                    },
+                    'q' => if (eq(s.cmd, "diff-files")) {
+                        // Git 2.43 accepts -q and still lists removed files.
+                    } else return error.Usage,
+                    'm' => if (eq(s.cmd, "diff-index")) {
+                        s.ignore_missing = true;
+                    } else return error.Usage,
                     'z' => o.zero = true,
                     'R' => s.reverse = !s.reverse,
                     'a' => o.text = true,
@@ -85,10 +145,18 @@ const State = struct {
                     },
                     else => return error.Usage,
                 };
-            } else if (eq(arg, "--raw")) o.fmt.raw = true else if (eq(arg, "--name-only")) o.fmt.names = true else if (eq(arg, "--name-status")) o.fmt.status = true else if (eq(arg, "--no-patch")) {
+            } else if (eq(arg, "--raw")) {
+                o.fmt.raw = true;
+            } else if (eq(arg, "--name-only")) {
+                o.fmt.names = true;
+            } else if (eq(arg, "--name-status")) {
+                o.fmt.status = true;
+            } else if (eq(arg, "--no-patch")) {
                 s.explicit = true;
                 o.fmt = .{};
-            } else if (eq(arg, "--patch") or eq(arg, "--unified")) o.fmt.patch = true else if (eq(arg, "--patch-with-raw")) {
+            } else if (eq(arg, "--patch") or eq(arg, "--unified")) {
+                o.fmt.patch = true;
+            } else if (eq(arg, "--patch-with-raw")) {
                 o.fmt.raw = true;
                 o.fmt.patch = true;
             } else if (value(arg, "--unified=")) |v| {
@@ -99,6 +167,7 @@ const State = struct {
         if (!s.explicit and std.meta.eql(o.fmt, output.Formats{})) {
             if (eq(s.cmd, "diff")) o.fmt.patch = true else o.fmt.raw = true;
         }
+        if (!eq(s.cmd, "diff-tree") or o.fmt.patch or o.fmt.stats() or o.fmt.summary) s.recurse = true;
         if (s.reverse) std.mem.swap(Bytes, &o.src, &o.dst);
     }
 
@@ -139,6 +208,196 @@ const State = struct {
             if (!c.same()) try s.display((&c)[0..1]);
             return;
         }
-        return error.Usage;
+        var repo = s.ctx.openRepo();
+        defer repo.deinit();
+        const a = s.ctx.gpa;
+        const cwd = try std.process.currentPathAlloc(s.ctx.io, a);
+        const root = if (s.ctx.env.get("GIT_WORK_TREE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else repo.gitfile_root orelse
+            if (eq(std.fs.path.basename(repo.path), ".git")) std.fs.path.dirname(repo.path).? else cwd;
+        const prefix = if (cwd.len > root.len and std.mem.startsWith(u8, cwd, root) and cwd[root.len] == '/') cwd[root.len + 1 ..] else "";
+        const cfg = try refs.readConfig(&repo);
+        s.work = .{ .ctx = s.ctx, .repo = &repo, .root = root, .prefix = prefix, .cfg = cfg };
+        s.out.repo = &repo;
+        s.out.high = refs.boolean(cfg.get("core", "quotepath"), true);
+        var revs: [2]Oid = undefined;
+        var count: usize = 0;
+        var path_mode = eq(s.cmd, "diff-files");
+        for (s.operands.items) |arg| {
+            if (!path_mode and count == 0) {
+                if (std.mem.indexOf(u8, arg, "..")) |i| {
+                    if (i + 2 < arg.len and arg[i + 2] == '.') return error.Usage;
+                    revs[0] = try refs.resolve(&repo, if (i == 0) "HEAD" else arg[0..i], s.ctx.err);
+                    revs[1] = try refs.resolve(&repo, if (i + 2 == arg.len) "HEAD" else arg[i + 2 ..], s.ctx.err);
+                    count = 2;
+                    continue;
+                }
+            }
+            if (!path_mode and count < 2) {
+                if (refs.resolve(&repo, arg, s.ctx.err)) |id| {
+                    revs[count] = id;
+                    count += 1;
+                    continue;
+                } else |_| {}
+            }
+            if (s.delimiter) s.ctx.die("bad revision '{s}'", .{arg});
+            _ = Dir.cwd().statFile(s.ctx.io, arg, .{ .follow_symlinks = false }) catch
+                s.ctx.die("ambiguous argument '{s}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", .{arg});
+            path_mode = true;
+            try s.paths.append(a, arg);
+        }
+        for (s.paths.items) |*p| p.* = try s.work.normalize(p.*);
+        if (eq(s.cmd, "diff-tree")) {
+            if (count == 1) try s.commit(revs[0]) else if (count == 2) try s.compareTrees(revs[0], revs[1], null) else if (!s.stdin) return error.Usage;
+            if (s.stdin) {
+                var input = std.mem.splitScalar(u8, s.ctx.readStdin(), '\n');
+                while (input.next()) |line| {
+                    if (line.len == 0) continue;
+                    if (line.len == 2 * repo.algo.hexLen() + 1 and line[repo.algo.hexLen()] == ' ') {
+                        const from = try Oid.parseHex(repo.algo, line[0..repo.algo.hexLen()]);
+                        const to = try Oid.parseHex(repo.algo, line[repo.algo.hexLen() + 1 ..]);
+                        try s.out.w.print("{s} {s}\n", .{ line[0..repo.algo.hexLen()], line[repo.algo.hexLen() + 1 ..] });
+                        try s.compareTrees(from, to, null);
+                        continue;
+                    }
+                    const id = Oid.parseHex(repo.algo, line) catch {
+                        try s.out.w.print("{s}\n", .{line});
+                        continue;
+                    };
+                    try s.commit(id);
+                }
+            }
+        } else if (count == 2) {
+            if (s.cached or !eq(s.cmd, "diff")) return error.Usage;
+            try s.compareTrees(revs[0], revs[1], null);
+        } else {
+            if (eq(s.cmd, "diff-index") and count == 0) return error.Usage;
+            const base = if (count == 1) revs[0] else if (s.cached) refs.resolve(&repo, "HEAD", null) catch null else null;
+            try s.tracked(base);
+        }
+    }
+
+    fn commit(s: *State, id: Oid) !void {
+        const repo = s.work.repo;
+        const tip = try refs.peel(repo, id, .commit);
+        const obj = try repo.readObject(&tip);
+        var lines = std.mem.splitScalar(u8, obj.data, '\n');
+        _ = lines.next();
+        var parent: ?Oid = null;
+        while (lines.next()) |line| {
+            const raw = value(line, "parent ") orelse break;
+            if (parent != null) return; // Default diff-tree suppresses merges.
+            parent = try Oid.parseHex(repo.algo, raw);
+        }
+        if (parent != null or s.root) try s.compareTrees(parent, tip, tip);
+    }
+
+    fn under(path: Bytes, dir: Bytes) bool {
+        return dir.len == 0 or (std.mem.startsWith(u8, path, dir) and
+            (path.len == dir.len or path[dir.len] == '/' or dir[dir.len - 1] == '/'));
+    }
+
+    fn selected(s: *State, path: Bytes, is_tree: bool) bool {
+        for (s.paths.items) |spec| {
+            if (under(path, spec) or (is_tree and under(spec, path))) return true;
+        }
+        return s.paths.items.len == 0;
+    }
+
+    fn flatten(s: *State, list: *List, id: Oid, prefix: Bytes, depth: usize) anyerror!void {
+        if (depth > 256) return error.TooDeep;
+        const r = s.work.repo;
+        const obj = try r.readObject(&id);
+        if (obj.kind != .tree) return error.ExpectedTree;
+        var iter = tree.iterate(r.algo, obj.data);
+        while (try iter.next()) |entry| {
+            const path = try std.mem.concat(r.gpa, u8, &.{ prefix, entry.name });
+            if (!s.selected(path, entry.isTree())) continue;
+            if (!entry.isTree() or !s.recurse or s.trees)
+                try list.append(r.gpa, .{ .path = path, .mode = entry.mode, .oid = entry.oid });
+            if (entry.isTree() and s.recurse)
+                try s.flatten(list, entry.oid, try std.mem.concat(r.gpa, u8, &.{ path, "/" }), depth + 1);
+        }
+    }
+
+    fn snapshot(s: *State, base: ?Oid) !List {
+        var list: List = .empty;
+        if (base) |id| try s.flatten(&list, try refs.peel(s.work.repo, id, .tree), "", 0);
+        return list;
+    }
+
+    fn compareTrees(s: *State, base: ?Oid, tip: Oid, header: ?Oid) !void {
+        const old = try s.snapshot(base);
+        const new = try s.snapshot(tip);
+        try s.join(old.items, new.items, header);
+    }
+
+    fn tracked(s: *State, base: ?Oid) !void {
+        const r = s.work.repo;
+        const path = s.ctx.env.get("GIT_INDEX_FILE") orelse try std.fs.path.join(r.gpa, &.{ r.path, "index" });
+        const data = Dir.cwd().readFileAlloc(r.io, path, r.gpa, .unlimited) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        if (data) |bytes| s.work.idx = try index.Index.decode(r.gpa, r.algo, bytes, s.ctx.err);
+        var old = try s.snapshot(base);
+        var new: List = .empty;
+        for (s.work.idx.entries.items) |*e| {
+            if (!s.selected(e.path, false)) continue;
+            if (e.stage != 0) return error.UnmergedIndex;
+            const staged = File{ .path = e.path, .mode = e.stat.mode, .oid = e.oid };
+            const intent = e.flags & index.intent != 0;
+            if (s.cached) {
+                if (!intent or eq(s.cmd, "diff-index")) try new.append(r.gpa, staged);
+                continue;
+            }
+            if (base == null and !intent) try old.append(r.gpa, staged);
+            if (e.flags & (index.assume | index.skip) != 0) {
+                try new.append(r.gpa, staged);
+                continue;
+            }
+            const st = s.work.stat(e.path, e) catch |err| switch (err) {
+                error.BeyondLink => null,
+                else => return err,
+            };
+            if (st == null or st.?.mode == 0o40000) {
+                if (s.ignore_missing or (st != null and e.stat.mode == 0o160000)) try new.append(r.gpa, staged);
+                continue;
+            }
+            const mode = st.?.mode;
+            const contents = try s.work.content(e.path, mode);
+            var current = File.disk(e.path, mode, r.algo, contents);
+            if (!intent and mode == e.stat.mode and current.oid.eql(e.oid)) {
+                r.gpa.free(contents);
+                current = staged;
+            }
+            try new.append(r.gpa, current);
+        }
+        try s.join(old.items, new.items, null);
+    }
+
+    // Both snapshots are already in Git path order. Tree records (when
+    // requested) sort just before their children.
+    fn join(s: *State, left: []const File, right: []const File, header: ?Oid) !void {
+        var changes: std.ArrayList(Change) = .empty;
+        var i: usize = 0;
+        var j: usize = 0;
+        while (i < left.len or j < right.len) {
+            const order: std.math.Order = if (i == left.len) .gt else if (j == right.len) .lt else tree.entryOrder(left[i].path, left[i].mode == 0o40000, right[j].path, right[j].mode == 0o40000);
+            const c = Change{
+                .old = if (order == .gt) File.missing(right[j].path, right[j].oid.algo) else left[i],
+                .new = if (order == .lt) File.missing(left[i].path, left[i].oid.algo) else right[j],
+            };
+            if (order != .gt) i += 1;
+            if (order != .lt) j += 1;
+            // Plumbing reports a tentative difference when the working file
+            // changed relative to the index, even if it matches the tree.
+            if (!c.same() or (c.new.working and eq(s.cmd, "diff-index"))) try changes.append(s.ctx.gpa, c);
+        }
+        if (header != null and !s.hide_id and changes.items.len != 0) {
+            var buf: [64]u8 = undefined;
+            try s.out.w.writeAll(header.?.hex(&buf));
+            try s.out.w.writeByte(s.out.term());
+        }
+        try s.display(changes.items);
     }
 };

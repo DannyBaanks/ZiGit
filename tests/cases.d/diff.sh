@@ -8,3 +8,75 @@ t diff.minimal exact 'printf "a\nb\na\na\nb\n" >a; printf "b\na\nb\na\n" >b; $G 
 t diff.context exact 'seq 60 >a; sed "3s/.*/a/;8s/.*/b/;40s/.*/c/" a >b; $G diff --no-index --unified=1 --inter-hunk-context=2 a b'
 t diff.func exact 'printf "_func  \n{\n  a\n}\n\n\$next\n  b\n" >a; sed "s/^  ./  c/" a >b; $G diff --no-index -U0 a b'
 t diff.link exact 'echo a >a; ln -s a b; $G diff --no-index --raw -p -z a b'
+
+diff_history='
+git init -q
+mkdir -p sub/deep
+printf "int main()\n{\n  old\n}\n" >sub/deep/code
+echo gone >gone
+echo plain >type
+ln -s one link
+echo unchanged >mode
+echo top >top
+git add . && git commit -qm first
+sed -i s/old/new/ sub/deep/code
+rm gone type link
+ln -s two link
+ln -s dest type
+chmod +x mode
+echo staged >top
+touch empty
+printf "a\0b" >bin
+echo hi >"with space"
+echo a >"$(printf "tab\tname")"
+git add -A'
+diff_commits="$diff_history
+git commit -qm second"
+diff_work="$diff_history"'
+echo unstaged >>top
+rm empty link
+echo newer >sub/deep/code
+echo other >untracked
+chmod -x mode'
+t diff.tree exact "$diff_commits"'; $G diff-tree HEAD'
+t diff.tree-r exact "$diff_commits"'; $G diff-tree -r HEAD^ HEAD'
+t diff.tree-t exact "$diff_commits"'; $G diff-tree -t --abbrev=9 HEAD'
+t diff.tree-root exact "$diff_commits"'; $G diff-tree --root -p HEAD^'
+t diff.tree-no-root exact "$diff_commits"'; $G diff-tree HEAD^'
+t diff.tree-stdin exact "$diff_commits"'; git rev-list HEAD | $G diff-tree --root -r --stdin'
+t diff.tree-path exact "$diff_commits"'; $G diff-tree -r -z --name-status HEAD -- sub/'
+t diff.tree-noid exact "$diff_commits"'; $G diff-tree -p --no-commit-id HEAD -- sub/deep/code'
+t diff.tree-silent exact "$diff_commits"'; $G diff-tree --quiet HEAD'
+t diff.tree-empty exact "$diff_commits"'; $G diff-tree --exit-code HEAD HEAD'
+t diff.tree-arg exact "$diff_commits"'; $G diff-tree -r HEAD^ HEAD sub'
+t diff.commits exact "$diff_commits"'; $G diff HEAD^ HEAD'
+t diff.range exact "$diff_commits"'; $G diff HEAD~1..HEAD --name-status'
+t diff.range-open exact "$diff_commits"'; $G diff --raw HEAD~1..'
+t diff.range-reverse exact "$diff_commits"'; $G diff -R --full-index HEAD^..HEAD'
+t diff.commit-staged exact "$diff_work"'; $G diff --cached HEAD'
+t diff.staged exact "$diff_work"'; $G diff --staged --name-only -z'
+t diff.cached-raw exact "$diff_work"'; $G diff --cached --raw -p -z'
+t diff.commit-work exact "$diff_work"'; $G diff HEAD'
+t diff.worktree exact "$diff_work"'; $G diff'
+t diff.files exact "$diff_work"'; $G diff-files'
+t diff.files-patch exact "$diff_work"'; $G diff-files --patch-with-raw --abbrev'
+t diff.files-q exact "$diff_work"'; $G diff-files -q'
+t diff.index exact "$diff_work"'; $G diff-index HEAD'
+t diff.index-cached exact "$diff_work"'; $G diff-index --cached HEAD'
+t diff.index-path exact "$diff_work"'; $G diff-index --name-status HEAD -- sub top'
+t diff.subdir exact "$diff_work"'; cd sub; $G diff HEAD -- . ../top'
+t diff.prefix exact "$diff_work"'; $G diff --src-prefix=from/ --dst-prefix=to/ -- sub'
+t diff.exit exact "$diff_work"'; $G diff --exit-code'
+t diff.quiet exact "$diff_work"'; $G diff --quiet HEAD'
+t diff.quiet-clean exact "$diff_commits"'; $G diff --quiet'
+t diff.unborn exact 'git init -q; echo first >a; git add a; $G diff --cached'
+t diff.ita exact 'git init -q; echo one >a; git add -N a; $G diff --raw -p'
+t diff.skip exact 'git init -q; echo one >a; git add a; git update-index --skip-worktree a; echo two >a; $G diff-files'
+t diff.assume exact 'git init -q; echo one >a; git add a; git update-index --assume-unchanged a; rm a; $G diff'
+t diff.filemode exact 'git init -q; echo x >a; git add a; git config core.filemode false; chmod +x a; $G diff'
+t diff.alt-index exact 'git init -q; export GIT_INDEX_FILE=$PWD/idx; echo one >a; git add a; echo two >a; $G diff'
+t diff.sha256 exact 'git init -q --object-format=sha256; echo one >a; git add a; git commit -qm first; echo two >a; git add a; $G diff-index --raw --full-index -p --cached HEAD'
+t diff.invalid exact 'git init -q; $G diff not-a-rev'
+t diff.bad-rev exact 'git init -q; $G diff-tree bad --'
+t diff.tree-stdin-pair exact "$diff_commits"'; echo "$(git rev-parse HEAD^^{tree}) $(git rev-parse HEAD^{tree})" | $G diff-tree -r --stdin'
+t diff.index-tentative exact 'git init -q; echo x >a; git add a; git commit -qm one; chmod +x a; git add a; chmod -x a; $G diff-index --raw -p HEAD'

@@ -166,7 +166,7 @@ pub const Output = struct {
         if (!fmt.patch) return;
         if (fmt.raw) try o.w.writeByte(o.term());
         for (changes) |*c| {
-            if (c.old.mode == 0o40000 or c.new.mode == 0o40000) continue;
+            if (c.same() or c.old.mode == 0o40000 or c.new.mode == 0o40000) continue;
             if (c.status() == 'T') {
                 var del = Change{ .old = c.old, .new = File.missing(c.old.path, c.old.oid.algo) };
                 var add = Change{ .old = File.missing(c.new.path, c.new.oid.algo), .new = c.new };
