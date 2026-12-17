@@ -4,7 +4,8 @@ const diff = @import("diff.zig");
 const co = @import("checkout_branch.zig");
 const State = @import("cmd_index.zig").State;
 const Entry = @import("index.zig").Entry;
-const Output = @import("diff_output.zig").Output;
+const output = @import("diff_output.zig");
+const Output = output.Output;
 const Str = []const u8;
 const Row = struct {
     prefix: [2]u8 = .{ ' ', ' ' },
@@ -19,17 +20,35 @@ pub fn show(s: *State, o: Output, path: Str, cached: bool) !void {
         if (!std.mem.eql(u8, e.path, path)) break;
         parents[e.stage] = e;
     }
-    const st = try s.stat(path, parents[2]);
+    const st = if (cached) null else try s.stat(path, parents[2]);
     const w = o.w;
     const change = !cached and parents[2] != null and try s.changed(parents[2].?.*, st);
-    if (o.fmt.names or o.fmt.status) {
-        if (o.fmt.status) try w.print("U{c}", .{if (o.zero) @as(u8, 0) else '\t'});
-        try w.print("{s}{c}", .{ path, o.term() });
-        if (change) {
-            if (o.fmt.status) try w.print("{c}{c}", .{ if (st == null) @as(u8, 'D') else 'M', if (o.zero) @as(u8, 0) else '\t' });
-            try w.print("{s}{c}", .{ path, o.term() });
+    const label = if (o.zero) path else try o.label("", path);
+    const separator: u8 = if (o.zero) 0 else '\t';
+    if (o.fmt.raw or o.fmt.names or o.fmt.status or o.fmt.stats()) {
+        const old = if (parents[2]) |entry| output.File{ .path = path, .mode = entry.stat.mode, .oid = entry.oid } else output.File.missing(path, s.repo.algo);
+        const mode = if (st) |stat| stat.mode else 0;
+        if (o.fmt.raw) {
+            const zero = @import("object.zig").Oid{ .algo = s.repo.algo };
+            var buf: [64]u8 = undefined;
+            var zbuf: [64]u8 = undefined;
+            const z = zero.hex(&zbuf)[0..@min(o.raw_len, s.repo.algo.hexLen())];
+            const previous = if (cached and old.mode != 0) @import("refs.zig").abbrev(s.repo, old.oid, o.raw_len, &buf) else z;
+            try w.print(":{o:0>6} {o:0>6} {s} {s} U{c}{s}{c}", .{ if (cached) old.mode else 0, mode, previous, z, separator, label, o.term() });
+        } else if (o.fmt.names or o.fmt.status) {
+            if (o.fmt.status) try w.print("U{c}", .{separator});
+            try w.print("{s}{c}", .{ label, o.term() });
         }
-        return;
+        if (o.fmt.num) try w.print("0\t0\t{s}{c}", .{ label, o.term() });
+        if (o.fmt.stat) try w.print(" {s} | Unmerged\n", .{label});
+        if (change and mode != 0o040000) {
+            const new = if (mode == 0) output.File.missing(path, s.repo.algo) else output.File.disk(path, mode, s.repo.algo, try s.content(path, mode));
+            var records = [_]output.Change{.{ .old = old, .new = new }};
+            var detail = o;
+            detail.fmt.patch = false;
+            try detail.show(&records);
+        } else if (o.fmt.short or o.fmt.stat) try w.writeAll(" 0 files changed\n");
+        if (!o.fmt.patch) return;
     }
     if (cached or parents[2] == null or parents[3] == null or st == null or st.?.mode == 0o040000) return w.print("* Unmerged path {s}\n", .{path});
     const data = try s.content(path, st.?.mode);

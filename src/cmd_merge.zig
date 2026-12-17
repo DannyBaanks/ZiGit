@@ -199,17 +199,19 @@ fn merge(s: *State, args: Args) !void {
     }
     const fast = ff != .no and common.len > 0 and common[0].eql(head);
     if (!fast and ff == .only) {
+        try b.finish("", &.{});
         if (refs.boolean(s.cfg.get("advice", "diverging"), true)) try s.ctx.err.writeAll("hint: Diverging branches can't be fast-forwarded, you need to either:\nhint: \nhint: \tgit merge --no-ff\nhint: \nhint: or:\nhint: \nhint: \tgit rebase\nhint: \nhint: Disable this message with \"git config advice.diverging false\"\n");
         return s.fatal("Not possible to fast-forward, aborting.", .{});
     }
     const ours = try m.tree(s, head);
     const theirs = try m.tree(s, side);
-    if (!try m.equal(s, s.idx, ours)) return s.fatal("Your index contains uncommitted changes.", .{});
+    if (!fast and !try m.equal(s, s.idx, ours)) return s.fatal("Your index contains uncommitted changes.", .{});
     var id = side;
     const action: Str = if (fast) "Fast-forward" else "Merge made by the 'ort' strategy.";
     if (fast) {
-        try m.replace(&b, theirs, false);
-        if (!quiet) try w.print("Updating {s}..{s}\nFast-forward\n", .{ branch.short(s, head), branch.short(s, side) });
+        if (!quiet) try w.print("Updating {s}..{s}\n", .{ branch.short(s, head), branch.short(s, side) });
+        try m.fastForward(&b, ours, theirs);
+        if (!quiet) try w.writeAll("Fast-forward\n");
     } else {
         const cur = try branch.current(s) orelse "HEAD";
         const title = if (msg) |v| v else blk: {
@@ -259,5 +261,5 @@ fn merge(s: *State, args: Args) !void {
         try b.finish("", &.{});
         if (!quiet) try w.writeAll("Squash commit -- not updating HEAD\n");
     } else try b.finish(fmt(s, "merge {s}: {s}", .{ target, action }), &.{.{ .name = "HEAD", .old = head, .new = id }});
-    if (stats and !quiet and (fast or !squash)) try m.display(s, ours, s.idx, w, .{ .stat = true, .summary = true });
+    if (stats and !quiet and (fast or !squash)) try m.display(s, ours, if (fast) theirs else s.idx, w, .{ .stat = true, .summary = true });
 }

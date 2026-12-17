@@ -8,11 +8,9 @@ const Ctx = @import("main.zig").Ctx;
 const Str = []const u8;
 const Lines = []const Str;
 const Alloc = std.mem.Allocator;
-const eq = struct {
-    fn same(a: Str, b: Str) bool {
-        return std.mem.eql(u8, a, b);
-    }
-}.same;
+fn eq(a: Str, b: Str) bool {
+    return std.mem.eql(u8, a, b);
+}
 pub const Style = enum { merge, diff3, zdiff3 };
 pub const Options = struct {
     style: Style = .merge,
@@ -185,7 +183,27 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) !void {
             if (n == 3) ctx.usage(usage);
             paths[n] = s;
             n += 1;
-        } else if (eq(s, "--")) options = false else if (eq(s, "--object-id")) objects = true else if (eq(s, "--stdout") or eq(s, "-p")) print = true else if (eq(s, "-q") or eq(s, "--quiet")) quiet = true else if (eq(s, "--ours")) o.favor = .ours else if (eq(s, "--theirs")) o.favor = .theirs else if (eq(s, "--union")) o.favor = .both else if (eq(s, "--diff3")) o.style = .diff3 else if (eq(s, "--zdiff3")) o.style = .zdiff3 else if (eq(s, "--no-diff3")) o.style = .merge else if (std.mem.startsWith(u8, s, "-L") or eq(s, "--marker-size") or std.mem.startsWith(u8, s, "--marker-size=")) {
+        } else if (eq(s, "--")) {
+            options = false;
+        } else if (eq(s, "--object-id")) {
+            objects = true;
+        } else if (eq(s, "--stdout") or eq(s, "-p")) {
+            print = true;
+        } else if (eq(s, "-q") or eq(s, "--quiet")) {
+            quiet = true;
+        } else if (eq(s, "--ours")) {
+            o.favor = .ours;
+        } else if (eq(s, "--theirs")) {
+            o.favor = .theirs;
+        } else if (eq(s, "--union")) {
+            o.favor = .both;
+        } else if (eq(s, "--diff3")) {
+            o.style = .diff3;
+        } else if (eq(s, "--zdiff3")) {
+            o.style = .zdiff3;
+        } else if (eq(s, "--no-diff3")) {
+            o.style = .merge;
+        } else if (std.mem.startsWith(u8, s, "-L") or eq(s, "--marker-size") or std.mem.startsWith(u8, s, "--marker-size=")) {
             const label = s[1] == 'L';
             const len: usize = if (label) 2 else 13;
             var v: Str = undefined;

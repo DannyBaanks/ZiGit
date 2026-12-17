@@ -27,14 +27,19 @@ fn collision(s: *State, tree: Index, path: Str) bool {
 pub fn read(s: *State, args: []const [:0]const u8) !void {
     var trees: [3]Index = undefined;
     var n: usize = 0;
+    var multi = false;
     var work = false;
     var ignore = false;
     var dry = false;
     var aggressive = false;
     for (args) |arg| {
-        if (std.mem.eql(u8, arg, "--aggressive")) aggressive = true else if (std.mem.eql(u8, arg, "--dry-run")) dry = true else if (std.mem.startsWith(u8, arg, "-")) {
+        if (std.mem.eql(u8, arg, "--aggressive")) {
+            aggressive = true;
+        } else if (std.mem.eql(u8, arg, "--dry-run")) {
+            dry = true;
+        } else if (std.mem.startsWith(u8, arg, "-")) {
             for (arg[1..]) |c| switch (c) {
-                'm' => {},
+                'm' => multi = true,
                 'u' => work = true,
                 'n' => dry = true,
                 'i' => ignore = true,
@@ -46,6 +51,8 @@ pub fn read(s: *State, args: []const [:0]const u8) !void {
             n += 1;
         }
     }
+    if (!multi) return s.fatal("-{s} is meaningless without -m, --reset, or --prefix", .{if (work) "u" else "i"});
+    if (work and @import("refs.zig").boolean(s.cfg.get("core", "bare"), false) and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});
     if (n != 3 or (work and ignore)) return s.usage("read-tree");
     var batch = try Batch.begin(s);
     defer batch.deinit();

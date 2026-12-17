@@ -16,7 +16,20 @@ const Str = []const u8;
 const List = std.ArrayList(Oid);
 const prefix = "rebase-merge/";
 const stop_files = &[_]Str{ prefix ++ "stopped-sha", prefix ++ "author-script", prefix ++ "message", prefix ++ "patch" };
-const files = &[_]Str{ prefix ++ "head-name", prefix ++ "onto", prefix ++ "orig-head", prefix ++ "end", prefix ++ "msgnum", prefix ++ "interactive", prefix ++ "drop_redundant_commits", prefix ++ "no-reschedule-failed-exec", prefix ++ "done", prefix ++ "git-rebase-todo", prefix ++ "git-rebase-todo.backup", prefix ++ "quiet" };
+const files = &[_]Str{
+    prefix ++ "head-name",
+    prefix ++ "onto",
+    prefix ++ "orig-head",
+    prefix ++ "end",
+    prefix ++ "msgnum",
+    prefix ++ "interactive",
+    prefix ++ "drop_redundant_commits",
+    prefix ++ "no-reschedule-failed-exec",
+    prefix ++ "done",
+    prefix ++ "git-rebase-todo",
+    prefix ++ "git-rebase-todo.backup",
+    prefix ++ "quiet",
+};
 fn eq(x: Str, y: Str) bool {
     return std.mem.eql(u8, x, y);
 }
@@ -163,7 +176,23 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
             i += 1;
             if (i >= args.len) return s.usage("rebase");
             onto = args[i];
-        } else if (std.mem.startsWith(u8, arg, "--onto=")) onto = arg[7..] else if (eq(arg, "--continue")) action = .proceed else if (eq(arg, "--abort")) action = .abort else if (eq(arg, "--skip")) action = .skip else if (eq(arg, "--merge") or eq(arg, "-m")) continue else if (eq(arg, "-q") or eq(arg, "--quiet")) quiet = true else if (eq(arg, "-f") or eq(arg, "--force-rebase")) force = true else if (eq(arg, "-i") or eq(arg, "--interactive")) return s.fatal("interactive rebase is unsupported", .{}) else if (upstream != null or (arg.len > 1 and arg[0] == '-')) return s.usage("rebase") else upstream = if (eq(arg, "-")) "@{-1}" else arg;
+        } else if (std.mem.startsWith(u8, arg, "--onto=")) {
+            onto = arg[7..];
+        } else if (eq(arg, "--continue")) {
+            action = .proceed;
+        } else if (eq(arg, "--abort")) {
+            action = .abort;
+        } else if (eq(arg, "--skip")) {
+            action = .skip;
+        } else if (eq(arg, "--merge") or eq(arg, "-m")) {
+            continue;
+        } else if (eq(arg, "-q") or eq(arg, "--quiet")) {
+            quiet = true;
+        } else if (eq(arg, "-f") or eq(arg, "--force-rebase")) {
+            force = true;
+        } else if (eq(arg, "-i") or eq(arg, "--interactive")) {
+            return s.fatal("interactive rebase is unsupported", .{});
+        } else if (upstream != null or (arg.len > 1 and arg[0] == '-')) return s.usage("rebase") else upstream = if (eq(arg, "-")) "@{-1}" else arg;
     }
     const head = try resolve(s, "HEAD");
     var ids: List = .empty;

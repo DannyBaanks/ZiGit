@@ -81,7 +81,7 @@ t merge.modify-delete exact '
 t merge.abort exact '
     merge_history && ($G merge side || test $? = 1) && $G merge --abort && merge_check'
 t merge.continue exact '
-    merge_history && ($G merge side || test $? = 1) && echo resolved >f && git add f &&
+    merge_history && ($G merge side || test $? = 1) && echo resolved >f && $G add f &&
     GIT_EDITOR=true $G merge --continue && merge_check'
 t merge.no-commit exact '
     merge_clean && $G merge --no-commit side && cat .git/MERGE_MSG .git/AUTO_MERGE && merge_check'
@@ -192,3 +192,42 @@ t merge.file-crlf exact '
 t merge.file-shared exact '
     git init -q && merge_inputs && git config merge.conflictStyle diff3 &&
     $G merge-file -p ours base theirs'
+t merge.raw exact '
+    merge_history && (git merge side >/dev/null || test $? = 1) &&
+    $G diff --raw && $G diff-files && $G diff --cached --raw &&
+    $G diff --stat && $G diff --numstat && $G diff --cached --stat'
+t merge.ff-dirty exact '
+    merge_history && git checkout -qb topic root && echo dirty >f &&
+    $G merge side; echo $?; cat f .git/ORIG_HEAD && git ls-files -s'
+t merge.ff-staged exact '
+    merge_history && git checkout -qb topic root && echo extra >g && git add g &&
+    $G merge side && merge_check'
+t merge.ff-untracked exact '
+    merge_series && git checkout -qb topic root && echo local >h &&
+    $G merge side; echo $?; cat f h .git/ORIG_HEAD && git ls-files -s'
+t merge.ff-only-orig exact '
+    merge_history && $G merge --ff-only side; echo $?; cat .git/ORIG_HEAD'
+t merge.pick-mainline exact '
+    merge_clean && git merge -q -m join side && git branch joined &&
+    git reset -q --hard HEAD^ && $G cherry-pick -m 1 joined && merge_check'
+t merge.pick-multi-continue exact '
+    merge_series && ($G cherry-pick -x side^ side || test $? = 1) &&
+    echo solved >f && $G add f && GIT_EDITOR=true $G cherry-pick --continue &&
+    git log -2 --format=raw && merge_check'
+t merge.revert-abort exact '
+    merge_history && ($G revert side || test $? = 1) &&
+    $G revert --abort && merge_check'
+t merge.revert-skip exact '
+    merge_history && ($G revert side || test $? = 1) &&
+    $G revert --skip && merge_check'
+t merge.read-dirty exact '
+    merge_history && echo danger >f && $G read-tree -mu root master side; echo $?; cat f && git ls-files -s'
+t merge.read-dry exact '
+    merge_history && $G read-tree -n -mu root master side && cat f && git ls-files -s'
+t merge.base-all-sha256 exact '
+    git init -q --object-format=sha256 && echo root >f && git add f &&
+    git commit -qm start && git branch root && git commit -q --allow-empty -m next &&
+    $G merge-base --all root HEAD && $G merge-base --is-ancestor root HEAD'
+t merge.read-retry exact '
+    merge_history && ($G read-tree -u root master side || test $? = 128) &&
+    git ls-files -s && $G read-tree -mu root master side && $G ls-files -u'

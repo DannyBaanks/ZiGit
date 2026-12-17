@@ -112,7 +112,29 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        if (eq(arg, "--signoff") or eq(arg, "-s")) sign = true else if (eq(arg, "--allow-empty-message")) continue else if (eq(arg, "-n") or eq(arg, "--no-commit")) o.no_commit = true else if (eq(arg, "-x")) o.origin = true else if (eq(arg, "--continue")) o.action = .proceed else if (eq(arg, "--abort")) o.action = .abort else if (eq(arg, "--skip")) o.action = .skip else if (eq(arg, "--ff")) o.ff = true else if (eq(arg, "--allow-empty")) o.allow_empty = true else if (eq(arg, "--keep-redundant-commits")) o.keep = true else if (eq(arg, "--no-edit") or eq(arg, "--") or eq(arg, "--strategy=ort")) continue else if (eq(arg, "--stdin")) {
+        if (eq(arg, "--signoff") or eq(arg, "-s")) {
+            sign = true;
+        } else if (eq(arg, "--allow-empty-message")) {
+            continue;
+        } else if (eq(arg, "-n") or eq(arg, "--no-commit")) {
+            o.no_commit = true;
+        } else if (eq(arg, "-x")) {
+            o.origin = true;
+        } else if (eq(arg, "--continue")) {
+            o.action = .proceed;
+        } else if (eq(arg, "--abort")) {
+            o.action = .abort;
+        } else if (eq(arg, "--skip")) {
+            o.action = .skip;
+        } else if (eq(arg, "--ff")) {
+            o.ff = true;
+        } else if (eq(arg, "--allow-empty")) {
+            o.allow_empty = true;
+        } else if (eq(arg, "--keep-redundant-commits")) {
+            o.keep = true;
+        } else if (eq(arg, "--no-edit") or eq(arg, "--") or eq(arg, "--strategy=ort")) {
+            continue;
+        } else if (eq(arg, "--stdin")) {
             var it = std.mem.tokenizeAny(u8, s.ctx.readStdin(), " \n\t");
             while (it.next()) |name| try ids.append(s.ctx.gpa, try resolve(s, name));
         } else if (eq(arg, "-m") or eq(arg, "--mainline")) {
@@ -120,9 +142,20 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
             if (i >= args.len) return s.usage(cmd);
             o.mainline = std.fmt.parseInt(usize, args[i], 10) catch return s.usage(cmd);
             if (o.mainline == 0) return s.usage(cmd);
-        } else if (arg.len > 1 and arg[0] == '-' and std.ascii.isDigit(arg[1])) count = try std.fmt.parseInt(usize, arg[1..], 10) else if (arg.len > 1 and arg[0] == '-') return s.usage(cmd) else if (std.mem.startsWith(u8, arg, "^")) exclude = arg[1..] else if (std.mem.indexOf(u8, arg, "..")) |at| {
+        } else if (arg.len > 1 and arg[0] == '-' and std.ascii.isDigit(arg[1])) {
+            count = try std.fmt.parseInt(usize, arg[1..], 10);
+        } else if (arg.len > 1 and arg[0] == '-') {
+            return s.usage(cmd);
+        } else if (std.mem.startsWith(u8, arg, "^")) {
+            exclude = arg[1..];
+        } else if (std.mem.indexOf(u8, arg, "..")) |at| {
             try range(s, &ids, if (at == 0) "HEAD" else arg[0..at], arg[at + 2 ..], !o.revert, std.math.maxInt(usize));
-        } else if (exclude != null or count != null) try range(s, &ids, exclude orelse "", arg, !o.revert, count orelse std.math.maxInt(usize)) else try ids.append(s.ctx.gpa, resolve(s, if (eq(arg, "-")) "@{-1}" else arg) catch return s.fatal("bad revision '{s}'", .{arg}));
+        } else if (exclude != null or count != null) {
+            try range(s, &ids, exclude orelse "", arg, !o.revert, count orelse std.math.maxInt(usize));
+        } else {
+            const id = resolve(s, if (eq(arg, "-")) "@{-1}" else arg) catch return s.fatal("bad revision '{s}'", .{arg});
+            try ids.append(s.ctx.gpa, id);
+        }
     }
     var store = @import("refs.zig").Store{ .repo = s.repo };
     const zero = Oid{ .algo = s.repo.algo };
@@ -167,7 +200,7 @@ pub fn run(s: *State, cmd: Str, args: Args) !void {
         }
         try m.resolved(s);
         if (rec.parents.len > 1 and o.mainline == null) return s.fatal("commit {s} is a merge but no -m option was given.", .{m.hex(s, id)});
-        if (o.mainline) |n| if (n > rec.parents.len) return s.fatal("commit {s} does not have parent {d}", .{ m.hex(s, id), n });
+        if (o.mainline) |n| if (n == 0 or n > rec.parents.len) return s.fatal("commit {s} does not have parent {d}", .{ m.hex(s, id), n });
         const parent = if (rec.parents.len == 0) null else rec.parents[(o.mainline orelse 1) - 1];
         const before = try m.tree(s, if (head.eql(zero)) null else head);
         var msg: Str = undefined;

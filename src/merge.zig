@@ -53,6 +53,47 @@ pub fn replace(b: *Batch, target: Index, reset: bool) !void {
     }
     s.idx = result;
 }
+// A fast-forward carries unrelated staged edits through the checkout.
+// Validate the whole transition before staging worktree files.
+pub fn fastForward(b: *Batch, head: Index, target: Index) !void {
+    const s = b.s;
+    const a = s.ctx.gpa;
+    var next = Index{ .version = s.idx.version };
+    var blocked = [2]std.ArrayList(Str){ .empty, .empty };
+    for (try co.unionPaths(s, &.{ s.idx, head, target })) |path| {
+        const old = s.idx.find(path);
+        const left = head.find(path);
+        const right = target.find(path);
+        if (same(left, right) or same(old, right)) {
+            if (old) |e| try next.put(a, e.*);
+            continue;
+        }
+        if (!same(old, left)) {
+            try blocked[0].append(a, path);
+            continue;
+        }
+        if (try s.stat(path, old)) |st| {
+            if (old == null or try s.changed(old.?.*, st)) {
+                try blocked[@intFromBool(old == null)].append(a, path);
+                continue;
+            }
+        }
+        if (right) |e| try next.put(a, e.*);
+    }
+    if (blocked[0].items.len + blocked[1].items.len != 0) {
+        const w = s.ctx.err;
+        for (blocked, 0..) |list, k| {
+            if (list.items.len == 0) continue;
+            try w.print("error: {s} would be overwritten by merge:\n", .{if (k == 0) "Your local changes to the following files" else "The following untracked working tree files"});
+            for (list.items) |p| try w.print("\t{s}\n", .{p});
+            try w.print("Please {s} before you merge.\n", .{if (k == 0) "commit your changes or stash them" else "move or remove them"});
+        }
+        try w.writeAll("Aborting\n");
+        try b.finish("", &.{});
+        return error.Refused;
+    }
+    try replace(b, next, false);
+}
 pub const Result = struct {
     auto: Oid,
     paths: []const Str,
