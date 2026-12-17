@@ -166,3 +166,29 @@ t merge.rebase-continue exact '
 t merge.rebase-skip exact '
     merge_history && echo extra >g && git add g && git commit -qm extra &&
     ($G rebase side || test $? = 1) && $G rebase --skip && merge_rebased'
+t merge.unborn exact '
+    merge_history && git checkout -q --orphan fresh && git rm -q -rf . &&
+    $G merge --ff-only side && merge_check'
+t merge.redundant exact '
+    merge_clean && $G merge --no-edit root side HEAD && merge_check'
+t merge.config exact '
+    merge_clean && git config branch.master.mergeoptions "--no-commit" &&
+    $G merge side && cat .git/{MERGE_MSG,MERGE_HEAD} && git ls-files -s'
+t merge.log exact '
+    merge_clean && $G merge --no-edit --log side && merge_check'
+t merge.nonmergeable exact '
+    merge_history &&
+    printf "%s\tnot-for-merge\tbranch x\n" "$(git rev-parse side)" >.git/FETCH_HEAD &&
+    git checkout -q --orphan void && git rm -q -rf . && $G merge FETCH_HEAD'
+t merge.file-cap exact '
+    for n in {1..130}; do printf "old\na\nb\nc\nd\n"; done >b &&
+    sed s/old/ours/ b >a && sed s/old/theirs/ b >c && $G merge-file -p a b c'
+t merge.file-ztrim exact '
+    printf "base\n" >b && printf "common\na\nend\n" >a &&
+    printf "common\nc\nend\n" >c && $G merge-file -p --zdiff3 a b c'
+t merge.file-crlf exact '
+    printf "base\r\n" >b && printf "x\r\n" >a && printf "y\r\n" >c &&
+    $G merge-file -p --diff3 a b c'
+t merge.file-shared exact '
+    git init -q && merge_inputs && git config merge.conflictStyle diff3 &&
+    $G merge-file -p ours base theirs'

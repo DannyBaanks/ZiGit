@@ -31,6 +31,7 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
     ctx.exit(s.code);
 }
 fn execute(s: *ci.State, cmd: Str, args: Args) !void {
+    if (refs.boolean(s.cfg.get("core", "bare"), false) and s.ctx.env.get("GIT_WORK_TREE") == null and !eq(cmd, "read-tree")) return s.fatal("this operation must be run in a work tree", .{});
     if (eq(cmd, "read-tree")) return @import("merge_tree.zig").read(s, args);
     if (eq(cmd, "merge")) return merge(s, args);
     if (eq(cmd, "rebase")) return @import("sequencer_rebase.zig").run(s, args);
@@ -78,7 +79,7 @@ fn squashMessage(s: *State, head: Oid, side: Oid) !Str {
 }
 fn merge(s: *State, args: Args) !void {
     var ff: enum { yes, no, only } = .yes;
-    if (s.cfg.get("merge", "ff")) |v| ff = if (eq(v, "only")) .only else if (refs.boolean(v, true)) .yes else .no;
+    if (s.cfg.get("merge", "ff")) |v| ff = if (eq(v, "only")) .only else if (eq(v, "0") or eq(v, "false") or eq(v, "off") or eq(v, "no")) .no else .yes;
     var commit = true;
     var explicit = false;
     var squash = false;
@@ -86,32 +87,106 @@ fn merge(s: *State, args: Args) !void {
     var stats = refs.boolean(s.cfg.get("merge", "stat"), true);
     var unrelated = false;
     var msg: ?Str = null;
-    var name: ?Str = null;
+    const a = s.ctx.gpa;
+    var opts: std.ArrayList(Str) = .empty;
+    if (try branch.current(s)) |cur| {
+        if (s.cfg.get(fmt(s, "branch.{s}", .{cur}), "mergeoptions")) |values| {
+            var it = std.mem.tokenizeAny(u8, values, " \t");
+            while (it.next()) |value| try opts.append(a, value);
+        }
+    }
+    for (args) |arg| try opts.append(a, arg);
+    var names: std.ArrayList(Str) = .empty;
+    var shortlog = refs.boolean(s.cfg.get("merge", "log"), false);
     var i: usize = 0;
     if (args.len == 1 and (eq(args[0], "--abort") or eq(args[0], "--continue"))) return resumeMerge(s, eq(args[0], "--abort"));
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (eq(arg, "--ff-only")) ff = .only else if (eq(arg, "--no-ff")) ff = .no else if (eq(arg, "--ff")) ff = .yes else if (eq(arg, "--squash")) squash = true else if (eq(arg, "--no-commit")) {
-            commit = false;
-            explicit = false;
-        } else if (eq(arg, "--commit")) {
-            commit = true;
-            explicit = true;
-        } else if (eq(arg, "--no-stat") or eq(arg, "-n")) stats = false else if (eq(arg, "--stat")) stats = true else if (eq(arg, "-q") or eq(arg, "--quiet")) quiet = true else if (eq(arg, "--allow-unrelated-histories")) unrelated = true else if (eq(arg, "--no-edit") or eq(arg, "--strategy=ort") or eq(arg, "--")) continue else if (eq(arg, "-m") or eq(arg, "-s") or eq(arg, "--strategy")) {
+    while (i < opts.items.len) : (i += 1) {
+        const arg = opts.items[i];
+        if (eq(arg, "--ff-only")) {
+            ff = .only;
+            continue;
+        }
+        if (eq(arg, "--ff")) {
+            ff = .yes;
+            continue;
+        }
+        if (eq(arg, "--no-ff")) {
+            ff = .no;
+            continue;
+        }
+        if (eq(arg, "--squash") or eq(arg, "--no-squash")) {
+            squash = eq(arg, "--squash");
+            continue;
+        }
+        if (eq(arg, "--commit") or eq(arg, "--no-commit")) {
+            commit = eq(arg, "--commit");
+            explicit = commit;
+            continue;
+        }
+        if (eq(arg, "--no-stat") or eq(arg, "-n")) {
+            stats = false;
+            continue;
+        }
+        if (eq(arg, "--stat") or eq(arg, "--summary")) {
+            stats = true;
+            continue;
+        }
+        if (eq(arg, "--log") or eq(arg, "--no-log")) {
+            shortlog = eq(arg, "--log");
+            continue;
+        }
+        if (eq(arg, "-q") or eq(arg, "--quiet")) {
+            quiet = true;
+            continue;
+        }
+        if (eq(arg, "--allow-unrelated-histories")) {
+            unrelated = true;
+            continue;
+        }
+        if (eq(arg, "--no-edit") or eq(arg, "--strategy=ort") or eq(arg, "--")) continue;
+        if (eq(arg, "-m") or eq(arg, "-s") or eq(arg, "--strategy")) {
             i += 1;
-            if (i >= args.len) return s.usage("merge");
-            if (eq(arg, "-m")) msg = args[i] else if (!eq(args[i], "ort")) return s.fatal("Only the ort strategy is supported", .{});
-        } else if (std.mem.startsWith(u8, arg, "-")) return s.usage("merge") else if (name != null) return s.fatal("Octopus merges are unsupported", .{}) else name = arg;
+            if (i >= opts.items.len) return s.usage("merge");
+            if (eq(arg, "-m")) msg = opts.items[i] else if (!eq(opts.items[i], "ort")) return s.fatal("Only the ort strategy is supported", .{});
+        } else if (std.mem.startsWith(u8, arg, "-")) return s.usage("merge") else try names.append(a, arg);
     }
-    const target = name orelse return s.fatal("No remote for the current branch.", .{});
+    if (names.items.len == 0) return s.fatal("No remote for the current branch.", .{});
     if (squash and explicit) return s.fatal("options '--squash' and '--commit.' cannot be used together", .{});
     if (squash and ff == .no) return s.fatal("options '--squash' and '--no-ff.' cannot be used together", .{});
     var b = try Batch.begin(s);
     defer b.deinit();
     try m.resolved(s);
     if (try m.read(s, "MERGE_HEAD") != null) return s.fatal("You have not concluded your merge (MERGE_HEAD exists).", .{});
-    const head = try base.resolve(s.repo, "HEAD");
-    const side = base.resolve(s.repo, target) catch return s.fatal("{s} - not something we can merge", .{target});
+    var store = refs.Store{ .repo = s.repo };
+    const previous = (try store.follow("HEAD")).value.oid;
+    var target = names.items[0];
+    // An unborn branch cannot be initialized from a not-for-merge entry.
+    if (previous == null and eq(target, "FETCH_HEAD")) {
+        const record = try m.read(s, "FETCH_HEAD") orelse "";
+        if (std.mem.indexOf(u8, std.mem.sliceTo(record, '\n'), "\tnot-for-merge\t") != null) return s.fatal("FETCH_HEAD - not something we can merge", .{});
+    }
+    var side = base.resolve(s.repo, target) catch return s.fatal("{s} - not something we can merge", .{target});
+    const head = previous orelse {
+        if (names.items.len != 1 or squash or ff == .no or s.idx.entries.items.len != 0) return s.fatal("Unsupported merge into empty head", .{});
+        try m.replace(&b, try m.tree(s, side), false);
+        return b.finish("initial pull", &.{.{ .name = "HEAD", .old = Oid{ .algo = s.repo.algo }, .new = side }});
+    };
+    if (names.items.len > 1) {
+        var tips: std.ArrayList(Oid) = .empty;
+        try tips.append(a, head);
+        for (names.items) |name| try tips.append(a, try base.resolve(s.repo, name));
+        var found = false;
+        for (try base.bases(s.repo, tips.items, .independent)) |tip| {
+            if (tip.eql(head)) continue;
+            if (found) return s.fatal("Octopus merges are unsupported", .{});
+            found = true;
+            side = tip;
+            for (names.items, tips.items[1..]) |name, id| if (id.eql(tip)) {
+                target = name;
+                break;
+            };
+        }
+    }
     const common = try base.bases(s.repo, &.{ head, side }, .normal);
     if (common.len > 1) return s.fatal("Multiple merge bases require a recursive virtual base, which is unsupported", .{});
     if (common.len == 0 and !unrelated) return s.fatal("refusing to merge unrelated histories", .{});
@@ -138,12 +213,23 @@ fn merge(s: *State, args: Args) !void {
     } else {
         const cur = try branch.current(s) orelse "HEAD";
         const title = if (msg) |v| v else blk: {
-            var store = refs.Store{ .repo = s.repo };
             const ref = store.lookup(target);
             const kind: Str = if (ref == null) "commit" else if (std.mem.startsWith(u8, ref.?.name, "refs/tags/")) "tag" else "branch";
             break :blk fmt(s, "Merge {s} '{s}'{s}", .{ kind, target, if (eq(cur, "master") or eq(cur, "main")) "" else fmt(s, " into {s}", .{cur}) });
         };
-        const message = fmt(s, "{s}\n", .{std.mem.trimEnd(u8, title, "\n")});
+        var message = fmt(s, "{s}\n", .{std.mem.trimEnd(u8, title, "\n")});
+        if (shortlog) {
+            var walker = log.Walker{ .repo = s.repo };
+            try walker.include(side);
+            try walker.exclude(head);
+            var out: std.Io.Writer.Allocating = .init(a);
+            const ref = store.lookup(target);
+            const kind: Str = if (ref != null and std.mem.startsWith(u8, ref.?.name, "refs/tags/")) "tag" else "branch";
+            const label = if (eq(kind, "tag")) fmt(s, "tag '{s}'", .{target}) else target;
+            try out.writer.print("{s}\n* {s}:\n", .{ message, label });
+            for (try walker.walk(.{ .merges = false, .limit = 20 })) |rec| try out.writer.print("  {s}\n", .{(try log.Message.parse(a, rec.message)).subject});
+            message = out.written();
+        }
         const merged = try m.apply(&b, try m.tree(s, if (common.len == 0) null else common[0]), ours, theirs, .{ "HEAD", if (common.len == 0) "empty tree" else branch.short(s, common[0]), target });
         if (merged.paths.len != 0 or !commit or squash) {
             try b.state("AUTO_MERGE", fmt(s, "{s}\n", .{m.hex(s, merged.auto)}));

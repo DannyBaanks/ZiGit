@@ -71,7 +71,7 @@ fn moves(s: *State, old: Index, new: Index, out: output.Output) ![]output.Change
         const c = output.Change{ .old = file(s, old, path), .new = file(s, new, path) };
         if (!c.same()) try queue.append(s.ctx.gpa, c);
     }
-    return @import("diff_rename.zig").detect(out, s.ctx.err, queue.items, .{ .mode = .rename });
+    return @import("diff_rename.zig").detect(out, s.ctx.err, queue.items, .{ .mode = .rename, .empty = false });
 }
 fn relocate(s: *State, idx: *Index, src: Str, dest: Str) !void {
     var e = idx.find(src).?.*;
