@@ -59,6 +59,15 @@ pub fn setFile(ctx: *Ctx, file: Str, key: [:0]const u8, value: Str) !void {
     if (try c.edit(file, &.{ key, try ctx.gpa.dupeZ(u8, value) }) != 0) return error.Reported;
 }
 
+/// Ordered scopes as `config --list`, for a repository given by its git dir.
+pub fn effective(ctx: *Ctx, git_dir: Str) !cfg.Config {
+    var result: cfg.Config = .{};
+    var c: Command = .{ .ctx = ctx, .a = ctx.gpa, .collect = &result };
+    c.local = try path.join(c.a, &.{ git_dir, "config" });
+    _ = try c.execute(&.{"--list"});
+    return result;
+}
+
 const Command = struct {
     collect: ?*cfg.Config = null,
     ctx: *Ctx,
@@ -234,18 +243,20 @@ const Command = struct {
 
     fn discover(c: *Command) !void {
         const here = try std.process.currentPathAlloc(c.ctx.io, c.a);
-        if (c.env("GIT_DIR")) |d| {
-            if (c.exists(try path.join(c.a, &.{ d, "HEAD" }))) c.local = try path.join(c.a, &.{ d, "config" });
-        } else if (repo.discover(c.ctx.io, c.a, here, c.env("GIT_CEILING_DIRECTORIES"))) |d| {
-            const root = path.dirname(d) orelse "/";
-            if (eq(path.basename(d), ".git")) {
-                c.local = ".git/config";
-                if (here.len > root.len) {
-                    c.prefix = here[root.len + 1 ..];
-                    c.local = try path.join(c.a, &.{ d, "config" });
-                }
-            } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
-        } else |_| {}
+        if (c.local == null) {
+            if (c.env("GIT_DIR")) |d| {
+                if (c.exists(try path.join(c.a, &.{ d, "HEAD" }))) c.local = try path.join(c.a, &.{ d, "config" });
+            } else if (repo.discover(c.ctx.io, c.a, here, c.env("GIT_CEILING_DIRECTORIES"))) |d| {
+                const root = path.dirname(d) orelse "/";
+                if (eq(path.basename(d), ".git")) {
+                    c.local = ".git/config";
+                    if (here.len > root.len) {
+                        c.prefix = here[root.len + 1 ..];
+                        c.local = try path.join(c.a, &.{ d, "config" });
+                    }
+                } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
+            } else |_| {}
+        }
         if (c.local) |f| {
             if (cwd.readFileAlloc(c.ctx.io, f, c.a, .unlimited)) |bytes| {
                 var conf = try cfg.parsePrefix(c.a, bytes);

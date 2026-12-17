@@ -18,7 +18,7 @@ fn starts(s: Bytes, prefix: Bytes) bool {
     return std.mem.startsWith(u8, s, prefix);
 }
 
-fn enabled(value: ?Bytes, default: bool) bool {
+pub fn enabled(value: ?Bytes, default: bool) bool {
     const v = value orelse return default;
     return !std.ascii.eqlIgnoreCase(v, "false") and !std.ascii.eqlIgnoreCase(v, "no") and !std.ascii.eqlIgnoreCase(v, "off") and v.len != 0 and !eq(v, "0");
 }
@@ -49,12 +49,12 @@ pub const State = struct {
     dirty: bool = false,
     code: u8 = 0,
 
-    fn fatal(s: *State, comptime fmt: Bytes, args: anytype) error{Reported} {
+    pub fn fatal(s: *State, comptime fmt: Bytes, args: anytype) error{Reported} {
         s.ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
         return error.Reported;
     }
 
-    fn usage(s: *State, cmd: Bytes) error{Usage} {
+    pub fn usage(s: *State, cmd: Bytes) error{Usage} {
         s.ctx.err.print("usage: git {s} [<options>]\n", .{cmd}) catch {};
         return error.Usage;
     }
@@ -77,7 +77,7 @@ pub const State = struct {
         return path;
     }
 
-    fn workPath(s: *State, path: Bytes) ![:0]const u8 {
+    pub fn workPath(s: *State, path: Bytes) ![:0]const u8 {
         return std.fmt.allocPrintSentinel(s.ctx.gpa, "{s}/{s}", .{ s.root, path }, 0);
     }
 
@@ -122,7 +122,7 @@ pub const State = struct {
         };
     }
 
-    fn content(s: *State, path: Bytes, mode: u32) !Bytes {
+    pub fn content(s: *State, path: Bytes, mode: u32) !Bytes {
         const abs = try s.workPath(path);
         if (mode == 0o120000) {
             const buf = try s.ctx.gpa.alloc(u8, std.fs.max_path_bytes);
@@ -331,7 +331,7 @@ fn conflict(s: *State, path: Bytes, stage: u2) !?Bytes {
     return null;
 }
 
-fn install(s: *State, o: Options, e: Entry) !bool {
+pub fn install(s: *State, o: Options, e: Entry) !bool {
     if (!index.validPath(e.path, e.stat.mode)) {
         try s.ctx.err.print("error: Invalid path '{s}'\n", .{e.path});
         return false;
@@ -444,7 +444,7 @@ test {
 const escapes = "\x07\x08\t\n\x0b\x0c\r\"\\";
 const letters = "abtnvfr\"\\";
 
-fn unquote(a: std.mem.Allocator, path: Bytes) !Bytes {
+pub fn unquote(a: std.mem.Allocator, path: Bytes) !Bytes {
     if (!starts(path, "\"")) return path;
     if (path.len < 2 or path[path.len - 1] != '"') return error.Malformed;
     var out = std.Io.Writer.Allocating.init(a);
@@ -501,7 +501,7 @@ fn stdinPaths(s: *State, o: Options, info: bool) !void {
     }
 }
 
-fn quoted(w: *std.Io.Writer, path: Bytes, high: bool) !void {
+pub fn quoted(w: *std.Io.Writer, path: Bytes, high: bool) !void {
     const limit: u8 = if (high) 127 else 255;
     for (path) |c| {
         if (c < 32 or c == 127 or c > limit or c == '"' or c == '\\') break;
@@ -560,12 +560,15 @@ const Listing = struct {
 
 fn list(s: *State, args: Args) !void {
     var l = Listing{};
+    var error_unmatch = false;
     var paths = false;
     for (args) |arg| {
         if (paths or !starts(arg, "-")) {
             try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, try s.normalize(arg), "/"));
         } else if (eq(arg, "--")) {
             paths = true;
+        } else if (eq(arg, "--error-unmatch")) {
+            error_unmatch = true;
         } else if (eq(arg, "--cached")) {
             l.cached = true;
         } else if (eq(arg, "--stage")) {
@@ -598,6 +601,7 @@ fn list(s: *State, args: Args) !void {
             else => return s.usage("ls-files"),
         };
     }
+    if (error_unmatch) try @import("worktree.zig").checkTracked(s, l.specs.items);
     if (l.specs.items.len == 0 and s.prefix.len != 0) try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, s.prefix, "/"));
     l.stage = l.stage or l.unmerged;
     l.cached = l.cached or l.stage or !(l.deleted or l.modified or l.others);
@@ -724,7 +728,7 @@ pub fn writeTree(s: *State, args: Args) !Oid {
 
 /// Peel through loose tag/commit headers without accepting revision syntax.
 /// Errors unwind the lock before the CLI reports failure.
-fn treeObject(repo: *Repo, start: Oid) !Bytes {
+pub fn treeObject(repo: *Repo, start: Oid) !Bytes {
     var oid = start;
     for (0..64) |_| {
         if (oid.eql(object.hash(repo.algo, .tree, ""))) return "";
@@ -741,7 +745,7 @@ fn treeObject(repo: *Repo, start: Oid) !Bytes {
     return error.NotTree;
 }
 
-fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void {
+pub fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void {
     if (depth > 1024) return error.TooDeep;
     var it = tree.iterate(s.repo.algo, data);
     while (try it.next()) |e| {
@@ -784,7 +788,7 @@ fn readTree(s: *State, args: Args) !void {
     if (name == null and !empty) try s.ctx.err.writeAll("warning: read-tree: emptying the index with no arguments is deprecated; use --empty\n");
     if (prefix.len == 0) s.idx = .{};
     if (name) |n| {
-        const oid = s.repo.resolve(n) catch return s.fatal("Not a valid object name {s}", .{n});
+        const oid = @import("refs.zig").resolve(s.repo, n, s.ctx.err) catch return s.fatal("Not a valid object name {s}", .{n});
         const data = treeObject(s.repo, oid) catch return s.fatal("failed to unpack tree object {s}", .{n});
         try unpack(s, data, prefix, 0);
     }
