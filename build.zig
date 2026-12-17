@@ -44,4 +44,11 @@ pub fn build(b: *std.Build) void {
     faults.has_side_effects = true;
     faults.stdio = .inherit;
     b.step("faults", "Object writes under injected system call failures (strace)").dependOn(&faults.step);
+
+    const upstream = b.addSystemCommand(&.{ "bash", "tests/upstream/run.sh" });
+    upstream.addArtifactArg(exe);
+    if (b.args) |args| upstream.addArgs(args);
+    upstream.has_side_effects = true;
+    upstream.stdio = .inherit;
+    b.step("upstream", "Run Git v2.43.0 t1006 and t1007").dependOn(&upstream.step);
 }

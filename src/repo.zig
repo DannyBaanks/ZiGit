@@ -33,9 +33,14 @@ pub const Repo = struct {
 
     /// Writes the object unless it already exists; never rewrites an existing file.
     pub fn writeObject(repo: *const Repo, kind: object.Kind, payload: []const u8) !Oid {
-        const oid = object.hash(repo.algo, kind, payload);
+        var buf: [object.max_header_len]u8 = undefined;
+        return repo.writeWithHeader(object.header(&buf, kind, payload.len), payload);
+    }
+
+    pub fn writeWithHeader(repo: *const Repo, hdr: []const u8, payload: []const u8) !Oid {
+        const oid = object.hashWithHeader(repo.algo, hdr, payload);
         if (repo.hasObject(&oid)) return oid;
-        const z = try object.deflate(repo.gpa, kind, payload);
+        const z = try object.deflateWithHeader(repo.gpa, hdr, payload);
         defer repo.gpa.free(z);
 
         var buf: [80]u8 = undefined;
@@ -68,14 +73,9 @@ pub const Repo = struct {
         }
     }
 
-    pub const ReadError = error{
+    pub const ReadError = object.DecodeError || error{
         MissingObject,
-        CorruptZlib,
-        BadHeader,
-        SizeMismatch,
-        TrailingGarbage,
         HashMismatch,
-        OutOfMemory,
         ReadFailed,
     };
 
@@ -88,7 +88,7 @@ pub const Repo = struct {
         };
     }
 
-    /// Type and size only, inflating just the header (git's `cat-file -t/-s/-e`).
+    /// Type and size only, inflating just the header (git's `cat-file -t/-s`).
     pub fn readHeader(repo: *const Repo, oid: *const Oid) ReadError!object.Header {
         const z = try repo.readCompressed(oid);
         defer repo.gpa.free(z);
@@ -175,14 +175,16 @@ fn discover(io: Io, gpa: Allocator, cwd: []const u8) OpenError![]const u8 {
     var cur: []const u8 = cwd;
     while (true) {
         const candidate = try std.fs.path.join(gpa, &.{ cur, ".git" });
-        var d = Dir.openDirAbsolute(io, candidate, .{}) catch {
-            gpa.free(candidate);
-            cur = std.fs.path.dirname(cur) orelse return error.NotARepository;
-            continue;
-        };
-        defer d.close(io);
-        if (isGitDir(io, d)) return candidate;
+        if (Dir.openDirAbsolute(io, candidate, .{})) |d| {
+            defer d.close(io);
+            if (isGitDir(io, d)) return candidate;
+        } else |_| {}
         gpa.free(candidate);
+        // A bare repository takes precedence over an enclosing work tree.
+        if (Dir.openDirAbsolute(io, cur, .{})) |d| {
+            defer d.close(io);
+            if (isGitDir(io, d)) return gpa.dupe(u8, cur);
+        } else |_| {}
         cur = std.fs.path.dirname(cur) orelse return error.NotARepository;
     }
 }

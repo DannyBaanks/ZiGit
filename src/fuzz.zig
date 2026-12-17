@@ -85,7 +85,7 @@ pub fn checkOne(gpa: Allocator, algo: object.Algo, input: []const u8, stats: *St
     const obj = object.inflate(cgpa, input) catch |err| {
         switch (err) {
             error.CorruptZlib => stats.corrupt_zlib += 1,
-            error.BadHeader => stats.bad_header += 1,
+            error.BadHeader, error.UnknownType, error.HeaderTooLong => stats.bad_header += 1,
             error.SizeMismatch => stats.size_mismatch += 1,
             error.TrailingGarbage => stats.trailing_garbage += 1,
             error.OutOfMemory => return err,

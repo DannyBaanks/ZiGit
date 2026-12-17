@@ -1,0 +1,218 @@
+# Git v2.43.0 only. One exact test ID and its unsupported prerequisite per line.
+t1006.4  --textconv is unsupported
+t1006.5  --textconv is unsupported
+t1006.6  --batch-all-objects enumeration is unsupported
+t1006.7  --path is unsupported
+t1006.8  --path is unsupported
+t1006.9  --textconv is unsupported
+t1006.10  --filters is unsupported
+t1006.12  --batch is unsupported
+t1006.13  --batch-check is unsupported
+t1006.14  --follow-symlinks requires batch mode and symlink traversal
+t1006.15  --path is unsupported
+t1006.17  --batch is unsupported
+t1006.18  --batch-check is unsupported
+t1006.19  --follow-symlinks requires batch mode and symlink traversal
+t1006.20  --path is unsupported
+t1006.22  --batch is unsupported
+t1006.23  --batch-check is unsupported
+t1006.24  --follow-symlinks requires batch mode and symlink traversal
+t1006.25  --path is unsupported
+t1006.27  --batch is unsupported
+t1006.28  --batch-check is unsupported
+t1006.29  --follow-symlinks requires batch mode and symlink traversal
+t1006.30  --path is unsupported
+t1006.32  --buffer requires batch mode
+t1006.33  --follow-symlinks requires batch mode and symlink traversal
+t1006.35  --buffer requires batch mode
+t1006.36  --follow-symlinks requires batch mode and symlink traversal
+t1006.38  --buffer requires batch mode
+t1006.39  --follow-symlinks requires batch mode and symlink traversal
+t1006.41  --buffer requires batch mode
+t1006.42  --follow-symlinks requires batch mode and symlink traversal
+t1006.43  --textconv is unsupported
+t1006.44  --textconv is unsupported
+t1006.45  --textconv is unsupported
+t1006.46  --filters is unsupported
+t1006.47  --filters is unsupported
+t1006.48  --filters is unsupported
+t1006.49  --buffer requires batch mode
+t1006.50  --follow-symlinks requires batch mode and symlink traversal
+t1006.51  --batch-all-objects enumeration is unsupported
+t1006.52  -z/-Z NUL delimiters require batch mode
+t1006.53  -z/-Z NUL delimiters require batch mode
+t1006.58  --allow-unknown-type is unsupported
+t1006.59  --allow-unknown-type is unsupported
+t1006.62  --batch is unsupported
+t1006.63  --batch-check is unsupported
+t1006.64  --batch-command is unsupported
+t1006.65  --batch-command is unsupported
+t1006.66  --batch-command is unsupported
+t1006.67  --batch-command is unsupported
+t1006.68  --batch-check is unsupported
+t1006.69  --batch-command is unsupported
+t1006.70  --batch-check is unsupported
+t1006.71  --batch is unsupported
+t1006.72  --batch is unsupported
+t1006.73  --batch-command is unsupported
+t1006.74  --batch-command is unsupported
+t1006.75  --batch-check is unsupported
+t1006.79  --allow-unknown-type is unsupported
+t1006.80  --allow-unknown-type is unsupported
+t1006.82  --batch-check is unsupported
+t1006.83  --batch-command is unsupported
+t1006.84  --batch-command is unsupported
+t1006.85  --batch-check is unsupported
+t1006.86  --batch-command is unsupported
+t1006.87  --batch-check is unsupported
+t1006.91  --allow-unknown-type is unsupported
+t1006.92  --allow-unknown-type is unsupported
+t1006.95  --batch is unsupported
+t1006.96  --batch-check is unsupported
+t1006.97  --batch-command is unsupported
+t1006.98  --batch-command is unsupported
+t1006.99  --batch-command is unsupported
+t1006.100  --batch-command is unsupported
+t1006.101  --batch-check is unsupported
+t1006.102  --batch-command is unsupported
+t1006.103  --batch-check is unsupported
+t1006.104  --batch is unsupported
+t1006.105  --batch is unsupported
+t1006.109  --allow-unknown-type is unsupported
+t1006.110  --allow-unknown-type is unsupported
+t1006.113  --batch is unsupported
+t1006.114  --batch-check is unsupported
+t1006.115  --batch-command is unsupported
+t1006.116  --batch-command is unsupported
+t1006.117  --batch-command is unsupported
+t1006.118  --batch-command is unsupported
+t1006.119  --batch-check is unsupported
+t1006.120  --batch-command is unsupported
+t1006.121  --batch-check is unsupported
+t1006.122  --batch is unsupported
+t1006.123  --batch is unsupported
+t1006.125  --batch is unsupported
+t1006.126  --batch is unsupported
+t1006.127  --batch is unsupported
+t1006.128  --batch is unsupported
+t1006.129  --batch is unsupported
+t1006.130  --batch is unsupported
+t1006.131  --batch is unsupported
+t1006.132  --batch is unsupported
+t1006.133  --batch is unsupported
+t1006.134  --batch is unsupported
+t1006.135  --batch is unsupported
+t1006.136  --batch-check is unsupported
+t1006.137  --batch-check is unsupported
+t1006.138  --batch-check is unsupported
+t1006.139  --batch-check is unsupported
+t1006.140  --batch-check is unsupported
+t1006.141  --batch-check is unsupported
+t1006.142  --batch-check is unsupported
+t1006.143  --batch-check is unsupported
+t1006.144  --batch-check is unsupported
+t1006.145  --batch-check is unsupported
+t1006.146  --batch-check is unsupported
+t1006.147  --batch-command is unsupported
+t1006.148  --batch-command is unsupported
+t1006.149  --batch-command is unsupported
+t1006.150  --batch-command is unsupported
+t1006.151  --batch-command is unsupported
+t1006.152  --batch-command is unsupported
+t1006.153  --batch-command is unsupported
+t1006.154  --batch-command is unsupported
+t1006.155  --batch-command is unsupported
+t1006.156  --batch-command is unsupported
+t1006.157  --batch-command is unsupported
+t1006.158  --follow-symlinks requires batch mode and symlink traversal
+t1006.159  --follow-symlinks requires batch mode and symlink traversal
+t1006.160  --follow-symlinks requires batch mode and symlink traversal
+t1006.161  --follow-symlinks requires batch mode and symlink traversal
+t1006.162  --batch-check is unsupported
+t1006.163  --batch-check is unsupported
+t1006.164  --batch is unsupported
+t1006.165  --batch-check is unsupported
+t1006.166  --batch-check is unsupported
+t1006.167  --batch is unsupported
+t1006.168  --batch is unsupported
+t1006.169  --batch is unsupported
+t1006.170  --batch-check is unsupported
+t1006.171  --batch-check is unsupported
+t1006.172  --batch-check is unsupported
+t1006.174  --batch-check is unsupported
+t1006.175  --batch-check is unsupported
+t1006.176  --batch-command is unsupported
+t1006.177  --batch-command is unsupported
+t1006.179  --batch-check is unsupported
+t1006.180  --batch-check is unsupported
+t1006.194  --allow-unknown-type is unsupported
+t1006.195  --allow-unknown-type is unsupported
+t1006.196  --allow-unknown-type is unsupported
+t1006.197  --allow-unknown-type is unsupported
+t1006.198  --allow-unknown-type is unsupported
+t1006.199  --allow-unknown-type is unsupported
+t1006.200  --allow-unknown-type is unsupported
+t1006.201  --allow-unknown-type is unsupported
+t1006.203  --allow-unknown-type is unsupported
+t1006.204  --allow-unknown-type is unsupported
+t1006.206  --batch is unsupported
+t1006.207  --allow-unknown-type is unsupported
+t1006.208  --allow-unknown-type is unsupported
+t1006.209  --allow-unknown-type is unsupported
+t1006.210  --allow-unknown-type is unsupported
+t1006.212  --allow-unknown-type is unsupported
+t1006.213  --allow-unknown-type is unsupported
+t1006.217  --follow-symlinks requires batch mode and symlink traversal
+t1006.218  --follow-symlinks requires batch mode and symlink traversal
+t1006.219  --follow-symlinks requires batch mode and symlink traversal
+t1006.220  --follow-symlinks requires batch mode and symlink traversal
+t1006.221  --follow-symlinks requires batch mode and symlink traversal
+t1006.222  --follow-symlinks requires batch mode and symlink traversal
+t1006.223  --follow-symlinks requires batch mode and symlink traversal
+t1006.224  --follow-symlinks requires batch mode and symlink traversal
+t1006.225  --follow-symlinks requires batch mode and symlink traversal
+t1006.226  --follow-symlinks requires batch mode and symlink traversal
+t1006.227  --follow-symlinks requires batch mode and symlink traversal
+t1006.228  --follow-symlinks requires batch mode and symlink traversal
+t1006.229  --follow-symlinks requires batch mode and symlink traversal
+t1006.230  --follow-symlinks requires batch mode and symlink traversal
+t1006.231  --follow-symlinks requires batch mode and symlink traversal
+t1006.232  --follow-symlinks requires batch mode and symlink traversal
+t1006.233  --follow-symlinks requires batch mode and symlink traversal
+t1006.234  --follow-symlinks requires batch mode and symlink traversal
+t1006.235  --follow-symlinks requires batch mode and symlink traversal
+t1006.236  --follow-symlinks requires batch mode and symlink traversal
+t1006.237  --batch-all-objects enumeration is unsupported
+t1006.238  --batch-all-objects enumeration is unsupported
+t1006.239  --batch-all-objects enumeration is unsupported
+t1006.240  --batch-all-objects enumeration is unsupported
+t1006.241  --batch-all-objects enumeration is unsupported
+t1006.242  --batch-all-objects enumeration is unsupported
+t1006.244  --batch is unsupported
+t1006.245  --batch-check is unsupported
+t1006.246  --batch-all-objects enumeration is unsupported
+t1006.247  --batch-all-objects enumeration is unsupported
+t1006.248  --batch-command is unsupported
+t1006.249  --batch-command is unsupported
+t1006.250  --batch-command is unsupported
+t1006.251  --batch-command is unsupported
+t1006.252  --batch-command is unsupported
+t1006.253  --batch-command is unsupported
+
+t1007.3  --stdin-paths is unsupported
+t1007.4  --stdin-paths is unsupported
+t1007.5  --stdin-paths is unsupported
+t1007.6  --path filter selection is unsupported
+t1007.14  .gitattributes CRLF conversion is unsupported
+t1007.15  --path filter selection is unsupported
+t1007.16  .gitattributes CRLF conversion is unsupported
+t1007.17  --path filter selection is unsupported
+t1007.18  --no-filters is unsupported
+t1007.19  --stdin-paths is unsupported
+t1007.24  --stdin-paths is unsupported
+t1007.25  --stdin-paths is unsupported
+t1007.26  --stdin-paths -w in t1007.25 must write the blob first
+t1007.27  --stdin-paths -w in t1007.25 must write the blob first
+t1007.28  --stdin-paths is unsupported
+t1007.29  --stdin-paths -w in t1007.28 must write the blob first
+t1007.30  --stdin-paths -w in t1007.28 must write the blob first

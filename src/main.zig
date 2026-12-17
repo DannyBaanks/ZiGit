@@ -182,7 +182,7 @@ fn writeNew(ctx: *Ctx, dir: Io.Dir, name: []const u8, data: []const u8) void {
 // ---------------------------------------------------------------- hash-object
 
 fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
-    var kind: object.Kind = .blob;
+    var type_name: []const u8 = "blob";
     var write = false;
     var from_stdin = false;
     var literally = false;
@@ -193,13 +193,17 @@ fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
         if (std.mem.eql(u8, a, "-w")) {
             write = true;
         } else if (std.mem.eql(u8, a, "--stdin")) {
+            if (from_stdin) {
+                ctx.err.print("error: Multiple --stdin arguments are not supported\n", .{}) catch {};
+                ctx.usage("zigit hash-object [-t <type>] [-w] [--stdin] [--] <file>...");
+            }
             from_stdin = true;
         } else if (std.mem.eql(u8, a, "--literally")) {
             literally = true;
         } else if (std.mem.eql(u8, a, "-t")) {
             i += 1;
             if (i == args.len) ctx.usage("zigit hash-object [-t <type>] [-w] [--stdin] <file>...");
-            kind = object.Kind.parse(args[i]) orelse ctx.die("invalid object type \"{s}\"", .{args[i]});
+            type_name = args[i];
         } else if (std.mem.eql(u8, a, "--")) {
             for (args[i + 1 ..]) |f| files.append(ctx.gpa, f) catch ctx.die("out of memory", .{});
             break;
@@ -210,28 +214,37 @@ fn cmdHashObject(ctx: *Ctx, args: []const [:0]const u8) void {
         }
     }
 
+    // --literally may follow -t and permits arbitrary type names.
+    const kind = object.Kind.parse(type_name);
+    if (!literally and kind == null) ctx.die("invalid object type \"{s}\"", .{type_name});
     var repo: ?Repo = if (write) ctx.openRepo() else blk: {
         var failure: repo_mod.OpenFailure = .{};
         break :blk repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch null;
     };
     const algo: object.Algo = if (repo) |r| r.algo else .sha1;
 
-    if (from_stdin) hashOne(ctx, if (repo) |*r| r else null, algo, kind, write, literally, ctx.readStdin());
+    const dest = if (write) &repo.? else null;
+    const check = if (literally) null else kind;
+    if (from_stdin) hashOne(ctx, dest, algo, type_name, check, ctx.readStdin());
     for (files.items) |f| {
         const data = Io.Dir.cwd().readFileAlloc(ctx.io, f, ctx.gpa, .unlimited) catch |e| switch (e) {
             error.FileNotFound => ctx.die("could not open '{s}' for reading: No such file or directory", .{f}),
             else => ctx.die("could not open '{s}' for reading: {t}", .{ f, e }),
         };
-        hashOne(ctx, if (repo) |*r| r else null, algo, kind, write, literally, data);
+        hashOne(ctx, dest, algo, type_name, check, data);
     }
 }
 
-fn hashOne(ctx: *Ctx, repo: ?*Repo, algo: object.Algo, kind: object.Kind, write: bool, literally: bool, data: []const u8) void {
-    if (!literally) checkFormat(ctx, algo, kind, data);
-    const oid = if (write)
-        repo.?.writeObject(kind, data) catch |e| ctx.die("unable to write object: {t}", .{e})
+fn hashOne(ctx: *Ctx, dest: ?*Repo, algo: object.Algo, type_name: []const u8, check: ?object.Kind, data: []const u8) void {
+    var buf: [object.max_header_len]u8 = undefined;
+    const hdr = if (check) |kind| blk: {
+        checkFormat(ctx, algo, kind, data);
+        break :blk object.header(&buf, kind, data.len);
+    } else std.fmt.allocPrint(ctx.gpa, "{s} {d}\x00", .{ type_name, data.len }) catch ctx.die("out of memory", .{});
+    const oid = if (dest) |repo|
+        repo.writeWithHeader(hdr, data) catch |e| ctx.die("unable to write object: {t}", .{e})
     else
-        object.hash(algo, kind, data);
+        object.hashWithHeader(algo, hdr, data);
     var hex: [64]u8 = undefined;
     ctx.out.print("{s}\n", .{oid.hex(&hex)}) catch {};
 }
@@ -239,7 +252,7 @@ fn hashOne(ctx: *Ctx, repo: ?*Repo, algo: object.Algo, kind: object.Kind, write:
 fn checkFormat(ctx: *Ctx, algo: object.Algo, kind: object.Kind, data: []const u8) void {
     const ok = switch (kind) {
         .blob => true,
-        .tree => if (tree.validate(algo, data)) true else |_| false,
+        .tree => if (tree.validate(algo, data)) true else |err| rejectTree(ctx, err),
         .commit => if (commit.validateCommit(algo, data)) true else |_| false,
         .tag => if (commit.validateTag(algo, data)) true else |_| false,
     };
@@ -249,11 +262,35 @@ fn checkFormat(ctx: *Ctx, algo: object.Algo, kind: object.Kind, data: []const u8
     }
 }
 
+fn rejectTree(ctx: *Ctx, err: tree.ParseError) noreturn {
+    const bad_tree = "\nerror: object fails fsck: badTree: cannot be parsed as a tree";
+    const message = switch (err) {
+        error.ShortTree => "too-short tree object" ++ bad_tree,
+        error.BadMode => "malformed mode in tree entry" ++ bad_tree,
+        error.EmptyName => "empty filename in tree entry" ++ bad_tree,
+        error.DuplicateEntries => "object fails fsck: duplicateEntries: contains duplicate file entries",
+        error.MalformedTree => "object fails fsck: malformed tree",
+    };
+    ctx.err.print("error: {s}\n", .{message}) catch {};
+    ctx.die("refusing to create malformed object", .{});
+}
+
 // ---------------------------------------------------------------- cat-file
 
 const cat_usage = "zigit cat-file <type> <object>\n   or: zigit cat-file (-e | -p | -t | -s) <object>";
 
+fn isCatMode(arg: []const u8) bool {
+    return arg.len == 2 and arg[0] == '-' and std.mem.indexOfScalar(u8, "epst", arg[1]) != null;
+}
+
 fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
+    if (args.len >= 2 and isCatMode(args[0])) {
+        if (isCatMode(args[1]) and args[0][1] != args[1][1]) {
+            ctx.err.print("error: {s} is incompatible with {s}\n", .{ args[1], args[0] }) catch {};
+            ctx.exit(129);
+        }
+        if (args.len > 2) ctx.err.print("fatal: too many arguments\n\n", .{}) catch {};
+    }
     if (args.len != 2) {
         if (args.len == 1 and args[0].len == 2 and args[0][0] == '-')
             ctx.err.print("fatal: <object> required with '{s}'\n\n", .{args[0]}) catch {};
@@ -264,9 +301,8 @@ fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
     var repo = ctx.openRepo();
     defer repo.deinit();
 
-    if (opt.len == 2 and opt[0] == '-') switch (opt[1]) {
-        't', 's', 'e', 'p' => {},
-        else => ctx.usage(cat_usage),
+    if (opt.len == 2 and opt[0] == '-') {
+        if (!isCatMode(opt)) ctx.usage(cat_usage);
     } else if (object.Kind.parse(opt) == null) {
         ctx.die("invalid object type \"{s}\"", .{opt});
     }
@@ -279,13 +315,17 @@ fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
         else => ctx.die("Not a valid object name {s}", .{name}),
     };
 
-    // -t, -s and -e only inflate the header, as git does: corruption past it goes unseen.
+    // Existence does not require a parseable header.
+    if (std.mem.eql(u8, opt, "-e")) {
+        if (!repo.hasObject(&oid)) ctx.exit(1);
+        return;
+    }
+    // -t and -s only inflate the header: corruption past it goes unseen.
     if (opt[0] == '-' and opt[1] != 'p') {
         const hdr = repo.readHeader(&oid) catch |e| readFailed(ctx, &repo, &oid, name, opt, e);
         switch (opt[1]) {
             't' => ctx.out.print("{t}\n", .{hdr.kind}) catch {},
             's' => ctx.out.print("{d}\n", .{hdr.size}) catch {},
-            'e' => {},
             else => unreachable,
         }
         return;
@@ -307,10 +347,15 @@ fn cmdCatFile(ctx: *Ctx, args: []const [:0]const u8) void {
 fn readFailed(ctx: *Ctx, repo: *const Repo, oid: *const Oid, name: []const u8, opt: []const u8, e: Repo.ReadError) noreturn {
     var hex: [64]u8 = undefined;
     switch (e) {
+        error.UnknownType => ctx.die("invalid object type", .{}),
+        error.HeaderTooLong => {
+            ctx.err.print("error: header for {s} too long, exceeds {d} bytes\n", .{ oid.hex(&hex), object.max_header_len }) catch {};
+            if (std.mem.eql(u8, opt, "-p")) ctx.die("Not a valid object name {s}", .{name});
+            ctx.die("git cat-file: could not get object info", .{});
+        },
         error.MissingObject => {
             if (opt[0] != '-') ctx.die("git cat-file {s}: bad file", .{name});
             switch (opt[1]) {
-                'e' => ctx.exit(1),
                 'p' => ctx.die("Not a valid object name {s}", .{name}),
                 else => ctx.die("git cat-file: could not get object info", .{}),
             }

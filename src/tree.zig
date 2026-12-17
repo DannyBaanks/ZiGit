@@ -22,7 +22,7 @@ pub const Entry = struct {
     }
 };
 
-pub const ParseError = error{MalformedTree};
+pub const ParseError = error{ MalformedTree, ShortTree, BadMode, EmptyName, DuplicateEntries };
 
 pub const Iterator = struct {
     algo: object.Algo,
@@ -30,14 +30,15 @@ pub const Iterator = struct {
 
     pub fn next(it: *Iterator) ParseError!?Entry {
         if (it.rest.len == 0) return null;
-        const sp = std.mem.indexOfScalar(u8, it.rest, ' ') orelse return error.MalformedTree;
+        if (it.rest.len < it.algo.len() + 3) return error.ShortTree;
+        const sp = std.mem.indexOfScalar(u8, it.rest, ' ') orelse return error.ShortTree;
         const mode_text = it.rest[0..sp];
-        if (mode_text.len == 0) return error.MalformedTree;
-        const mode = std.fmt.parseInt(u32, mode_text, 8) catch return error.MalformedTree;
-        const nul = std.mem.indexOfScalarPos(u8, it.rest, sp + 1, 0) orelse return error.MalformedTree;
+        const mode = std.fmt.parseInt(u32, mode_text, 8) catch return error.BadMode;
+        const nul = std.mem.indexOfScalarPos(u8, it.rest, sp + 1, 0) orelse return error.ShortTree;
         const name = it.rest[sp + 1 .. nul];
         const end = nul + 1 + it.algo.len();
-        if (name.len == 0 or end > it.rest.len) return error.MalformedTree;
+        if (end > it.rest.len) return error.ShortTree;
+        if (name.len == 0) return error.EmptyName;
         const oid = Oid.fromBytes(it.algo, it.rest[nul + 1 .. end]);
         it.rest = it.rest[end..];
         return .{ .mode = mode, .name = name, .oid = oid };
@@ -81,7 +82,7 @@ pub fn validate(algo: object.Algo, data: []const u8) ParseError!void {
             return error.MalformedTree;
         if (std.mem.indexOfScalar(u8, e.name, '/') != null) return error.MalformedTree;
         if (prev) |p| {
-            if (std.mem.eql(u8, p.name, e.name)) return error.MalformedTree;
+            if (std.mem.eql(u8, p.name, e.name)) return error.DuplicateEntries;
             if (entryOrder(p.name, p.isTree(), e.name, e.isTree()) != .lt) return error.MalformedTree;
         }
         prev = e;
@@ -156,7 +157,8 @@ test "validate rejects unsorted, dupes, bad modes and names" {
             try out.writer.print("{o} {s}\x00", .{ e.mode, e.name });
             try out.writer.writeAll(e.oid.bytes());
         }
-        try testing.expectError(error.MalformedTree, validate(.sha1, out.written()));
+        const expected = if (std.mem.eql(u8, pair[0].name, pair[1].name)) error.DuplicateEntries else error.MalformedTree;
+        try testing.expectError(expected, validate(.sha1, out.written()));
     }
-    try testing.expectError(error.MalformedTree, validate(.sha1, "100644 a\x00short"));
+    try testing.expectError(error.ShortTree, validate(.sha1, "100644 a\x00short"));
 }

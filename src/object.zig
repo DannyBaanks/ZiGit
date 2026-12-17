@@ -81,7 +81,10 @@ pub fn header(buf: *[max_header_len]u8, kind: Kind, size: usize) []const u8 {
 
 pub fn hash(algo: Algo, kind: Kind, payload: []const u8) Oid {
     var hdr_buf: [max_header_len]u8 = undefined;
-    const hdr = header(&hdr_buf, kind, payload.len);
+    return hashWithHeader(algo, header(&hdr_buf, kind, payload.len), payload);
+}
+
+pub fn hashWithHeader(algo: Algo, hdr: []const u8, payload: []const u8) Oid {
     var oid: Oid = .{ .algo = algo };
     switch (algo) {
         .sha1 => {
@@ -102,14 +105,18 @@ pub fn hash(algo: Algo, kind: Kind, payload: []const u8) Oid {
 
 /// Caller owns the returned zlib stream.
 pub fn deflate(gpa: Allocator, kind: Kind, payload: []const u8) ![]u8 {
+    var hdr_buf: [max_header_len]u8 = undefined;
+    return deflateWithHeader(gpa, header(&hdr_buf, kind, payload.len), payload);
+}
+
+pub fn deflateWithHeader(gpa: Allocator, hdr: []const u8, payload: []const u8) ![]u8 {
     var out = try std.Io.Writer.Allocating.initCapacity(gpa, payload.len / 2 + 64);
     errdefer out.deinit();
     const window = try gpa.alloc(u8, flate.max_window_len);
     defer gpa.free(window);
 
     var c = try flate.Compress.init(&out.writer, window, .zlib, .default);
-    var hdr_buf: [max_header_len]u8 = undefined;
-    try c.writer.writeAll(header(&hdr_buf, kind, payload.len));
+    try c.writer.writeAll(hdr);
     try c.writer.writeAll(payload);
     try c.finish();
     return out.toOwnedSlice();
@@ -127,6 +134,8 @@ pub const Object = struct {
 pub const DecodeError = error{
     CorruptZlib,
     BadHeader,
+    UnknownType,
+    HeaderTooLong,
     SizeMismatch,
     /// Bytes after the end of the zlib stream (git: "garbage at end of loose object").
     TrailingGarbage,
@@ -138,7 +147,7 @@ pub const Header = struct {
     size: usize,
 };
 
-/// Inflates only as far as the header, like git's `cat-file -t/-s/-e`: corruption past the
+/// Inflates only as far as the header, like git's `cat-file -t/-s`: corruption past the
 /// header is not seen, and the content is not checked against the object's name.
 ///
 /// git (unpack_loose_header) asks zlib for at most 32 bytes of output and fails on any zlib
@@ -175,7 +184,8 @@ pub fn inflateHeader(gpa: Allocator, compressed: []const u8) DecodeError!Header 
     const got = out.buffered();
     // zlib verifies the checksum when it reaches the end of the stream within the bytes asked for.
     if (d.state == .end and got.len <= max_header_len and std.hash.Adler32.hash(got) != d.container_metadata.zlib.adler) return error.CorruptZlib;
-    const nul = std.mem.indexOfScalar(u8, got, 0) orelse return error.BadHeader;
+    const nul = std.mem.indexOfScalar(u8, got[0..@min(got.len, max_header_len)], 0) orelse
+        return if (got.len >= max_header_len) error.HeaderTooLong else error.BadHeader;
     return parseHeader(got[0..nul]);
 }
 
@@ -187,7 +197,7 @@ fn truncated(d: *const Decompress) bool {
 
 fn parseHeader(hdr: []const u8) DecodeError!Header {
     const sp = std.mem.indexOfScalar(u8, hdr, ' ') orelse return error.BadHeader;
-    const kind = Kind.parse(hdr[0..sp]) orelse return error.BadHeader;
+    const kind = Kind.parse(hdr[0..sp]) orelse return error.UnknownType;
     const size = parseSize(hdr[sp + 1 ..]) orelse return error.BadHeader;
     return .{ .kind = kind, .size = size };
 }
@@ -195,14 +205,13 @@ fn parseHeader(hdr: []const u8) DecodeError!Header {
 fn readHeader(d: *Decompress) DecodeError!Header {
     var hdr_buf: [max_header_len]u8 = undefined;
     var hdr_len: usize = 0;
-    while (true) {
+    while (hdr_len < hdr_buf.len) {
         const b = d.reader.takeByte() catch |err| return mapReadError(err, d);
-        if (b == 0) break;
-        if (hdr_len == hdr_buf.len) return error.BadHeader;
+        if (b == 0) return parseHeader(hdr_buf[0..hdr_len]);
         hdr_buf[hdr_len] = b;
         hdr_len += 1;
     }
-    return parseHeader(hdr_buf[0..hdr_len]);
+    return error.HeaderTooLong;
 }
 
 /// Inflates and checks the header against the payload length, and that nothing follows the
@@ -310,7 +319,7 @@ test "inflate rejects garbage, truncation and wrong size" {
     try testing.expectError(error.SizeMismatch, inflate(gpa, long));
     const bad = try deflateRaw(gpa, "blub 3\x00abc");
     defer gpa.free(bad);
-    try testing.expectError(error.BadHeader, inflate(gpa, bad));
+    try testing.expectError(error.UnknownType, inflate(gpa, bad));
     const lead0 = try deflateRaw(gpa, "blob 03\x00abc");
     defer gpa.free(lead0);
     try testing.expectError(error.BadHeader, inflate(gpa, lead0));
