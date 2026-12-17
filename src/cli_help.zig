@@ -41,7 +41,12 @@ pub fn short(c: *Ctx, cmd: Str) !void {
     ) else {
         var it = std.mem.tokenizeScalar(u8, commands, ' ');
         while (it.next()) |n| if (eq(cmd, n)) {
-            try c.out.print("usage: git {s} [<options>] [<args>]\n", .{cmd});
+            // Builtins that answer a lone `-h` with usage()/usage_with_options()
+            // (stderr) before parse_options; measured against git 2.43.
+            const to_err = " branch check-ref-format checkout-index commit commit-tree diff diff-files diff-index diff-tree gc index-pack ls-files merge rebase rev-list rev-parse status unpack-objects update-index ";
+            const w = if (std.mem.indexOf(u8, to_err, try std.mem.concat(c.gpa, u8, &.{ " ", cmd, " " })) != null) c.err else c.out;
+            try c.out.flush();
+            try w.print("usage: git {s} [<options>] [<args>]\n", .{cmd});
             c.exit(129);
         };
         return;
@@ -66,6 +71,10 @@ pub fn run(c: *Ctx, args: []const [:0]const u8, usage: Str) !void {
     if (args.len == 1 and (eq(args[0], "-g") or eq(args[0], "--guides"))) {
         try c.out.writeAll("The Git concept guides are:\n   everyday         Common commands\n   revisions        Naming objects\n   tutorial         Getting started\n\n" ++ trailer);
         return;
+    }
+    if (args.len == 1 and eq(args[0], "-h")) {
+        try c.out.writeAll("usage: git help [-a | -g] [<command>]\n");
+        c.exit(129);
     }
     c.usage("git help [-a | -g] [<command>]");
 }
