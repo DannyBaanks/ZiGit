@@ -471,13 +471,13 @@ transport_fixture() {
         printf 'previous\n' >FETCH_HEAD
     else
         cd "$ROOT/transport-src" || exit 2
-        args=(push -q --atomic "$1" main topic)
+        args=("$operation" -q --atomic "$1" main topic)
     fi
 }
 git init -qb main "$ROOT/transport-src" &&
 git -C "$ROOT/transport-src" commit -qm start --allow-empty &&
 git -C "$ROOT/transport-src" branch topic || exit 2
-for operation in fetch push; do
+for operation in fetch push send-pack; do
     transport_fixture "$ROOT/$operation-probe"
     trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
     # strace numbers when= per tracee, and client and server both write
@@ -501,7 +501,7 @@ for operation in fetch push; do
             if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err &&
                grep -q '(INJECTED)' "$REF_TRACE" &&
                [[ -z $(find "$target" -name '*.lock' -o -type f \( -path '*/objects/*' -o -path '*/refs/*' -o -path '*/logs/*' \)) ]] &&
-               [[ $operation == push || $(cat "$target/FETCH_HEAD") == previous ]] &&
+               [[ $operation != fetch || $(cat "$target/FETCH_HEAD") == previous ]] &&
                "$ZIGIT" "${args[@]}" &&
                [[ $(git -C "$target" show-ref | wc -l) == 2 ]] &&
                git -C "$target" fsck --strict >out 2>err; then

@@ -180,8 +180,8 @@ pub const Connection = struct {
         }
         var env = try c.env.clone(a);
         for ([_]Str{ "GIT_DIR", "GIT_WORK_TREE", "GIT_PROTOCOL" }) |key| _ = env.swapRemove(key);
-        if (eq(ep.scheme, "file") and cfg.get("protocol", "version") != null) {
-            const protocol = version(c, cfg, push);
+        if (eq(ep.scheme, "file") and (cfg.get("protocol", "version") != null or eq(cmd, "fetch-pack"))) {
+            const protocol = if (eq(c.env.get("GIT_TEST_PROTOCOL_VERSION") orelse "2", "") and cfg.get("protocol", "version") == null) "version=2" else version(c, cfg, push);
             if (protocol.len > 0) try env.put("GIT_PROTOCOL", protocol);
         }
         const argv: []const Str = if (eq(ep.scheme, "ssh")) try ssh(c, cfg, ep, program orelse fmt(c, "git-{s}", .{service}), &env, version(c, cfg, push), family) else if (program) |exe| &.{ exe, ep.path } else &.{ try std.process.executablePathAlloc(c.io, a), service, ep.path };

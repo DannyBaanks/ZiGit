@@ -79,3 +79,55 @@ if python3 "$HERE/net_loopback.py" unix; then
         "$2" credential-cache exit && test ! -e .cache/git/credential/socket'
     done
 fi
+
+wire_setup="$net_setup"'
+git -C source commit -qm second --allow-empty &&
+git init -qb main --bare sink'
+for v in 0 2; do
+    t wire.fetch-stdin-$v exact "$wire_setup"'
+    printf "refs/heads/main\nrefs/heads/topic\nrefs/heads/main\n" |
+    $G -C sink -c protocol.version='"$v"' fetch-pack --stdin --thin --no-progress ../source HEAD &&
+    test ! -e sink/FETCH_HEAD && test -z "$(git -C sink show-ref)" &&
+    git -C sink fsck --strict --no-dangling 2>/dev/null && rm -rf sink'
+    t wire.fetch-all-$v exact "$wire_setup"'
+    $G -C sink -c protocol.version='"$v"' fetch-pack --all --no-progress "file://$PWD/source" &&
+    git -C sink cat-file -t "$(git -C source rev-parse v1)" && rm -rf sink'
+    t wire.send-stdin-$v exact "$wire_setup"'
+    echo topic | $G -C source -c protocol.version='"$v"' send-pack --stdin --atomic --thin ../sink main &&
+    git -C sink show-ref && git -C sink fsck --strict && rm -rf sink'
+    t wire.fetch-ssh-$v exact "$net_ssh"'
+    git init -qb main sink &&
+    GIT_SSH_VARIANT=ssh $G -C sink -c protocol.version='"$v"' fetch-pack --upload-pack=custom --no-progress fake:source refs/heads/main &&
+    cat log && rm -rf sink'
+done
+t wire.fetch-missing exact "$wire_setup"'
+$G -C sink fetch-pack --no-progress ../source refs/heads/missing'
+t wire.fetch-oid exact "$wire_setup"'
+$G -C sink fetch-pack --no-progress ../source "$(git -C source rev-parse HEAD)" && rm -rf sink'
+t wire.send-dry exact "$wire_setup"'
+$G -C source send-pack --dry-run --all ../sink && test -z "$(git -C sink show-ref)"'
+t wire.send-force exact "$wire_setup"'
+$G -C source send-pack --all ../sink &&
+$G -C source send-pack --force ../sink topic:main &&
+$G -C source send-pack ../sink :topic &&
+git -C sink show-ref && rm -rf sink'
+t wire.send-reject exact "$wire_setup"'
+git -C source push -q ../sink main &&
+$G -C source send-pack ../sink topic:main'
+t wire.send-service exact "$wire_setup"'
+printf "#!/bin/sh\nexec git-receive-pack \"\$@\"\n" >receive && chmod +x receive &&
+$G -C source send-pack --receive-pack=../receive ../sink main &&
+git -C sink show-ref && rm -rf sink'
+t wire.diag exact '
+git init -q &&
+$G fetch-pack --diag-url "git://user@[::1]:22/~foo" &&
+$G fetch-pack --diag-url "ssh://user@[::1]:22/foo" &&
+$G fetch-pack --diag-url "./host:repo"'
+t wire.fetch-keep exact "$wire_setup"'
+$G -C sink fetch-pack -k --no-progress ../source HEAD >result &&
+read kind hash <result && test "$kind" = keep &&
+test -f "sink/objects/pack/pack-$hash.keep" &&
+git verify-pack "sink/objects/pack/pack-$hash.idx" &&
+tail -n +2 result && rm -rf sink'
+t wire.fetch-filter exact "$wire_setup"'
+$G -C sink fetch-pack --no-progress --filter=blob:limit=0 ../source HEAD && rm -rf sink'

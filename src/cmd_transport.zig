@@ -292,7 +292,9 @@ pub fn serveRepo(c: *Ctx, repo: *Repo, reader: *std.Io.Reader, push: bool, proto
 const object = @import("object.zig");
 const fs_path = std.fs.path;
 const Config = @import("config.zig").Config;
-const Options = struct {
+pub const Options = struct {
+    plumbing: bool = false,
+    dry_run: bool = false,
     verbose: bool = false,
     family: ?Str = null,
     program: ?Str = null,
@@ -391,8 +393,8 @@ const Options = struct {
         return opt;
     }
 };
-const RemoteRef = struct { name: Str, id: Oid, peeled: ?Oid = null };
-const Remote = struct {
+pub const RemoteRef = struct { name: Str, id: Oid, peeled: ?Oid = null };
+pub const Remote = struct {
     c: *Ctx,
     bundle: ?@import("export_bundle.zig").Bundle = null,
     conn: net.Connection,
@@ -403,7 +405,7 @@ const Remote = struct {
     head: ?Str = null,
     algo: object.Algo = .sha1,
     list: std.ArrayList(RemoteRef) = .empty,
-    fn start(c: *Ctx, cfg: *const Config, endpoint: net.Endpoint, opt: Options, cmd: Str) !Remote {
+    pub fn start(c: *Ctx, cfg: *const Config, endpoint: net.Endpoint, opt: Options, cmd: Str) !Remote {
         const a = c.gpa;
         const push = eq(cmd, "push");
         var ep = endpoint;
@@ -511,7 +513,7 @@ const Remote = struct {
         } else |_| {};
         return null;
     }
-    fn download(self: *Remote, r: *const Repo, wants: []const Oid) !?stream.Source {
+    pub fn download(self: *Remote, r: *const Repo, wants: []const Oid) !?stream.Source {
         const c = self.c;
         if (self.bundle) |b| return try b.download(c, r);
         const w = self.w;
@@ -901,7 +903,7 @@ fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {
         "hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n");
     return error.Rejected;
 }
-fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, tracking: ?Str, remote_name: Str) !void {
+pub fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, tracking: ?Str, remote_name: Str) !void {
     const a = c.gpa;
     const zero: Oid = .{ .algo = r.algo };
     const w = remote.w;
@@ -922,6 +924,14 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
     if (opt.tags or opt.all) {
         for (try store.list()) |ref| {
             if ((opt.tags and starts(ref.name, "refs/tags/")) or (opt.all and starts(ref.name, "refs/heads/"))) try specs.append(a, ref.name);
+        }
+    } else if (args.len == 0 and opt.plumbing) {
+        for (try store.list()) |ref| {
+            if (starts(ref.name, "refs/heads/") and remote.find(ref.name) != null) try specs.append(a, ref.name);
+        }
+        if (specs.items.len == 0) {
+            try c.err.writeAll("No refs in common and none specified; doing nothing.\nPerhaps you should specify a branch.\nfatal: the remote end hung up unexpectedly\n");
+            return error.Reported;
         }
     } else if (args.len == 0) {
         if (!starts(head.name, "refs/heads/")) return error.DetachedHead;
@@ -977,6 +987,10 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
                 if (!spec.force and !opt.force) {
                     try flush(w);
                     try remote.finish();
+                    if (opt.plumbing) {
+                        try c.err.print("To {s}\n ! [rejected]        {s} -> {s} ({s})\n", .{ url, short(change.src), short(change.dst), why });
+                        return error.Rejected;
+                    }
                     return reject(c, url, change, why);
                 }
                 change.forced = true;
@@ -991,7 +1005,7 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
     }
     for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
     const push_cfg = try @import("cmd_config.zig").read(c, r);
-    if (opt.push_recurse orelse push_cfg.get("push", "recursesubmodules")) |mode| {
+    if (if (opt.plumbing) null else opt.push_recurse orelse push_cfg.get("push", "recursesubmodules")) |mode| {
         const name = if (tracking != null and opt.positional.items.len > 0) opt.positional.items[0] else null;
         @import("sub_push.zig").check(c, r, mode, name, args, wants.items, haves.items) catch |err| switch (err) {
             error.Reported => {
@@ -1004,36 +1018,42 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
             else => return err,
         };
     }
-    const ofs = has(remote.caps, "ofs-delta");
-    const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
-    for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));
-    try flush(w);
-    if (changes.items.len == 0) {
+    if (opt.dry_run) {
+        try flush(w);
         try remote.finish();
-        if (!opt.quiet) try c.err.writeAll("Everything up-to-date\n");
-        return;
+    } else {
+        const ofs = has(remote.caps, "ofs-delta");
+        const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
+        for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));
+        try flush(w);
+        if (changes.items.len == 0) {
+            try remote.finish();
+            if (!opt.quiet) try c.err.writeAll("Everything up-to-date\n");
+            return;
+        }
+        if (wants.items.len > 0) try t.encode(r, wants.items, haves.items, ofs, w);
+        try remote.closeInput();
+        const result = try remote.in.next() orelse return error.NoStatus;
+        if (!eq(result, "unpack ok")) return error.UnpackFailed;
+        var rejected = false;
+        for (changes.items) |change| {
+            const status = try remote.in.next() orelse return error.NoStatus;
+            if (eq(status, fmt(c, "ok {s}", .{change.dst}))) continue;
+            const prefix = fmt(c, "ng {s} ", .{change.dst});
+            if (!starts(status, prefix)) return error.BadStatus;
+            if (!rejected) try c.err.print("To {s}\n", .{url});
+            rejected = true;
+            try c.err.print(" ! [remote rejected] {s} -> {s} ({s})\n", .{ short(change.src), short(change.dst), status[prefix.len..] });
+        }
+        if (try remote.in.next() != null) return error.ExtraStatus;
+        try remote.finish();
+        if (rejected) {
+            if (!opt.plumbing) try c.err.print("error: failed to push some refs to '{s}'\n", .{url});
+            return error.Rejected;
+        }
+        if (local.items.len > 0) try t.install(c, r, null, local.items, &.{}, false, "update by push", null);
     }
-    if (wants.items.len > 0) try t.encode(r, wants.items, haves.items, ofs, w);
-    try remote.closeInput();
-    const result = try remote.in.next() orelse return error.NoStatus;
-    if (!eq(result, "unpack ok")) return error.UnpackFailed;
-    var rejected = false;
-    for (changes.items) |change| {
-        const status = try remote.in.next() orelse return error.NoStatus;
-        if (eq(status, fmt(c, "ok {s}", .{change.dst}))) continue;
-        const prefix = fmt(c, "ng {s} ", .{change.dst});
-        if (!starts(status, prefix)) return error.BadStatus;
-        if (!rejected) try c.err.print("To {s}\n", .{url});
-        rejected = true;
-        try c.err.print(" ! [remote rejected] {s} -> {s} ({s})\n", .{ short(change.src), short(change.dst), status[prefix.len..] });
-    }
-    if (try remote.in.next() != null) return error.ExtraStatus;
-    try remote.finish();
-    if (rejected) {
-        try c.err.print("error: failed to push some refs to '{s}'\n", .{url});
-        return error.Rejected;
-    }
-    if (local.items.len > 0) try t.install(c, r, null, local.items, &.{}, false, "update by push", null);
+    if (changes.items.len == 0) return c.err.writeAll("Everything up-to-date\n");
     if (!opt.quiet) {
         try c.err.print("To {s}\n", .{url});
         for (changes.items) |change| {
