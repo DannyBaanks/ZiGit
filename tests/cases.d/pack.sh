@@ -29,3 +29,53 @@ t pack.prefix.ambiguous exact '
     "$G" rev-parse --short=4 "$b" &&
     "$G" rev-parse -q --verify 8324
 '
+
+for algo in sha1 sha256; do
+    fixture='git init -q --object-format='"$algo"' &&
+        for i in 1 2 3 4; do printf "%01000d%s" 0 "$i" | git hash-object -w --stdin || exit; done >ids &&
+        git pack-objects --stdout <ids >p.pack && '
+    for fmt in 1 2 2,12; do
+        t pack.index.$algo.$fmt exact "$fixture"'
+            git index-pack --index-version='"$fmt"' -o ref.idx p.pack &&
+            "$G" index-pack --index-version='"$fmt"' -o p.idx p.pack &&
+            cmp ref.idx p.idx && cmp ref.rev p.rev &&
+            "$G" show-index <p.idx && "$G" verify-pack -v p.idx &&
+            "$G" verify-pack -s p.pack && "$G" index-pack --verify p.pack
+        '
+    done
+    t pack.stdin.$algo exact "$fixture"'
+        "$G" index-pack --stdin <p.pack &&
+        git index-pack -o ref.idx p.pack &&
+        cmp ref.idx .git/objects/pack/*.idx && cmp ref.rev .git/objects/pack/*.rev &&
+        "$G" count-objects -v && git prune-packed && "$G" count-objects -v
+    '
+    t pack.unpack.$algo exact "$fixture"'
+        git init -q --object-format='"$algo"' fresh && cd fresh &&
+        "$G" unpack-objects -n <../p.pack && git count-objects &&
+        "$G" unpack-objects -q <../p.pack &&
+        while read id; do git cat-file -p "$id" || exit; done <../ids
+    '
+    t pack.write.$algo exact "$fixture"'
+        "$G" pack-objects --stdout --window=0 <ids >plain.pack &&
+        git index-pack plain.pack >/dev/null && git verify-pack plain.idx &&
+        "$G" pack-objects --stdout --depth=2 <ids >delta.pack &&
+        git index-pack delta.pack >/dev/null && git verify-pack -v delta.idx | grep -q "chain length" &&
+        sum=$("$G" pack-objects --delta-base-offset named <ids) &&
+        git verify-pack -v named-$sum.idx | grep -q "chain length" &&
+        git index-pack -o check.idx named-$sum.pack >/dev/null &&
+        cmp check.idx named-$sum.idx && cmp check.rev named-$sum.rev &&
+        git init -q --object-format='"$algo"' fresh && cd fresh &&
+        git unpack-objects <../named-$sum.pack && git fsck --strict &&
+        while read id; do git cat-file -p "$id" || exit; done <../ids
+    '
+done
+t pack.no-rev exact '
+    git init -q && git config pack.writeReverseIndex false &&
+    git pack-objects --stdout </dev/null >e.pack &&
+    "$G" index-pack e.pack && test ! -e e.rev && "$G" verify-pack -v e.idx
+'
+t pack.corrupt exit '
+    git init -q && git pack-objects --stdout </dev/null >p.pack &&
+    git index-pack p.pack && printf x >>p.pack &&
+    "$G" verify-pack -v p.idx
+'
