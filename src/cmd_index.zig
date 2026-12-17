@@ -46,6 +46,7 @@ pub const State = struct {
     root: Bytes,
     prefix: Bytes,
     idx: index.Index = .{},
+    attrs: ?*@import("attr.zig").Store = null,
     dirty: bool = false,
     code: u8 = 0,
 
@@ -159,7 +160,8 @@ pub const State = struct {
         const current = st orelse return true;
         if (e.stat.mode == 0o160000 and current.mode == 0o040000) return false;
         if (current.mode != e.stat.mode or e.flags & index.intent != 0) return true;
-        const data = try s.content(e.path, current.mode);
+        const raw = try s.content(e.path, current.mode);
+        const data = try @import("convert.zig").clean(s, e.path, current.mode, raw, .inspect);
         defer s.ctx.gpa.free(data);
         return !object.hash(s.repo.algo, .blob, data).eql(e.oid);
     }
@@ -189,6 +191,7 @@ fn execute(ctx: *main.Ctx, repo: *Repo, cmd: Bytes, args: Args) !u8 {
     const a = ctx.gpa;
     const cwd = try std.process.currentPathAlloc(ctx.io, a);
     var s = try initState(ctx, repo, cwd);
+    if (eq(cmd, "update-index")) s.cfg = try @import("cmd_config.zig").effective(ctx, @import("attr.zig").commonPath(repo));
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ repo.path, "index" });
     const lock_path = try std.mem.concat(a, u8, &.{ path, ".lock" });
     var lock: ?index.Lock = null;
@@ -417,7 +420,8 @@ pub fn processPath(s: *State, o: Options, path: Bytes) !void {
                 return s.fatal("Unable to process path {s}", .{path});
             }
         } else if (old == null or old.?.flags & index.assume == 0) {
-            const data = try s.content(path, st.?.mode);
+            const raw = try s.content(path, st.?.mode);
+            const data = try @import("convert.zig").clean(s, path, st.?.mode, raw, if (o.info) .inspect else .write);
             const oid = if (o.info) object.hash(s.repo.algo, .blob, data) else try s.repo.writeObject(.blob, data);
             if (!try install(s, o, .{ .path = path, .oid = oid, .stat = st.? })) return s.fatal("Unable to process path {s}", .{path});
         }

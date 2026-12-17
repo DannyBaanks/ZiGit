@@ -32,9 +32,9 @@ pub fn run(ctx: *main.Ctx, cmd: Str, args: Args) void {
 }
 
 pub fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
-    s.cfg = try refs.readConfig(s.repo);
+    s.cfg = try @import("cmd_config.zig").effective(s.ctx, @import("attr.zig").commonPath(s.repo));
     if (eq(cmd, "branch")) return branch.run(s, args);
-    if (refs.boolean(s.cfg.get("core", "bare"), false) and !eq(cmd, "read-tree") and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});
+    if (s.repo.common == null and refs.boolean(s.cfg.get("core", "bare"), false) and !eq(cmd, "read-tree") and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});
     const ctx = s.ctx;
     const a = ctx.gpa;
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ s.repo.path, "index" });
@@ -170,6 +170,7 @@ pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !vo
     }
     const blob = try s.repo.readObject(&e.oid);
     if (blob.kind != .blob) return error.NotBlob;
+    const data = try @import("convert.zig").smudge(s, e, blob.data);
     for (dest, 0..) |ch, i| {
         if (ch != '/' or i == 0) continue;
         const parent = dest[0..i];
@@ -197,7 +198,7 @@ pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !vo
     } else {
         var tmp = try dir.createFileAtomic(io, dest, .{ .replace = force, .permissions = if (e.stat.mode == 0o100755) .executable_file else .default_file });
         defer tmp.deinit(io);
-        try tmp.file.writeStreamingAll(io, blob.data);
+        try tmp.file.writeStreamingAll(io, data);
         if (force) try tmp.replace(io) else try tmp.link(io);
     }
 }
@@ -252,6 +253,7 @@ fn removeFile(s: *State, path: Str) !void {
 const Plan = struct {
     result: Index,
     clear: bool = false,
+    transition: bool = false,
     remove: Paths = .empty,
     write: Paths = .empty,
 
@@ -267,6 +269,12 @@ const Plan = struct {
     }
     fn apply(p: *Plan, s: *State, stage: bool) !void {
         for (p.remove.items) |path| try removeFile(s, path);
+        // A full transition uses the destination index, with a worktree
+        // fallback only after obsolete attributes have been removed.
+        if (p.transition and p.write.items.len != 0) {
+            s.idx = p.result;
+            s.attrs = try @import("attr.zig").Store.init(s, .checkout, null);
+        }
         for (p.write.items) |path| {
             const e = p.result.find(path).?;
             const dest = try s.workPath(path);
@@ -384,7 +392,7 @@ fn conflicts(s: *State, paths: Paths, untracked: bool, remove: bool) !void {
 // tree entries carry staged changes, including staged deletions.
 fn merge(s: *State, base: ?Index, target: Index, opt: Merge) !void {
     const a = s.ctx.gpa;
-    var plan = Plan{ .clear = opt.reset, .result = .{ .version = s.idx.version } };
+    var plan = Plan{ .transition = true, .clear = opt.reset, .result = .{ .version = s.idx.version } };
     var dirty: Paths = .empty;
     var blockers = Obstructions{};
     const old = base orelse Index{};

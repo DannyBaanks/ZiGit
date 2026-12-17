@@ -46,6 +46,11 @@ pub const Change = struct {
     move: enum { none, rename, copy } = .none,
     score: usize = 0,
     suppressed: bool = false,
+    binary: ?bool = null,
+
+    pub fn isBinary(c: Change, x: Bytes, y: Bytes) bool {
+        return c.binary orelse (diff.binary(x) or diff.binary(y));
+    }
 
     pub fn status(c: Change) u8 {
         if (c.move != .none) return if (c.move == .rename) 'R' else 'C';
@@ -173,7 +178,7 @@ pub const Output = struct {
         if (x.len == 0 and y.len == 0) return;
         const from = if (c.old.mode == 0) "/dev/null" else left;
         const to = if (c.new.mode == 0) "/dev/null" else right;
-        if (!o.text and (diff.binary(x) or diff.binary(y))) {
+        if (!o.text and c.isBinary(x, y)) {
             try w.print("Binary files {s} and {s} differ\n", .{ from, to });
             return;
         }

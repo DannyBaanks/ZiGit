@@ -34,23 +34,6 @@ t1006.210  --allow-unknown-type is unsupported
 t1006.212  --allow-unknown-type is unsupported
 t1006.213  --allow-unknown-type is unsupported
 
-t1007.3  --stdin-paths is unsupported
-t1007.4  --stdin-paths is unsupported
-t1007.5  --stdin-paths is unsupported
-t1007.6  --path filter selection is unsupported
-t1007.14  .gitattributes CRLF conversion is unsupported
-t1007.15  --path filter selection is unsupported
-t1007.16  .gitattributes CRLF conversion is unsupported
-t1007.17  --path filter selection is unsupported
-t1007.18  --no-filters is unsupported
-t1007.19  --stdin-paths is unsupported
-t1007.24  --stdin-paths is unsupported
-t1007.25  --stdin-paths is unsupported
-t1007.26  --stdin-paths -w in t1007.25 must write the blob first
-t1007.27  --stdin-paths -w in t1007.25 must write the blob first
-t1007.28  --stdin-paths is unsupported
-t1007.29  --stdin-paths -w in t1007.28 must write the blob first
-t1007.30  --stdin-paths -w in t1007.28 must write the blob first
 t1300.63  --edit and editor invocation are unsupported
 t1300.99  --expiry-date is unsupported
 t1300.100  --type=color is unsupported
@@ -2025,3 +2008,35 @@ t6300.416  Git test prerequisite GPG unavailable in the isolated runner
 t6300.417  Git test prerequisite GPG unavailable in the isolated runner
 t6300.418  Git test prerequisite GPG unavailable in the isolated runner
 t6300.412  SSH signature verification is not implemented
+t0003.8  Requires a case-insensitive filesystem
+t0003.42  EXPENSIVE 101 MiB worktree fixture
+t0003.45  EXPENSIVE 101 MiB index fixture
+t0021.2  Requires diff --raw between two index blob revisions (:test :test.i)
+t0021.10  GIT_ALLOC_LIMIT and GIT_MMAP_LIMIT are not enforced by the in-memory filter path
+t0021.12  EXPENSIVE 2 GiB filter input requires streaming
+t0021.17  Long-running filter.process protocol unsupported
+t0021.18  Long-running filter.process protocol unsupported
+t0021.19  Long-running filter.process protocol unsupported
+t0021.20  Long-running filter.process protocol unsupported
+t0021.21  Long-running filter.process protocol unsupported
+t0021.22  Long-running filter.process protocol unsupported
+t0021.23  Long-running filter.process protocol unsupported
+t0021.24  Long-running filter.process protocol unsupported
+t0021.25  Long-running filter.process protocol unsupported
+t0021.26  Long-running filter.process protocol unsupported
+t0021.27  Delayed checkout requires the filter.process protocol
+t0021.28  Delayed checkout requires the filter.process protocol
+t0021.29  Delayed checkout requires the filter.process protocol
+t0021.30  Delayed checkout requires the filter.process protocol
+t0021.31  Delayed checkout requires the filter.process protocol
+t0021.32  Delayed checkout requires the filter.process protocol
+t0021.33  Progress for delayed process filters unsupported
+t0021.34  Progress for delayed process filters unsupported
+t0021.35  Progress for delayed process filters unsupported
+t0021.36  Progress for delayed process filters unsupported
+t0021.37  Progress for delayed process filters unsupported
+t0021.38  Progress for delayed process filters unsupported
+t0021.39  Progress for delayed process filters unsupported
+t0021.40  Progress for delayed process filters unsupported
+t0021.41  Progress for delayed process filters unsupported
+t0021.42  Progress for delayed process filters unsupported

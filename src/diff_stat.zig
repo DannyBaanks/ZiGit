@@ -73,7 +73,7 @@ const Row = struct {
         const name = if (pair) try pairName(o, c.old.path, c.new.path) else try o.label("", c.path());
         const old = try c.old.load(o.repo);
         const new = try c.new.load(o.repo);
-        var row = Row{ .name = name, .added = 0, .removed = 0, .binary = !o.text and (diff.binary(old) or diff.binary(new)) };
+        var row = Row{ .name = name, .added = 0, .removed = 0, .binary = !o.text and c.isBinary(old, new) };
         if (!c.old.oid.eql(c.new.oid)) {
             if (row.binary) {
                 row.added = new.len;
