@@ -775,11 +775,14 @@ pub fn unpack(s: *State, data: Bytes, prefix: Bytes, depth: usize) anyerror!void
 }
 
 fn readTree(s: *State, args: Args) !void {
+    var dry = false;
     var empty = false;
     var prefix: Bytes = "";
     var name: ?Bytes = null;
     for (args) |arg| {
-        if (eq(arg, "--empty")) {
+        if (eq(arg, "-n") or eq(arg, "--dry-run")) {
+            dry = true;
+        } else if (eq(arg, "--empty")) {
             empty = true;
         } else if (starts(arg, "--prefix=")) {
             prefix = arg["--prefix=".len..];
@@ -798,5 +801,5 @@ fn readTree(s: *State, args: Args) !void {
         try unpack(s, data, prefix, 0);
     }
     s.idx.cache = (try buildTree(s, s.idx.entries.items, "", "", .prime, 0)).cache;
-    s.dirty = true;
+    s.dirty = !dry;
 }

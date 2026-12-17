@@ -153,7 +153,7 @@ fn exportEntry(s: *State, e: *Entry, prefix: Str, force: bool, quiet: bool, upda
     }
 }
 
-fn refresh(s: *State, e: *Entry) !void {
+pub fn refresh(s: *State, e: *Entry) !void {
     const mode = e.stat.mode;
     e.stat = (try s.stat(e.path, e)) orelse return error.MissingFile;
     e.stat.mode = mode;
@@ -161,7 +161,7 @@ fn refresh(s: *State, e: *Entry) !void {
 
 // Check each leading component before creating children. Never follow a
 // worktree symlink to place a file outside the selected directory.
-fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !void {
+pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !void {
     const io = s.ctx.io;
     const dir = Dir.cwd();
     if (e.stat.mode == 0o160000) {
@@ -210,21 +210,21 @@ pub fn mergeArgs(args: Args) bool {
     for (args) |arg| if (eq(arg, "--reset") or (starts(arg, "-") and !starts(arg, "--") and std.mem.indexOfAny(u8, arg, "mui") != null)) return true;
     return false;
 }
-fn tree(s: *State, name: Str) !Index {
+pub fn tree(s: *State, name: Str) !Index {
     var tmp = s.*;
     tmp.idx = .{};
     const id = refs.resolve(s.repo, name, null) catch return s.fatal("Not a valid object name {s}", .{name});
     try ci.unpack(&tmp, try ci.treeObject(s.repo, id), "", 0);
     return tmp.idx;
 }
-fn same(x: ?*Entry, y: ?*Entry) bool {
+pub fn same(x: ?*Entry, y: ?*Entry) bool {
     if (x == null or y == null) return x == y;
     return x.?.oid.eql(y.?.oid) and x.?.stat.mode == y.?.stat.mode and x.?.stage == y.?.stage;
 }
 fn less(_: void, x: Str, y: Str) bool {
     return std.mem.lessThan(u8, x, y);
 }
-fn unionPaths(s: *State, sets: []const Index) ![]Str {
+pub fn unionPaths(s: *State, sets: []const Index) ![]Str {
     var map: std.StringHashMapUnmanaged(void) = .empty;
     var paths: Paths = .empty;
     for (sets) |set| for (set.entries.items) |e| {

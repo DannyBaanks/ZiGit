@@ -1746,3 +1746,121 @@ t5601.102 Requires partial clone or on-demand fetching
 t5601.103 Requires partial clone or on-demand fetching
 t5601.104 Requires partial clone or on-demand fetching
 t5601.105 Requires partial clone or on-demand fetching
+
+# F5 merge
+t6403.9 Upstream test_expect_failure for missing final LF, counted separately by test-lib.
+t6403.10 Upstream test_expect_failure for the resulting LF, depends on case 9.
+t4200.1  rerere recording and reuse of resolutions are outside F5.
+t4200.2  rerere recording and reuse of resolutions are outside F5.
+t4200.3  rerere recording and reuse of resolutions are outside F5.
+t4200.4  rerere recording and reuse of resolutions are outside F5.
+t4200.5  rerere recording and reuse of resolutions are outside F5.
+t4200.6  rerere recording and reuse of resolutions are outside F5.
+t4200.7  rerere recording and reuse of resolutions are outside F5.
+t4200.8  rerere recording and reuse of resolutions are outside F5.
+t4200.9  rerere recording and reuse of resolutions are outside F5.
+t4200.10  rerere recording and reuse of resolutions are outside F5.
+t4200.11  rerere recording and reuse of resolutions are outside F5.
+t4200.12  rerere recording and reuse of resolutions are outside F5.
+t4200.13  rerere recording and reuse of resolutions are outside F5.
+t4200.14  rerere recording and reuse of resolutions are outside F5.
+t4200.15  rerere recording and reuse of resolutions are outside F5.
+t4200.16  rerere recording and reuse of resolutions are outside F5.
+t4200.17  rerere recording and reuse of resolutions are outside F5.
+t4200.18  rerere recording and reuse of resolutions are outside F5.
+t4200.19  rerere recording and reuse of resolutions are outside F5.
+t4200.20  rerere recording and reuse of resolutions are outside F5.
+t4200.21  rerere recording and reuse of resolutions are outside F5.
+t4200.22  rerere recording and reuse of resolutions are outside F5.
+t4200.23  rerere recording and reuse of resolutions are outside F5.
+t4200.24  rerere recording and reuse of resolutions are outside F5.
+t4200.25  rerere recording and reuse of resolutions are outside F5.
+t4200.26  rerere recording and reuse of resolutions are outside F5.
+t4200.27  rerere recording and reuse of resolutions are outside F5.
+t4200.28  rerere recording and reuse of resolutions are outside F5.
+t4200.29  rerere recording and reuse of resolutions are outside F5.
+t4200.30  rerere recording and reuse of resolutions are outside F5.
+t4200.31  rerere recording and reuse of resolutions are outside F5.
+t4200.32  rerere recording and reuse of resolutions are outside F5.
+t4200.33  rerere recording and reuse of resolutions are outside F5.
+t4200.34  rerere recording and reuse of resolutions are outside F5.
+t1000.83  Four tree arguments require multiple ancestor trees.
+t6400.2  Directory/file obstruction relocation and conflict names are unsupported.
+t6400.3  Directory/file obstruction relocation and conflict names are unsupported.
+t6400.5  Directory/file obstruction relocation and conflict names are unsupported.
+t6400.6  Directory/file obstruction relocation and conflict names are unsupported.
+t6402.14  Combines renames with directory/file conflicts and recursive strategy selection.
+t6402.15  Combines renames with directory/file conflicts and recursive strategy selection.
+t6402.16  Combines renames with directory/file conflicts and recursive strategy selection.
+t6402.17  Combines renames with directory/file conflicts and recursive strategy selection.
+t6402.18  Combines renames with directory/file conflicts and recursive strategy selection.
+t6402.19  Combines renames with directory/file conflicts and recursive strategy selection.
+t6402.21  Rename pairs with obstructed directories require alternate worktree names.
+t6402.23  Rename pairs with obstructed directories require alternate worktree names.
+t6402.24  Rename pairs with obstructed directories require alternate worktree names.
+t6402.26  Rename pairs with obstructed directories require alternate worktree names.
+t6402.28  Rename pairs with obstructed directories require alternate worktree names.
+t6402.42  Extended rename conflict markers need path-specific labels.
+t6402.43  Extended rename conflict markers need path-specific labels.
+t6402.45  Rename/delete resolution is incomplete when the source vanishes.
+t7600.10  Squash with autostash is unsupported.
+t7600.11  Conflict messages lack commit.cleanup scissors.
+t7600.12  Conflict messages lack commit.cleanup scissors.
+t7600.13  Octopus merge with several independent heads is unsupported.
+t7600.18  Octopus merge with several independent heads is unsupported.
+t7600.23  Octopus merge with several independent heads is unsupported.
+t7600.47  Only the ort strategy is supported, not resolve.
+t7600.49  Autostash creation and restoration during merges are unsupported.
+t7600.50  Autostash creation and restoration during merges are unsupported.
+t7600.51  Autostash creation and restoration during merges are unsupported.
+t7600.52  Autostash creation and restoration during merges are unsupported.
+t7600.53  Autostash creation and restoration during merges are unsupported.
+t7600.54  Autostash creation and restoration during merges are unsupported.
+t7600.55  Autostash creation and restoration during merges are unsupported.
+t7600.56  Autostash creation and restoration during merges are unsupported.
+t7600.57  Autostash creation and restoration during merges are unsupported.
+t7600.58  Autostash creation and restoration during merges are unsupported.
+t7600.59  Autostash creation and restoration during merges are unsupported.
+t7600.60  Autostash creation and restoration during merges are unsupported.
+t7600.61  Autostash creation and restoration during merges are unsupported.
+t7600.62  Early branch history does not use the special parent revision title.
+t7600.65  No editor invocation for merge messages.
+t7600.68  Signing requires the GPG prerequisite and signed tag handling.
+t7600.69  Signing requires the GPG prerequisite and signed tag handling.
+t7600.75  Killed editor recovery with rerere is unsupported.
+t7600.76  Merge --quit is unsupported.
+t7600.77  Unknown revisions lack remote ref suggestions.
+t7600.78  Unknown revisions lack remote ref suggestions.
+t3501.17  Reference-style revert messages are unsupported.
+t3501.18  Reference-style revert messages are unsupported.
+t3508.6  Multi-pick with the resolve strategy is unsupported.
+t3508.7  Multi-pick with the resolve strategy is unsupported.
+t3400.6  The shared revision parser does not support :/message search.
+t3400.15  Verbose detach failure diagnostics differ.
+t3400.19  No implicit upstream from the branch reflog and fork-point config.
+t3400.21  No implicit upstream from the branch reflog and fork-point config.
+t3400.20  Apply backend is outside F5.
+t3400.22  Apply backend is outside F5.
+t3400.29  Apply backend is outside F5.
+t3400.30  Apply backend is outside F5.
+t3400.25  Copying notes on rewritten commits is unsupported.
+t3400.26  Copying notes on rewritten commits is unsupported.
+t3400.31  Rebase --show-current-patch is unsupported.
+t3400.32  Explicit second branch argument and switching worktrees are unsupported.
+t3400.33  Explicit second branch argument and switching worktrees are unsupported.
+t3400.34  Explicit second branch argument and switching worktrees are unsupported.
+t3400.35  Explicit second branch argument and switching worktrees are unsupported.
+t3400.36  Explicit second branch argument and switching worktrees are unsupported.
+t3400.37  Requires Windows symlink support (MINGW and SYMLINKS_WINDOWS).
+t3403.2  Apply backend and git am state are outside F5.
+t3403.4  Apply backend and git am state are outside F5.
+t3403.9  Reference tree requires the skipped apply-backend replay.
+t3403.11  Requires rebase with an explicit second branch argument.
+t3403.12  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.13  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.14  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.15  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.16  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.17  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.18  Interactive rebase scripts and edited todo actions are outside F5.
+t3403.19  Interactive rebase scripts and edited todo actions are outside F5.

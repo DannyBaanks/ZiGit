@@ -16,7 +16,7 @@ fn starts(a: Str, b: Str) bool {
 
 /// `:path` and `:N:path` name the blob staged in the index (stage 0 by default).
 /// `:/text` searches commit messages and is not handled here.
-fn indexRevision(ctx: *Ctx, r: *const @import("repo.zig").Repo, name: Str, other: *?u2) !?@import("object.zig").Oid {
+pub fn indexRevision(ctx: *Ctx, r: *const @import("repo.zig").Repo, name: Str, other: *?u2) !?@import("object.zig").Oid {
     if (name.len < 2 or name[0] != ':' or name[1] == '/') return null;
     var path = name[1..];
     var stage: u2 = 0;

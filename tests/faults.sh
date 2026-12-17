@@ -467,5 +467,60 @@ for operation in fetch push; do
     [[ $published -ge 5 ]] || exit 2
 done
 
+# Probe the actual publication order. Check every write and rename up to
+# the final reporting write, including index publication after worktree files.
+for operation in merge cherry-pick; do
+    fixture=$ROOT/f5-$operation
+    git init -q -b main "$fixture" && cd "$fixture" || exit 2
+    echo old >f && git add f && git commit -qm base &&
+    git checkout -qb side && echo new >f && echo added >g &&
+    git add f g && git commit -qm change && git checkout -q main &&
+    echo ours >h && git add h && git commit -qm ours || exit 2
+    if [[ $operation == merge ]]; then
+        args=(merge -m joined side)
+    else
+        args=(cherry-pick -x side)
+    fi
+    cp -a "$fixture" "$fixture-probe" && cd "$fixture-probe" || exit 2
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" >/dev/null || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *([0-9]+ +)?([a-z0-9]+) *\(.*/\2/p' "$REF_TRACE")
+    [[ ${calls[-1]} == write* && ${calls[-2]} == rename* ]] || exit 2
+    unset seen
+    declare -A seen=()
+    for call in "${calls[@]:0:${#calls[@]}-1}"; do
+        seen[$call]=$(( ${seen[$call]:-0} + 1 ))
+        errors=(ENOSPC EIO)
+        if [[ $call == rename* ]]; then errors=(EIO); fi
+        for fault in "${errors[@]}"; do
+            spec="$call:when=${seen[$call]}:error=$fault"
+            cp -a "$fixture" "$fixture-$spec" && cd "$fixture-$spec" || exit 2
+            trace_ref "$spec" "$ZIGIT" "${args[@]}" >"$ROOT/out" 2>"$ROOT/err"
+            rc=$?
+            # Loose object publication retries once via rename. A recovered
+            # write must yield exactly the clean probe, including reflogs.
+            if grep -q '(INJECTED)' "$REF_TRACE" && {
+                   if [[ $rc == 128 ]]; then
+                       diff -r --exclude=objects "$fixture" . >"$ROOT/delta" &&
+                       "$ZIGIT" "${args[@]}" >/dev/null
+                   else
+                       [[ $rc == 0 && $call == pwrite* ]]
+                   fi
+               } &&
+               diff -r --exclude=index "$fixture-probe" . >"$ROOT/delta" &&
+               diff <(git -C "$fixture-probe" ls-files -s) <(git ls-files -s) &&
+               git fsck --strict >/dev/null 2>&1 &&
+               [[ $(cat f) == new && $(cat g) == added && -z $(git status --porcelain) ]]; then
+                echo "ok     $operation/$spec"
+                ((pass+=1))
+            else
+                echo "FAIL   $operation/$spec rc=$rc"
+                head "$ROOT/err" "$ROOT/delta" 2>/dev/null
+                failed+=("$operation/$spec")
+                ((fail+=1))
+            fi
+        done
+    done
+done
+
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
