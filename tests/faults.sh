@@ -579,5 +579,69 @@ for operation in repack gc; do
         done
     done
 done
+# F11. Probe each staged write and publication before the stdout flush.
+# Complete unreachable note objects may survive an aborted publication.
+for operation in bisect notes; do
+    fixture="$ROOT/hist2-$operation"
+    git init -qb main "$fixture" && cd "$fixture" &&
+    git commit -qm one --allow-empty && git commit -qm two --allow-empty &&
+    git commit -qm three --allow-empty || exit 2
+    args=(bisect start --no-checkout HEAD HEAD~2)
+    if [[ $operation == notes ]]; then
+        git notes add -m first || exit 2
+        args=(notes append -m second)
+    fi
+    hist2_snapshot() {
+        find .git -type f ! -path '.git/objects/*' -print0 | sort -z | xargs -0 sha256sum
+    }
+    hist2_snapshot >"$ROOT/hist2-before"
+    cp -a "$fixture" "$fixture-probe" && cd "$fixture-probe" || exit 2
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" >out || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+    hist2_snapshot >"$ROOT/hist2-after"
+    declare -A hist2_seen=()
+    published=0
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        hist2_seen[$entry]=$(( ${hist2_seen[$entry]:-0} + 1 ))
+        case "$call" in
+            *write*) ((published == 0)) || continue; errors=(ENOSPC EIO) ;;
+            rename*) published=1; errors=(EIO) ;;
+            *) continue ;;
+        esac
+        for fault in "${errors[@]}"; do
+            spec="$call:when=${hist2_seen[$entry]}:error=$fault"
+            target="$fixture-$entry-$spec"
+            cp -a "$fixture" "$target" && cd "$target" || exit 2
+            # A single object write error can recover via Repo.writeWithHeader's
+            # second (rename) attempt. Require the exact successful state then.
+            recovered=0
+            trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err && recovered=1
+            if [[ $recovered == 0 ]] &&
+               diff "$ROOT/hist2-before" <(hist2_snapshot) &&
+               git fsck --strict >/dev/null 2>&1; then
+                "$ZIGIT" "${args[@]}" >out || exit 2
+            elif [[ $operation != notes || $call != pwrite* || $recovered != 1 ]]; then
+                echo "FAIL   $operation/$spec (rollback)"
+                failed+=("$operation/$spec")
+                ((fail+=1))
+                continue
+            fi
+            if
+               grep -q '(INJECTED)' "$REF_TRACE" &&
+               [[ -z $(stray_files) ]] &&
+               diff "$ROOT/hist2-after" <(hist2_snapshot) &&
+               git fsck --strict >/dev/null 2>&1; then
+                echo "ok     $operation/$spec"
+                ((pass+=1))
+            else
+                echo "FAIL   $operation/$spec"
+                failed+=("$operation/$spec")
+                ((fail+=1))
+            fi
+        done
+    done
+    ((published)) || exit 2
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

@@ -97,3 +97,45 @@ git checkout -q master && git merge -q --no-edit side &&
 $G bisect start --no-checkout HEAD t1 && hist2_state &&
 $G bisect reset && $G bisect start --no-checkout --first-parent HEAD t1 && hist2_state'
 t hist2.bisect.invalid exact "$hist2_chain"' && $G bisect start BAD --'
+
+t hist2.notes.add exact "$hist2_fixture"' &&
+$G notes add -m "alpha" -m "beta" &&
+$G notes list && $G notes show && $G notes list HEAD &&
+git cat-file -p refs/notes/commits && cat .git/logs/refs/notes/commits'
+t hist2.notes.append exact "$hist2_fixture"' &&
+$G notes add -m first &&
+printf "second  \n\n" | $G notes append -F - --separator=split &&
+$G notes show && $G notes edit -m edited && $G notes show &&
+git log -3 --oneline refs/notes/commits'
+t hist2.notes.copy exact "$hist2_fixture"' &&
+$G notes add -m hello HEAD~ && $G notes copy HEAD~ && $G notes list &&
+$G notes remove HEAD HEAD~ && $G notes list && git rev-parse refs/notes/commits'
+t hist2.notes.prune exact "$hist2_fixture"' &&
+$G notes add -m missing 0123456789012345678901234567890123456789 &&
+$G notes add -m ok && $G notes prune -n && $G notes prune -v &&
+$G notes && git rev-parse refs/notes/commits'
+t hist2.notes.overwrite exact "$hist2_fixture"' &&
+git notes add -m old && $G notes add -m new'
+t hist2.notes.missing exact "$hist2_fixture"' && $G notes show'
+t hist2.notes.ref exact "$hist2_fixture"' &&
+$G notes --ref=foo add -m custom && $G -c core.notesRef=refs/notes/foo notes get-ref &&
+$G notes --ref foo show && $G notes --ref=foo list'
+t hist2.notes.log exact "$hist2_fixture"' &&
+git notes add -m "one" -m "two" && git notes --ref=review add -m reviewed &&
+git config notes.displayRef refs/notes/review &&
+$G log -2 && $G show --no-notes HEAD && $G log -1 --notes=review &&
+$G log -1 --format="%s %N" --notes --notes=review && $G show -s --notes'
+t hist2.notes.sha256 exact '
+git init -q --object-format=sha256 && git commit -qm first --allow-empty &&
+$G notes add -m ok && $G notes list && $G log -1'
+hist2_notes_conflict="$hist2_fixture"' && git notes add -m first -m common && git notes --ref=branch add -m second -m common'
+for hist2_strategy in ours theirs union cat_sort_uniq; do
+    t "hist2.notes.merge-$hist2_strategy" exact "$hist2_notes_conflict && \$G notes merge -s $hist2_strategy branch"' &&
+    $G notes show && git cat-file -p refs/notes/commits'
+done
+t hist2.notes.manual exact "$hist2_notes_conflict"' &&
+$G notes merge branch; echo $?; cat .git/NOTES_MERGE_{PARTIAL,REF,WORKTREE/*} &&
+echo resolved >.git/NOTES_MERGE_WORKTREE/$(git rev-parse HEAD) &&
+$G notes merge --commit && $G notes show && git cat-file -p refs/notes/commits'
+t hist2.notes.abort exact "$hist2_notes_conflict"' &&
+$G notes merge branch; echo $?; $G notes merge --abort && $G notes show'
