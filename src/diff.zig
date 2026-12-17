@@ -12,6 +12,7 @@ pub const Options = struct {
     context: usize = 3,
     inter: usize = 0,
     indent: bool = true,
+    space: Space = .exact,
     algorithm: enum { myers, minimal, patience, histogram } = .myers,
 };
 
@@ -51,14 +52,14 @@ pub const Script = struct {
             searched = left;
             if (function.len != 0) try w.print(" {s}", .{function});
             try w.writeByte('\n');
-            var pos = left;
+            var pos = first[1] - before;
             for (s.edits[i..j]) |edit| {
-                try emit(w, ' ', s.lines[0][pos..edit.start[0]]);
+                try emit(w, ' ', s.lines[1][pos..edit.start[1]]);
                 try emit(w, '-', s.lines[0][edit.start[0]..edit.end[0]]);
                 try emit(w, '+', s.lines[1][edit.start[1]..edit.end[1]]);
-                pos = edit.end[0];
+                pos = edit.end[1];
             }
-            try emit(w, ' ', s.lines[0][pos .. pos + after]);
+            try emit(w, ' ', s.lines[1][pos .. pos + after]);
             i = j;
         }
     }
@@ -92,13 +93,54 @@ fn split(a: Allocator, data: Bytes) !Lines {
     return result.items;
 }
 
+pub const Space = enum(u8) {
+    exact,
+    cr,
+    eol,
+    change,
+    all,
+
+    pub fn include(self: *Space, mode: Space) void {
+        if (@intFromEnum(mode) > @intFromEnum(self.*)) self.* = mode;
+    }
+
+    fn keys(self: Space, a: Allocator, lines: Lines) !Lines {
+        if (self == .exact) return lines;
+        const result = try a.alloc(Bytes, lines.len);
+        for (lines, result) |line, *key| {
+            if (self == .cr) {
+                const end = line.len - @as(usize, @intFromBool(line[line.len - 1] == '\n'));
+                key.* = if (end > 0 and line[end - 1] == '\r' and end != line.len) line[0 .. end - 1] else line[0..end];
+                continue;
+            }
+            const text = std.mem.trimEnd(u8, line, " \t\n\r\x0b\x0c");
+            if (self == .eol) {
+                key.* = text;
+                continue;
+            }
+            const buf = try a.alloc(u8, text.len);
+            var used: usize = 0;
+            for (text) |c| {
+                if (std.ascii.isWhitespace(c)) {
+                    if (self == .all or (used != 0 and buf[used - 1] == ' ')) continue;
+                    buf[used] = ' ';
+                } else buf[used] = c;
+                used += 1;
+            }
+            key.* = buf[0..used];
+        }
+        return result;
+    }
+};
+
 pub fn compare(a: Allocator, old: Bytes, new: Bytes, opt: Options) !Script {
     const lines = [2]Lines{ try split(a, old), try split(a, new) };
     var matches: Matches = .empty;
     try matches.ensureTotalCapacity(a, @min(lines[0].len, lines[1].len) + 1);
-    try alignLines(a, lines, &matches, opt, .{ 0, 0 }, 0);
+    const keys = [2]Lines{ try opt.space.keys(a, lines[0]), try opt.space.keys(a, lines[1]) };
+    try alignLines(a, keys, &matches, opt, .{ 0, 0 }, 0);
     matches.appendAssumeCapacity(.{ lines[0].len, lines[1].len });
-    for (0..2) |side| compact(matches.items, lines[side], side, opt.indent);
+    for (0..2) |side| compact(matches.items, keys[side], lines[side], side, opt.indent);
 
     var edits: std.ArrayList(Edit) = .empty;
     var start: Point = .{ 0, 0 };
@@ -322,7 +364,7 @@ fn gapStart(p: []const Point, i: usize, side: usize) usize {
 
 // The gap before a match can move by replacing that match with another
 // occurrence. Moving it across a nonempty gap joins the two edits.
-fn compact(p: []Point, lines: Lines, side: usize, indent: bool) void {
+fn compact(p: []Point, keys: Lines, lines: Lines, side: usize, indent: bool) void {
     var i: usize = 0;
     while (i < p.len) : (i += 1) {
         if (gapStart(p, i, side) == p[i][side]) continue;
@@ -330,7 +372,7 @@ fn compact(p: []Point, lines: Lines, side: usize, indent: bool) void {
         var aligned: ?usize = null;
         while (true) {
             const size = p[i][side] - gapStart(p, i, side);
-            while (i > 0 and std.mem.eql(u8, lines[p[i - 1][side]], lines[p[i][side] - 1])) {
+            while (i > 0 and std.mem.eql(u8, keys[p[i - 1][side]], keys[p[i][side] - 1])) {
                 p[i - 1][side] = p[i][side] - 1;
                 i -= 1;
             }
@@ -339,7 +381,7 @@ fn compact(p: []Point, lines: Lines, side: usize, indent: bool) void {
             while (true) {
                 if (gapStart(p, i, 1 - side) != p[i][1 - side]) aligned = i;
                 const start = gapStart(p, i, side);
-                if (i + 1 == p.len or !std.mem.eql(u8, lines[start], lines[p[i][side]])) break;
+                if (i + 1 == p.len or !std.mem.eql(u8, keys[start], keys[p[i][side]])) break;
                 p[i][side] = start;
                 i += 1;
             }

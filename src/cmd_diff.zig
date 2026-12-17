@@ -1,5 +1,6 @@
 const std = @import("std");
 const Ctx = @import("main.zig").Ctx;
+const diff = @import("diff.zig");
 const index = @import("index.zig");
 const tree = @import("tree.zig");
 const refs = @import("refs.zig");
@@ -104,6 +105,14 @@ const State = struct {
                 o.src = v;
             } else if (value(arg, "--dst-prefix=")) |v| {
                 o.dst = v;
+            } else if (eq(arg, "--ignore-cr-at-eol")) {
+                o.lines.space.include(.cr);
+            } else if (eq(arg, "--ignore-space-at-eol")) {
+                o.lines.space.include(.eol);
+            } else if (eq(arg, "--ignore-space-change")) {
+                o.lines.space.include(.change);
+            } else if (eq(arg, "--ignore-all-space")) {
+                o.lines.space.include(.all);
             } else if (eq(arg, "--text")) {
                 o.text = true;
             } else if (eq(arg, "--minimal") or eq(arg, "--diff-algorithm=minimal")) {
@@ -142,6 +151,8 @@ const State = struct {
                     'm' => if (eq(s.cmd, "diff-index")) {
                         s.ignore_missing = true;
                     } else return error.Usage,
+                    'b' => o.lines.space.include(.change),
+                    'w' => o.lines.space.include(.all),
                     'z' => o.zero = true,
                     'R' => s.reverse = !s.reverse,
                     'a' => o.text = true,
@@ -241,7 +252,29 @@ const State = struct {
         return File.disk(path, if (st.permissions.toMode() & 0o100 != 0) 0o100755 else 0o100644, .sha1, data);
     }
 
-    fn display(s: *State, changes: []Change) !void {
+    fn equivalent(s: *State, c: *Change) !bool {
+        if (c.old.mode != c.new.mode or c.old.mode == 0o40000) return false;
+        const x = try c.old.load(s.out.repo);
+        const y = try c.new.load(s.out.repo);
+        if (!s.out.text and (diff.binary(x) or diff.binary(y))) return false;
+        var temp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer temp.deinit();
+        const script = try diff.compare(temp.allocator(), x, y, s.out.lines);
+        return script.edits.len == 0;
+    }
+
+    fn display(s: *State, queue: []Change) !void {
+        var changes = queue;
+        const f = s.out.fmt;
+        if (s.out.lines.space != .exact and (s.quiet or !(f.status or f.names or f.raw))) {
+            var n: usize = 0;
+            for (queue) |*c| {
+                if (try s.equivalent(c)) continue;
+                queue[n] = c.*;
+                n += 1;
+            }
+            changes = queue[0..n];
+        }
         if (changes.len == 0) return;
         s.different = true;
         if (s.quiet) return;
