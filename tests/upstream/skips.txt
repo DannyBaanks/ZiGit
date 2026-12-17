@@ -216,3 +216,61 @@ t1007.27  --stdin-paths -w in t1007.25 must write the blob first
 t1007.28  --stdin-paths is unsupported
 t1007.29  --stdin-paths -w in t1007.28 must write the blob first
 t1007.30  --stdin-paths -w in t1007.28 must write the blob first
+t1300.63  --edit and editor invocation are unsupported
+t1300.99  --expiry-date is unsupported
+t1300.100  --type=color is unsupported
+t1300.101  --type=color is unsupported
+t1300.102  --type=color is unsupported
+t1300.103  --type=color is unsupported
+t1300.114  leading git -c would run built Git instead of ZiGit
+t1300.115  leading git -c would run built Git instead of ZiGit
+t1300.117  alias dispatch is handled by built Git
+t1300.118  alias dispatch is handled by built Git
+t1300.119  leading git -c would run built Git instead of ZiGit
+t1300.120  leading git -c would run built Git instead of ZiGit
+t1300.121  leading git -c would run built Git instead of ZiGit
+t1300.122  leading git -c would run built Git instead of ZiGit
+t1300.123  leading git -c would run built Git instead of ZiGit
+t1300.124  leading git -c would run built Git instead of ZiGit
+t1300.125  leading git -c would run built Git instead of ZiGit
+t1300.128  leading git -c would run built Git instead of ZiGit
+t1300.129  leading git -c would run built Git instead of ZiGit
+t1300.130  leading git -c would run built Git instead of ZiGit
+t1300.131  leading git -c would run built Git instead of ZiGit
+t1300.132  leading git -c would run built Git instead of ZiGit
+t1300.133  leading git -c would run built Git instead of ZiGit
+t1300.134  leading git -c would run built Git instead of ZiGit
+t1300.135  leading git -c would run built Git instead of ZiGit
+t1300.136  leading git -c would run built Git instead of ZiGit
+t1300.137  GIT_CONFIG_PARAMETERS quoting is unsupported
+t1300.138  GIT_CONFIG_PARAMETERS quoting is unsupported
+t1300.139  GIT_CONFIG_PARAMETERS quoting is unsupported
+t1300.140  GIT_CONFIG_PARAMETERS quoting is unsupported
+t1300.141  GIT_CONFIG_PARAMETERS quoting is unsupported
+t1300.142  leading git --config-env is unsupported
+t1300.143  leading git --config-env is unsupported
+t1300.144  leading git --config-env is unsupported
+t1300.145  leading git --config-env is unsupported
+t1300.146  leading git --config-env is unsupported
+t1300.147  leading git --config-env is unsupported
+t1300.158  GIT_CONFIG_PARAMETERS quoting is unsupported
+t1300.159  leading git -c would run built Git instead of ZiGit
+t1300.160  --edit and editor invocation are unsupported
+t1300.161  --edit and editor invocation are unsupported
+t1300.165  --get-urlmatch is unsupported
+t1300.166  --get-urlmatch is unsupported
+t1300.167  --get-urlmatch is unsupported
+t1300.168  --get-urlmatch is unsupported
+t1300.174  leading git -c would run built Git instead of ZiGit
+t1300.175  leading git -c would run built Git instead of ZiGit
+t1300.184  --blob is unsupported
+t1300.185  --blob is unsupported
+t1300.187  leading git -c would run built Git instead of ZiGit
+t1300.188  --blob is unsupported
+t1300.191  leading git -c would run built Git instead of ZiGit
+t1300.195  alias dispatch is handled by built Git
+t1300.213  mixed negative assertions include unsupported --get-urlmatch and --get-color
+t1300.216  includeIf.hasconfig:remote.*.url is unsupported
+t1300.217  includeIf.hasconfig:remote.*.url is unsupported
+t1300.218  includeIf.hasconfig:remote.*.url is unsupported
+t1300.219  includeIf.hasconfig:remote.*.url is unsupported

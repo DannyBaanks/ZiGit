@@ -11,20 +11,20 @@ const Oid = object.Oid;
 
 pub const version = "0.0.1";
 
-const Ctx = struct {
+pub const Ctx = struct {
     io: Io,
     gpa: Allocator,
     env: *const std.process.Environ.Map,
     out: *Io.Writer,
     err: *Io.Writer,
 
-    fn exit(ctx: *Ctx, code: u8) noreturn {
+    pub fn exit(ctx: *Ctx, code: u8) noreturn {
         ctx.out.flush() catch {};
         ctx.err.flush() catch {};
         std.process.exit(code);
     }
 
-    fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
+    pub fn die(ctx: *Ctx, comptime fmt: []const u8, args: anytype) noreturn {
         ctx.out.flush() catch {};
         ctx.err.print("fatal: " ++ fmt ++ "\n", args) catch {};
         ctx.exit(128);
@@ -40,6 +40,7 @@ const Ctx = struct {
         var failure: repo_mod.OpenFailure = .{};
         return repo_mod.open(ctx.io, ctx.gpa, ctx.env, &failure) catch |err| switch (err) {
             error.NotARepository => ctx.die("not a git repository (or any of the parent directories): .git", .{}),
+            error.BadConfig => ctx.die("{s}", .{failure.detail}),
             error.UnsupportedVersion => ctx.die("unsupported repository format version", .{}),
             error.UnknownExtension => ctx.die("unknown repository extension found:\n\t{s}", .{failure.detail}),
             error.UnknownObjectFormat => ctx.die("invalid value for 'extensions.objectformat': '{s}'", .{failure.detail}),
@@ -47,7 +48,7 @@ const Ctx = struct {
         };
     }
 
-    fn readStdin(ctx: *Ctx) []u8 {
+    pub fn readStdin(ctx: *Ctx) []u8 {
         var buf: [4096]u8 = undefined;
         var r = Io.File.stdin().readerStreaming(ctx.io, &buf);
         return r.interface.allocRemaining(ctx.gpa, .unlimited) catch |e| ctx.die("could not read from stdin: {t}", .{e});
@@ -70,6 +71,8 @@ pub fn main(init: std.process.Init) !void {
 
     if (std.mem.eql(u8, cmd, "init")) {
         cmdInit(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "config")) {
+        @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
         cmdHashObject(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "cat-file")) {
