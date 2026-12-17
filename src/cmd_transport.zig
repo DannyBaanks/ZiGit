@@ -230,7 +230,14 @@ fn serve(c: *Ctx, push: bool, args: Args) !void {
         if (eq(arg, "--advertise-refs") or eq(arg, "--http-backend-info-refs")) only = true else if (eq(arg, "--stateless-rpc")) rpc = true else if (eq(arg, "--strict") or eq(arg, "--")) continue else if (path == null) path = arg else return error.Usage;
     }
     const dir = path orelse return error.Usage;
-    var repo = t.open(c, dir) catch try t.open(c, fmt(c, "{s}/.git", .{dir}));
+    // Like git's enter_repo: the path itself, its `.git` directory, or the
+    // `gitdir:` file a linked worktree or submodule keeps there.
+    const dotgit = fmt(c, "{s}/.git", .{dir});
+    var repo = t.open(c, dir) catch t.open(c, dotgit) catch blk: {
+        const base = try fs_path.resolve(c.gpa, &.{ try std.process.currentPathAlloc(c.io, c.gpa), dir });
+        const target = try @import("repo.zig").readGitfile(c.io, c.gpa, base, dotgit) orelse return error.NotARepository;
+        break :blk try t.open(c, target);
+    };
     var s: refs.Store = .{ .repo = &repo };
     const protocol = c.env.get("GIT_PROTOCOL") orelse "";
     const v2 = !push and starts(protocol, "version=2");

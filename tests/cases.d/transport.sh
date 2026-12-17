@@ -132,3 +132,7 @@ for fault in missing-tree checksum; do
     grep -aq "ng refs/heads/main" report &&
     test -z "$(find sink/refs sink/objects -type f)" && echo rejected'
 done
+# A linked worktree's `.git` is a `gitdir:` file; upload-pack must follow it (git's enter_repo does).
+t transport.from-linked-worktree exact "$transport_setup"' &&
+git -C source worktree add -q ../linked topic &&
+$G ls-remote linked && $G clone -q linked copy && git -C copy show-ref && git -C copy fsck'
