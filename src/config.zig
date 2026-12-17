@@ -158,10 +158,11 @@ const Parser = struct {
         p.i += 1;
         const close = p.i;
         p.space();
-        if (p.peek() == '#' or p.peek() == ';') p.comment();
+        const commented = p.peek() == '#' or p.peek() == ';';
+        if (commented) p.comment();
         if (p.peek() == '\n') p.newline();
         const n = p.cfg.entries.items.len;
-        try p.cfg.sections.append(p.a, .{ .name = name, .spelling = spelling, .start = start, .close = close, .insert = p.i, .first = n, .last = n, .preceded_by_comment = p.after_comment });
+        try p.cfg.sections.append(p.a, .{ .name = name, .spelling = spelling, .start = start, .close = close, .insert = p.i, .first = n, .last = n, .commented = commented, .preceded_by_comment = p.after_comment });
         p.after_comment = false;
     }
 

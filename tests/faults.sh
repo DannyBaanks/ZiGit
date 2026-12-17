@@ -124,5 +124,22 @@ for cmd in hash-object mktree commit-tree; do
 	done
 done
 
+# Config edits must leave the original in place on either write or publish failure.
+for fault in write,writev,pwrite64,pwritev:error=ENOSPC rename,renameat,renameat2:error=EIO; do
+	setup "$ROOT/config-${fault%%,*}"
+	cp .git/config original
+	cp original expected
+	git config -f expected test.key value
+	strace -f -qq -o /dev/null -e "inject=$fault" "$ZIGIT" config test.key value 2>/dev/null
+	if [ $? -eq 4 ] &&
+	   test ! -e .git/config.lock && cmp original .git/config &&
+	   "$ZIGIT" config test.key value && cmp expected .git/config; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		failed+=("config/$fault")
+	fi
+done
+
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

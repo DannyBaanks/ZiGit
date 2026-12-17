@@ -370,9 +370,77 @@ const Command = struct {
         if (!c.names) try out.writeAll(v orelse "");
         try out.writeByte(if (c.nul) 0 else '\n');
     }
+    fn resolveTarget(c: *Command, file: Str) !Str {
+        var target = file;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        for (0..40) |_| {
+            const n = cwd.readLink(c.ctx.io, target, &buf) catch |err| switch (err) {
+                error.NotLink, error.FileNotFound => return target,
+                else => return err,
+            };
+            const link = buf[0..n];
+            target = if (path.isAbsolute(link)) try c.a.dupe(u8, link) else try path.join(c.a, &.{ path.dirname(target) orelse "", link });
+        }
+        return error.SymLinkLoop;
+    }
+
     fn edit(c: *Command, file: Str, args: []const [:0]const u8) !u8 {
-        _ = args;
-        return c.fail(1, "cannot edit {s}", .{file});
+        const editor = @import("config_edit.zig");
+        const value = switch (c.action) {
+            .set, .add, .replace => try c.convert(.{}, args[0], args[1], 0, true),
+            else => null,
+        };
+        const io = c.ctx.io;
+        const target = try c.resolveTarget(file);
+        const lock = try c.fmtAlloc("{s}.lock", .{target});
+        const fd = cwd.createFile(io, lock, .{ .exclusive = true }) catch |err| return c.fail(255, "error: could not lock config file {s}: {s}", .{ c.display(file), reason(err) });
+        var published = false;
+        defer if (!published) cwd.deleteFile(io, lock) catch {};
+        defer fd.close(io);
+
+        const stat = cwd.statFile(io, target, .{}) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return c.fail(3, "error: unable to read config file {s}: {s}", .{ file, reason(err) }),
+        };
+        const text = if (stat) |st| blk: {
+            if (st.kind != .file) return c.fail(3, "error: invalid config file {s}", .{file});
+            try fd.setPermissions(io, st.permissions);
+            break :blk try cwd.readFileAlloc(io, target, c.a, .unlimited);
+        } else "";
+        const conf = try cfg.parsePrefix(c.a, text);
+        if (conf.bad_line) |line| return c.badLine(.{ .file = c.display(file) }, line);
+        const out = &c.result.writer;
+        if (c.action == .rename or c.action == .remove) {
+            var lines = std.mem.splitScalar(u8, text, '\n');
+            var line: usize = 1;
+            while (lines.next()) |raw| : (line += 1) {
+                if (raw.len >= 512 * 1024) return c.fail(255, "error: refusing to work with overly long line in '{s}' on line {d}", .{ file, line });
+            }
+            editor.sectionEdit(out, text, &conf, args[0], if (c.action == .rename) args[1] else null) catch |err| switch (err) {
+                error.NoSection => return c.fail(128, "fatal: no such section: {s}", .{args[0]}),
+                error.InvalidSection => return c.fail(255, "error: invalid section name: {s}", .{args[1]}),
+                else => return err,
+            };
+        } else {
+            editor.change(c.a, out, text, &conf, .{
+                .key = args[0],
+                .value = value,
+                .append = c.action == .add,
+                .multiple = c.action == .unset_all or c.action == .replace,
+            }, c.filter) catch |err| switch (err) {
+                error.Missing => return 5,
+                error.Multiple => {
+                    try c.ctx.err.print("warning: {s} has multiple values\n", .{c.key});
+                    if (c.action == .set and args.len == 2) try c.ctx.err.print("error: cannot overwrite multiple values with a single value\n       Use a regexp, --add or --replace-all to change {s}.\n", .{args[0]});
+                    return 5;
+                },
+                else => return err,
+            };
+        }
+        fd.writeStreamingAll(io, c.result.written()) catch |err| return c.fail(4, "error: failed to write new configuration file {s}: {s}", .{ lock, reason(err) });
+        cwd.rename(lock, cwd, target, io) catch |err| return c.fail(4, "error: could not write config file {s}: {s}", .{ file, reason(err) });
+        published = true;
+        return 0;
     }
 };
 
