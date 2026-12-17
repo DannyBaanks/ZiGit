@@ -1,3 +1,4 @@
+const shallow = @import("wire_depth.zig");
 const net = @import("net.zig");
 const stream = @import("pack_stream.zig");
 const std = @import("std");
@@ -58,7 +59,7 @@ fn advertise(c: *Ctx, s: *refs.Store, push: bool, v2: bool, opts: []const Str) !
     const cfg = try refs.readConfig(s.repo);
     const head = try s.follow("HEAD");
     const sym = if (eq(head.name, "HEAD")) "" else fmt(c, " symref=HEAD:{s}", .{head.name});
-    const caps = fmt(c, "\x00{s} object-format={s}", .{ if (push) @as(Str, "report-status atomic delete-refs no-thin ofs-delta") else fmt(c, "multi_ack_detailed side-band-64k ofs-delta no-progress{s}", .{sym}), @tagName(s.repo.algo) });
+    const caps = fmt(c, "\x00{s} object-format={s}", .{ if (push) @as(Str, "report-status atomic delete-refs no-thin ofs-delta") else fmt(c, "multi_ack_detailed shallow side-band-64k ofs-delta no-progress{s}", .{sym}), @tagName(s.repo.algo) });
     var first = true;
     var peel = !v2;
     var symrefs = false;
@@ -122,6 +123,7 @@ fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
     var wants: Ids = .empty;
     var haves: Ids = .empty;
     var caps: Str = "";
+    var depth: u31 = 0;
     var done = false;
     var tips = std.AutoHashMapUnmanaged(Oid, void).empty;
     const cfg = try refs.readConfig(r);
@@ -141,9 +143,13 @@ fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
         } else if (starts(line, "have ")) {
             const id = try Oid.parseHex(r.algo, line[5..]);
             if (r.hasObject(&id)) try haves.append(c.gpa, id);
+        } else if (starts(line, "deepen ")) {
+            depth = try std.fmt.parseInt(u31, line[7..], 10);
+            if (depth == 0) return error.InvalidDepth;
         } else if (eq(line, "done")) done = true;
     }
     if (wants.items.len == 0) return;
+    const cuts = try shallow.boundary(r, wants.items, depth);
     if (v2) {
         if (!done) {
             try pkt.write(w, "acknowledgments\n");
@@ -155,8 +161,10 @@ fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
             try pkt.write(w, "ready\n");
             try pkt.control(w, .delim);
         }
+        if (depth != 0) try shallow.advertise(c, &cuts, true);
         try pkt.write(w, "packfile\n");
     } else {
+        if (depth != 0) try shallow.advertise(c, &cuts, false);
         while (true) {
             const line = try in.next() orelse {
                 try pkt.write(w, "NAK\n");
@@ -176,7 +184,7 @@ fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
     var buf: [65536]u8 = undefined;
     var side = stream.Sideband.init(w, &buf);
     const dest = if (v2 or has(caps, "side-band-64k")) &side.writer else w;
-    try t.encode(r, wants.items, haves.items, v2 or has(caps, "ofs-delta"), dest);
+    try t.encodeDepth(r, wants.items, haves.items, v2 or has(caps, "ofs-delta"), dest, &cuts);
     if (dest == w) return;
     try dest.flush();
     try flush(w);
@@ -258,7 +266,7 @@ pub fn serveRepo(c: *Ctx, repo: *Repo, reader: *std.Io.Reader, push: bool, proto
             try pkt.write(c.out, "version 2\n");
             const cfg = try refs.readConfig(repo);
             try pkt.write(c.out, if (eq(cfg.get("lsrefs", "unborn") orelse "advertise", "advertise")) "ls-refs=unborn\n" else "ls-refs\n");
-            try pkt.write(c.out, "fetch\n");
+            try pkt.write(c.out, "fetch=shallow\n");
             try pkt.write(c.out, fmt(c, "object-format={s}\n", .{@tagName(repo.algo)}));
             try flush(c.out);
         } else {
@@ -395,6 +403,8 @@ pub const Options = struct {
 };
 pub const RemoteRef = struct { name: Str, id: Oid, peeled: ?Oid = null };
 pub const Remote = struct {
+    depth: u31 = 0,
+    cuts: shallow.Set = .empty,
     c: *Ctx,
     bundle: ?@import("export_bundle.zig").Bundle = null,
     conn: net.Connection,
@@ -519,7 +529,7 @@ pub const Remote = struct {
         const w = self.w;
         var sent = std.AutoHashMapUnmanaged(Oid, void).empty;
         for (wants) |id| {
-            if (r.hasObject(&id) or (try sent.getOrPut(c.gpa, id)).found_existing) continue;
+            if ((self.depth == 0 and r.hasObject(&id)) or (try sent.getOrPut(c.gpa, id)).found_existing) continue;
             if (self.v2) {
                 if (sent.count() == 1) {
                     try self.command("fetch");
@@ -533,7 +543,11 @@ pub const Remote = struct {
             const caps = if (sent.count() == 1) fmt(c, " side-band-64k{s}{s}", .{ if (has(self.caps, "ofs-delta")) @as(Str, " ofs-delta") else "", if (has(self.caps, "no-progress")) @as(Str, " no-progress") else "" }) else "";
             try pkt.write(w, fmt(c, "want {s}{s}\n", .{ hex(c, id), caps }));
         }
+        const deepen = self.depth != 0 and sent.count() != 0;
+        if (deepen and !self.v2 and !has(self.caps, "shallow")) return error.MissingCapability;
+        if (deepen) try pkt.write(w, fmt(c, "deepen {d}\n", .{self.depth}));
         if (!self.v2 or sent.count() == 0) try flush(w);
+        if (deepen and !self.v2 and self.conn.http == null) try shallow.read(self);
         if (sent.count() == 0) {
             try self.finish();
             return null;
@@ -541,14 +555,19 @@ pub const Remote = struct {
         var store: refs.Store = .{ .repo = r };
         var haves = std.AutoHashMapUnmanaged(Oid, void).empty;
         for (try store.list()) |ref| {
-            if (haves.count() >= 32) break;
+            if (deepen or haves.count() >= 32) break;
             const id = ref.value.oid orelse continue;
             if (!(try haves.getOrPut(c.gpa, id)).found_existing and (try r.readHeader(&id)).kind == .commit) try pkt.write(w, fmt(c, "have {s}\n", .{hex(c, id)}));
         }
         try pkt.write(w, "done\n");
         if (self.v2) try flush(w);
         try self.closeInput();
-        const reply = try self.in.next() orelse return error.BadResponse;
+        if (deepen and !self.v2 and self.conn.http != null) try shallow.read(self);
+        var reply = try self.in.next() orelse return error.BadResponse;
+        if (deepen and self.v2 and eq(reply, "shallow-info")) {
+            try shallow.read(self);
+            reply = try self.in.next() orelse return error.BadResponse;
+        }
         if (if (self.v2) !eq(reply, "packfile") else !eq(reply, "NAK") and !starts(reply, "ACK ")) return error.BadResponse;
         const data = try stream.Source.spool(c.io, r.commonDir(), r.algo);
         errdefer data.close();

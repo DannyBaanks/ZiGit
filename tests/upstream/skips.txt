@@ -1149,8 +1149,6 @@ t1050.29 Archive or fsck runs in Git
 t5400.8 Shell fragments as receive-pack commands unsupported
 t5400.12 Receiver does not run auto-gc
 t5400.16 Alternate .have trace and shell receive-pack unsupported
-t5500.60 Depth negotiation pending
-t5500.61 Depth negotiation pending
 t5500.65 Unadvertised hidden tip wants unsupported
 t5500.8 Requires Trace2 negotiation counters or packet trace
 t5500.9 Requires a shallow repository or depth negotiation

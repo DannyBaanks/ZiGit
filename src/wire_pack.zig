@@ -30,6 +30,7 @@ fn diag(c: *Ctx, url: Str, ep: net.Endpoint) !void {
 
 pub fn run(c: *Ctx, push: bool, args: []const [:0]const u8) !void {
     var opt: transport.Options = .{ .plumbing = true };
+    var depth: u31 = 0;
     var keep = false;
     var filter = false;
     var stdin = false;
@@ -46,6 +47,11 @@ pub fn run(c: *Ctx, push: bool, args: []const [:0]const u8) !void {
             continue;
         }
         const key = std.mem.sliceTo(arg, '=');
+        if (!push and starts(arg, "--depth=")) {
+            depth = try std.fmt.parseInt(u31, arg[8..], 10);
+            if (depth == 0) return error.InvalidDepth;
+            continue;
+        }
         if (eq(arg, "--")) flags = false else if (eq(arg, "--stdin")) stdin = true else if (eq(arg, "--all")) opt.all = true else if (push and eq(arg, "--atomic")) opt.atomic = true else if (push and (eq(arg, "--force") or eq(arg, "-f"))) opt.force = true else if (push and (eq(arg, "--dry-run") or eq(arg, "-n"))) opt.dry_run = true else if (!push and eq(arg, "--diag-url")) diagnose = true else if (eq(key, "--exec") or eq(key, if (push) "--receive-pack" else "--upload-pack")) {
             opt.program = if (key.len < arg.len) arg[key.len + 1 ..] else blk: {
                 i += 1;
@@ -72,6 +78,7 @@ pub fn run(c: *Ctx, push: bool, args: []const [:0]const u8) !void {
     defer if (remote.bundle) |b| b.close(c) else remote.conn.close();
     if (remote.algo != repo.algo) return error.ObjectFormatMismatch;
     if (push) return transport.send(c, &remote, &repo, opt, names.items, target, null, "");
+    remote.depth = depth;
     if (filter) try c.err.writeAll("warning: filtering not recognized by server, ignoring\n");
     return fetch(c, &repo, &remote, names.items, opt.all, keep);
 }
@@ -82,7 +89,7 @@ fn fetch(c: *Ctx, repo: *Repo, remote: *transport.Remote, names: []const Str, al
     var selected: std.ArrayList(transport.RemoteRef) = .empty;
     var ids: std.ArrayList(Oid) = .empty;
     for (remote.list.items) |ref| {
-        if (wanted.getPtr(ref.name)) |found| found.* = true else if (!all) continue;
+        if (wanted.getPtr(ref.name)) |found| found.* = true else if (!all or (remote.depth != 0 and starts(ref.name, "refs/tags/"))) continue;
         try selected.append(c.gpa, ref);
         try ids.append(c.gpa, ref.id);
     }
@@ -110,7 +117,7 @@ fn fetch(c: *Ctx, repo: *Repo, remote: *transport.Remote, names: []const Str, al
     defer if (data) |src| src.close();
     if (selected.items.len == 0) return error.Rejected;
     const pack = if (data) |src| try src.scan(c.gpa, repo.pack_cache.bases.limit) else null;
-    try t.installDecoded(c, repo, pack, &.{}, ids.items, false, "fetch-pack", null);
+    try t.installDepth(c, repo, pack, &.{}, ids.items, false, "fetch-pack", null, if (remote.depth == 0) null else &remote.cuts);
     if (keep) if (pack) |incoming| {
         const path = t.fmt(c, "objects/pack/pack-{x}.keep", .{incoming.sum.bytes()});
         @import("pack_write.zig").publish(c.gpa, c.io, &.{.{ .dir = repo.commonDir(), .path = path, .exclusive = true, .data = "fetch-pack\n" }}) catch |e| if (e != error.PathAlreadyExists) return e;

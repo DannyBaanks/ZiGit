@@ -874,6 +874,19 @@ pub const Transaction = struct {
         try tx.log("HEAD", head, head);
     }
 
+    pub fn stageShallow(tx: *Transaction, boundary: anytype, seen: anytype) !void {
+        const r = tx.store.repo;
+        const l = try tx.lock("shallow", null);
+        const previous = r.commonDir().readFileAlloc(r.io, "shallow", r.gpa, .limited(64 << 20)) catch |e| if (e == error.FileNotFound) "" else return e;
+        var out: std.Io.Writer.Allocating = .init(r.gpa);
+        var lines = std.mem.tokenizeScalar(u8, previous, '\n');
+        while (lines.next()) |line| {
+            if (!seen.contains(try Oid.parseHex(r.algo, line))) try out.writer.print("{s}\n", .{line});
+        }
+        for (boundary.keys()) |id| try out.writer.print("{x}\n", .{id.bytes()});
+        if (out.written().len == 0) l.action = .remove else try l.write(r.io, out.written());
+    }
+
     pub fn stageFetchHead(tx: *Transaction, data: Str) !void {
         const l = try tx.lock("FETCH_HEAD", null);
         try l.write(tx.store.repo.io, data);

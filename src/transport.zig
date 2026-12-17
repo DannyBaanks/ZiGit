@@ -29,7 +29,9 @@ pub fn open(c: *Ctx, path: Str) !Repo {
     var fail: @import("repo.zig").OpenFailure = .{};
     return @import("repo.zig").open(c.io, c.gpa, &env, &fail);
 }
+const Set = @import("wire_depth.zig").Set;
 pub const Graph = struct {
+    cuts: ?*const Set = null,
     repo: *const Repo,
     incoming: ?*const pack.Pack = null,
     seen: std.AutoHashMapUnmanaged(Oid, o.Kind) = .empty,
@@ -76,6 +78,7 @@ pub const Graph = struct {
                     try commit.validateCommit(id.algo, obj.data);
                     const line = lines.next().?;
                     if (!parents) try pending.append(a, .{ .id = try Oid.parseHex(id.algo, line[5..]), .kind = .tree });
+                    if (g.cuts) |cuts| if (cuts.contains(id)) continue;
                     while (lines.next()) |l| {
                         if (!starts(l, "parent ")) break;
                         try pending.append(a, .{ .id = try Oid.parseHex(id.algo, l[7..]), .kind = .commit });
@@ -96,9 +99,12 @@ pub const Graph = struct {
     }
 };
 pub fn encode(repo: *const Repo, wants: []const Oid, haves: []const Oid, ofs: bool, w: *std.Io.Writer) !void {
+    return encodeDepth(repo, wants, haves, ofs, w, null);
+}
+pub fn encodeDepth(repo: *const Repo, wants: []const Oid, haves: []const Oid, ofs: bool, w: *std.Io.Writer, cuts: ?*const Set) !void {
     var local = repo.*;
     local.gpa = std.heap.smp_allocator;
-    var g: Graph = .{ .repo = &local };
+    var g: Graph = .{ .repo = &local, .cuts = cuts };
     defer g.seen.deinit(local.gpa);
     try g.walk(haves, false, null);
     var ids: std.ArrayList(Oid) = .empty;
@@ -113,8 +119,11 @@ pub fn install(c: *Ctx, r: *const Repo, data: ?Source, updates: []const refs.Upd
     return installDecoded(c, r, p, updates, extra, deny_ff, msg, fetch_head);
 }
 pub fn installDecoded(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str) !void {
+    return installDepth(c, r, p, updates, extra, deny_ff, msg, fetch_head, null);
+}
+pub fn installDepth(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const refs.Update, extra: []const Oid, deny_ff: bool, msg: Str, fetch_head: ?Str, cuts: ?*const Set) !void {
     const a = c.gpa;
-    var graph: Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
+    var graph: Graph = .{ .repo = r, .cuts = cuts, .incoming = if (p) |*value| value else null };
     try graph.walk(extra, false, null);
     const zero: Oid = .{ .algo = r.algo };
     for (updates) |u| {
@@ -149,5 +158,9 @@ pub fn installDecoded(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const r
     }
     try tx.prepare(updates);
     if (fetch_head) |bytes| try tx.stageFetchHead(bytes);
+    if (cuts) |boundary| {
+        for (boundary.keys()) |id| if (graph.seen.get(id) != .commit) return error.InvalidShallow;
+        try tx.stageShallow(boundary, &graph.seen);
+    }
     try tx.commitAtomic();
 }

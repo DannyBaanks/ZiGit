@@ -131,3 +131,19 @@ git verify-pack "sink/objects/pack/pack-$hash.idx" &&
 tail -n +2 result && rm -rf sink'
 t wire.fetch-filter exact "$wire_setup"'
 $G -C sink fetch-pack --no-progress --filter=blob:limit=0 ../source HEAD && rm -rf sink'
+
+for v in 0 2; do
+    for peer in local ssh; do
+        if [[ $peer == ssh ]]; then
+            setup="$net_ssh"' && git -C source commit --allow-empty -qm second &&
+            git init -q --bare -b main sink && export GIT_SSH_VARIANT=ssh && url=fake:source'
+        else
+            setup="$wire_setup"' && url=../source'
+        fi
+        t wire.depth-$peer-$v exact "$setup"'
+        $G -C sink -c protocol.version='"$v"' fetch-pack --no-progress --depth=1 "$url" refs/heads/main &&
+        git -C sink update-ref refs/heads/main "$(git -C source rev-parse main)" &&
+        cat sink/shallow && git -C sink rev-list --count main &&
+        git -C sink fsck --strict && rm -rf sink'
+    done
+done
