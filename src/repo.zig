@@ -39,19 +39,33 @@ pub const Repo = struct {
         defer repo.gpa.free(z);
 
         var buf: [80]u8 = undefined;
-        var af = try repo.dir.createFileAtomic(repo.io, repo.objectPath(&oid, &buf), .{
+        const path = repo.objectPath(&oid, &buf);
+        // Like git's finalize_object_file: publish with a hard link (never replaces an object
+        // that appeared meanwhile); if linking fails for any other reason (EXDEV, EPERM, file
+        // systems without hard links, ...), fall back to rename.
+        repo.writeFileOnce(path, z, .link) catch |err| switch (err) {
+            error.PathAlreadyExists => {},
+            else => try repo.writeFileOnce(path, z, .rename),
+        };
+        return oid;
+    }
+
+    /// Writes `bytes` to a temporary file (mode 0444) and publishes it at `path`. Nothing is
+    /// left behind on failure: the temporary file is unnamed (link) or deleted (rename).
+    fn writeFileOnce(repo: *const Repo, path: []const u8, bytes: []const u8, how: enum { link, rename }) !void {
+        var af = try repo.dir.createFileAtomic(repo.io, path, .{
             .permissions = .fromMode(0o444),
             .make_path = true,
+            .replace = how == .rename,
         });
         defer af.deinit(repo.io);
         var w = af.file.writer(repo.io, &.{});
-        try w.interface.writeAll(z);
+        try w.interface.writeAll(bytes);
         try w.interface.flush();
-        af.link(repo.io) catch |err| switch (err) {
-            error.PathAlreadyExists => {},
-            else => return err,
-        };
-        return oid;
+        switch (how) {
+            .link => try af.link(repo.io),
+            .rename => try af.replace(repo.io),
+        }
     }
 
     pub const ReadError = error{
