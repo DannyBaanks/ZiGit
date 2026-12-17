@@ -29,6 +29,7 @@ pub const Repo = struct {
 
     pub fn deinit(repo: *Repo) void {
         repo.pack_cache.arena.deinit();
+        repo.pack_cache.idx.arena.deinit();
         repo.gpa.destroy(repo.pack_cache);
         if (repo.common) |c| c.close(repo.io, repo.gpa);
         repo.dir.close(repo.io);
