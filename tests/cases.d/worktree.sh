@@ -210,3 +210,13 @@ t worktree.status-stat-hit exact '
  echo two >a; touch -d @1000000000 a; $G status'
 t worktree.status-sha256 exact '
  git init -q --object-format=sha256; echo a >a; git add a; git commit -qm base; rm a; touch b; git add b; $G status --porcelain=v2 --branch'
+
+t worktree.ls-verify exact '
+ git init -q; touch a; git add a; $G ls-files --error-unmatch a missing'
+t worktree.add-refresh exact '
+ git init -q; echo x >a; echo y >b; git add a b; touch -d @1000000000 a b
+ $G add --refresh a; git diff-files --name-only; git ls-files -s'
+t worktree.add-refresh-missing exact 'git init -q; touch a; $G add --refresh a'
+t worktree.add-ignore-missing exact '
+ git init -q; echo missing >.gitignore; touch a; $G add -n --ignore-missing a missing'
+t worktree.add-ignore-missing-error exact 'git init -q; $G add --ignore-missing a'

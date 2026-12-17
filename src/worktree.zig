@@ -158,3 +158,14 @@ pub fn modified(s: *State, e: index.Entry, now: index.Stat, stamp: i96) !bool {
         (!ci.enabled(s.cfg.get("core", "trustctime"), true) or (old.ctime == now.ctime and old.ctime_ns == now.ctime_ns))) return false;
     return s.changed(e, now);
 }
+
+// Literal path verification for ls-files --error-unmatch, used to check
+// the index after staging and removal.
+pub fn checkTracked(s: *State, paths: []const Str) !void {
+    for (paths) |path| {
+        if (s.idx.find(path) != null or try trackedBelow(s, path)) continue;
+        try s.ctx.err.print("error: pathspec '{s}' did not match any file(s) known to git\n", .{path});
+        s.code = 1;
+    }
+    if (s.code != 0) try s.ctx.err.writeAll("Did you forget to 'git add'?\n");
+}

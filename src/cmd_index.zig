@@ -560,12 +560,15 @@ const Listing = struct {
 
 fn list(s: *State, args: Args) !void {
     var l = Listing{};
+    var error_unmatch = false;
     var paths = false;
     for (args) |arg| {
         if (paths or !starts(arg, "-")) {
             try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, try s.normalize(arg), "/"));
         } else if (eq(arg, "--")) {
             paths = true;
+        } else if (eq(arg, "--error-unmatch")) {
+            error_unmatch = true;
         } else if (eq(arg, "--cached")) {
             l.cached = true;
         } else if (eq(arg, "--stage")) {
@@ -598,6 +601,7 @@ fn list(s: *State, args: Args) !void {
             else => return s.usage("ls-files"),
         };
     }
+    if (error_unmatch) try @import("worktree.zig").checkTracked(s, l.specs.items);
     if (l.specs.items.len == 0 and s.prefix.len != 0) try l.specs.append(s.ctx.gpa, std.mem.trimEnd(u8, s.prefix, "/"));
     l.stage = l.stage or l.unmerged;
     l.cached = l.cached or l.stage or !(l.deleted or l.modified or l.others);

@@ -45,6 +45,8 @@ const Options = struct {
     no_removal: bool = false,
     intent: bool = false,
     ignore_errors: bool = false,
+    refresh: bool = false,
+    ignore_missing: bool = false,
     chmod: ?bool = null,
     cached: bool = false,
     recursive: bool = false,
@@ -82,6 +84,10 @@ const Options = struct {
                     o.dry = true;
                 } else if (!check and eq(arg, "--force")) {
                     o.force = true;
+                } else if (adding and eq(arg, "--refresh")) {
+                    o.refresh = true;
+                } else if (adding and eq(arg, "--ignore-missing")) {
+                    o.ignore_missing = true;
                 } else if (adding and eq(arg, "--update")) {
                     o.update = true;
                 } else if (adding and (eq(arg, "--all") or eq(arg, "--no-ignore-removal"))) {
@@ -299,11 +305,26 @@ fn unmatched(s: *State, arg: Str) error{Reported} {
 fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
     const a = s.ctx.gpa;
     const err = s.ctx.err;
+    if (o.ignore_missing and !o.dry) return s.fatal("the option '--ignore-missing' requires '--dry-run'", .{});
     if (o.update and o.all) return s.fatal("options '-A' and '-u' cannot be used together", .{});
     if (paths.len == 0 and !o.update and !o.all) {
         try err.writeAll("Nothing specified, nothing added.\n");
         if (ci.enabled(s.cfg.get("advice", "addemptypathspec"), true))
             try err.writeAll("hint: Maybe you wanted to say 'git add .'?\nhint: Turn this message off by running\nhint: \"git config advice.addEmptyPathspec false\"\n");
+        return;
+    }
+    if (o.refresh) {
+        for (paths, o.paths.items) |path, arg| {
+            if (s.idx.find(path) == null and !try wt.trackedBelow(s, path)) return unmatched(s, arg);
+        }
+        for (s.idx.entries.items) |*e| {
+            if (e.stage != 0 or e.flags != 0 or e.stat.mode == 0o160000 or !wt.selected(paths, e.path)) continue;
+            const st = try wt.stat(s, e) orelse continue;
+            if (!try wt.modified(s, e.*, st, stamp) and !std.meta.eql(st, e.stat)) {
+                e.stat = st;
+                s.dirty = true;
+            }
+        }
         return;
     }
     var scan: wt.Scan = .{ .matcher = try ignore.Matcher.init(s), .paths = paths, .all = true, .adding = true, .force = o.force };
@@ -317,12 +338,12 @@ fn add(s: *State, o: Options, paths: []const Str, stamp: i96) !void {
         };
         if (mem.endsWith(u8, arg, "/") and (st == null or st.?.mode != 0o040000)) return unmatched(s, arg);
         if (old != null) continue;
-        if (st == null) return unmatched(s, arg);
+        if (st == null and !o.ignore_missing) return unmatched(s, arg);
         if (o.update or o.force) continue;
         for (0..path.len + 1) |i| {
             if (i != path.len and path[i] != '/') continue;
             const part = path[0..i];
-            if (try scan.matcher.one(part, i != path.len or st.?.mode == 0o040000)) |r| {
+            if (try scan.matcher.one(part, i != path.len or (st != null and st.?.mode == 0o040000))) |r| {
                 if (!r.negative) {
                     try refused.append(a, part);
                     break;
