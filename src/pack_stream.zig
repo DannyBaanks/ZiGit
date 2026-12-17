@@ -45,12 +45,19 @@ fn inflate(r: *Io.Reader, n: usize) ![]u8 {
 
 /// The inventory needs names, never the full undeltified payload.
 fn scanPayload(r: *Io.Reader, algo: o.Algo, h: Header) !o.Oid {
-    var hash = Hash.init(algo);
-    var hdr: [o.max_header_len]u8 = undefined;
-    if (h.kind) |kind| hash.update(o.header(&hdr, kind, h.size));
     var window: [std.compress.flate.max_window_len]u8 = undefined;
     var d = Inflate.init(r, .zlib, &window);
+    return consume(&d, algo, h, false, null);
+}
+fn consume(d: *Inflate, algo: o.Algo, h: Header, loose: bool, w: ?*Io.Writer) !o.Oid {
+    var hash = Hash.init(algo);
+    var hdr: [o.max_header_len]u8 = undefined;
     var adler: std.hash.Adler32 = .{};
+    if (h.kind) |kind| {
+        const bytes = o.header(&hdr, kind, h.size);
+        hash.update(bytes);
+        if (loose) adler.update(bytes);
+    }
     var left = h.size;
     var buf: [32768]u8 = undefined;
     while (true) {
@@ -59,6 +66,7 @@ fn scanPayload(r: *Io.Reader, algo: o.Algo, h: Header) !o.Oid {
         left -= n;
         adler.update(buf[0..n]);
         if (h.kind != null) hash.update(buf[0..n]);
+        if (w) |out| try out.writeAll(buf[0..n]);
         if (n < buf.len) break;
     }
     if (left != 0 or adler.adler != d.container_metadata.zlib.adler) return error.BadStream;
@@ -104,6 +112,37 @@ pub const Source = struct {
             obj.data = result;
         }
         return obj;
+    }
+    /// Only called for validated non-delta blobs. Publish the loose file
+    /// after checking both the input checksum and the reconstructed ID.
+    pub fn unpackBlob(s: Source, repo: *const @import("repo.zig").Repo, e: pack.Entry) !void {
+        var path: [80]u8 = undefined;
+        const name = repo.objectPath(&e.id, &path);
+        if (repo.commonDir().access(s.io, name, .{})) |_| return else |err| if (err != error.FileNotFound) return err;
+        var af = try repo.commonDir().createFileAtomic(s.io, name, .{
+            .permissions = @import("repo.zig").Repo.object_permissions,
+            .make_path = true,
+            .replace = false,
+        });
+        defer af.deinit(s.io);
+        var input: [8192]u8 = undefined;
+        var reader = s.readerAt(&input);
+        try reader.seekTo(e.offset);
+        const r = reader.input();
+        const h = try header(r, s.algo, e.offset);
+        var window: [std.compress.flate.max_window_len]u8 = undefined;
+        var d = Inflate.init(r, .zlib, &window);
+        var output: [65536]u8 = undefined;
+        var w = af.file.writer(s.io, &output);
+        var zbuf: [std.compress.flate.max_window_len]u8 = undefined;
+        var compressor = try std.compress.flate.Compress.init(&w.interface, &zbuf, .zlib, .default);
+        var hdr: [o.max_header_len]u8 = undefined;
+        try compressor.writer.writeAll(o.header(&hdr, .blob, e.size));
+        const id = try consume(&d, s.algo, h, false, &compressor.writer);
+        if (!id.eql(e.id)) return error.HashMismatch;
+        try compressor.finish();
+        try w.interface.flush();
+        af.link(s.io) catch |err| if (err != error.PathAlreadyExists) return err;
     }
     pub fn open(io: Io, dir: Io.Dir, path: []const u8, algo: o.Algo) !Source {
         return .{ .io = io, .file = try dir.openFile(io, path, .{}), .algo = algo };
@@ -307,5 +346,47 @@ pub const Sideband = struct {
             }
         }
         return n;
+    }
+};
+
+/// Large, undeltified blobs can be verified and recompressed without
+/// constructing an Object. A null writer is a graph walk, which needs only
+/// the verified kind. Loose input includes its canonical header in Adler32.
+pub const BlobSink = struct {
+    limit: usize,
+    writer: ?*Io.Writer,
+    pub fn forward(sink: BlobSink, src: Source, offset: ?u64, id: o.Oid) !bool {
+        var buf: [8192]u8 = undefined;
+        var reader = src.readerAt(&buf);
+        const r = reader.input();
+        var window: [std.compress.flate.max_window_len]u8 = undefined;
+        var d = Inflate.init(r, .zlib, &window);
+        const h: Header = if (offset) |pos| blk: {
+            try reader.seekTo(pos);
+            break :blk try header(r, id.algo, pos);
+        } else blk: {
+            const loose = try o.readHeader(&d);
+            break :blk .{ .kind = loose.kind, .size = loose.size };
+        };
+        if (h.kind != .blob or h.size <= sink.limit) return false;
+        var output_window: [std.compress.flate.max_window_len]u8 = undefined;
+        var compressor: std.compress.flate.Compress = undefined;
+        if (sink.writer) |w| {
+            var n = h.size;
+            var first: u8 = 0x30 | @as(u8, @intCast(n & 15));
+            n >>= 4;
+            while (n != 0) {
+                try w.writeByte(first | 128);
+                first = @intCast(n & 127);
+                n >>= 7;
+            }
+            try w.writeByte(first);
+            compressor = try .init(w, &output_window, .zlib, .default);
+        }
+        const actual = try consume(&d, id.algo, h, offset == null, if (sink.writer != null) &compressor.writer else null);
+        if (!actual.eql(id)) return error.HashMismatch;
+        if (offset == null and reader.logicalPos() != try src.length()) return error.TrailingGarbage;
+        if (sink.writer != null) try compressor.finish();
+        return true;
     }
 };

@@ -53,3 +53,19 @@ $G add sub && $G status --porcelain=v2 &&
 $G diff --cached && $G ls-files -s &&
 $G commit -qm update && $G fsck --strict
 '
+
+t scale.big-packed exact '
+git init -q &&
+git config core.bigFileThreshold 1k &&
+git config core.deltaBaseCacheLimit 0 &&
+for i in a b c; do printf "%0131072d%s" 0 "$i" | git hash-object -w --stdin; done >ids &&
+git pack-objects --window=0 .git/objects/pack/pack <ids &&
+git prune-packed &&
+$G pack-objects --stdout <ids >p.pack &&
+git index-pack p.pack >/dev/null &&
+git verify-pack -v p.idx | grep "^non delta:" &&
+git init -q fresh && cd fresh &&
+git config core.bigFileThreshold 1k &&
+$G unpack-objects -q <../p.pack &&
+while read id; do git cat-file blob "$id" | git hash-object --stdin; done <../ids
+'

@@ -202,7 +202,7 @@ fn parseHeader(hdr: []const u8) DecodeError!Header {
     return .{ .kind = kind, .size = size };
 }
 
-fn readHeader(d: *Decompress) DecodeError!Header {
+pub fn readHeader(d: *Decompress) DecodeError!Header {
     var hdr_buf: [max_header_len]u8 = undefined;
     var hdr_len: usize = 0;
     while (hdr_len < hdr_buf.len) {

@@ -38,14 +38,14 @@ fn show(c: *Ctx, algo: o.Algo) !void {
     }
 }
 const Mode = enum { quiet, verbose, stats };
-fn verify(c: *Ctx, algo: o.Algo, path: Str, mode: Mode) !void {
+fn verify(c: *Ctx, algo: o.Algo, path: Str, mode: Mode, limit: usize) !void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const idx = try index.parse(a, algo, try Dir.cwd().readFileAlloc(c.io, try suffix(c, path, "idx"), a, .unlimited));
     const src = try Source.open(c.io, Dir.cwd(), path, algo);
     defer src.close();
-    const p = try src.scan(a, 96 << 20);
+    const p = try src.scan(a, limit);
     try idx.verify(p);
     if (mode == .quiet) return;
     var histogram = [_]usize{0} ** (pack.max_depth + 1);
@@ -132,6 +132,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
             else => c.usage("show-index"),
         }
     }
+    const limit = if (r) |repo| repo.pack_cache.bases.limit else 96 << 20;
     const n = paths.items.len;
     const path: Str = if (n > 0) paths.items[0] else "";
     switch (cmd) {
@@ -144,7 +145,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
             var bad = false;
             for (paths.items) |name| {
                 const file = try suffix(c, name, "pack");
-                verify(c, algo, file, mode) catch |e| {
+                verify(c, algo, file, mode, limit) catch |e| {
                     try c.err.print("fatal: {s}: {s}\n", .{ file, @errorName(e) });
                     if (mode == .verbose) try c.out.print("{s}: bad\n", .{file});
                     bad = true;
@@ -163,7 +164,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
     }
     if (r == null and (cmd != .@"index-pack" or input)) c.die("not a git repository (or any of the parent directories): .git", .{});
     if (cmd == .@"count-objects") return count(c, &r.?, mode, human);
-    if (check) return verify(c, algo, path, .quiet);
+    if (check) return verify(c, algo, path, .quiet, limit);
     const writing = cmd == .@"pack-objects";
     if (stdout and !progress) return write.send(&r.?, try stdin(c), opt, c.out);
     const pipe = input or cmd == .@"unpack-objects";
@@ -175,7 +176,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         try data.receive(&reader.interface);
     }
     if (try data.length() < 12 + algo.len()) c.die("early EOF", .{});
-    const p = try data.scan(c.gpa, if (r) |repo| repo.pack_cache.bases.limit else 96 << 20);
+    const p = try data.scan(c.gpa, limit);
     if (cmd == .@"index-pack" and r != null and algo == r.?.algo) {
         // Only probe loose files here. Reopening and decoding a resident
         // pack for every entry would be quadratic on re-index.
@@ -201,6 +202,10 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         var writer = r.?;
         writer.gpa = std.heap.smp_allocator;
         if (!dry) for (p.entries, 0..) |e, slot| {
+            if (e.kind == .blob and e.depth == 0 and e.size > @min(16 << 20, writer.pack_cache.big_file)) {
+                try data.unpackBlob(&writer, e);
+                continue;
+            }
             const obj = try p.read(&writer.pack_cache.bases, slot);
             defer obj.deinit(writer.gpa);
             _ = try writer.writeObject(e.kind, obj.data);

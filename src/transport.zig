@@ -41,7 +41,7 @@ pub const Graph = struct {
         };
         var r = g.repo.*;
         r.gpa = std.heap.smp_allocator;
-        return r.readObject(&id);
+        return try @import("pack_store.zig").readOrStream(&r, id, null) orelse .{ .kind = .blob, .data = &.{} };
     }
     // Parent-only walks also serve as the fast-forward test.
     pub fn walk(g: *Graph, roots: []const Oid, parents: bool, output: ?*std.ArrayList(Oid)) !void {

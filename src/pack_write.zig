@@ -60,7 +60,7 @@ pub fn sendIds(repo: *const Repo, order: []const o.Oid, opt: Options, dest: *std
     var retained: usize = 0;
     const capacity = 16 << 20;
     for (order) |id| {
-        const obj = try reader.readObject(&id);
+        const obj = try @import("pack_store.zig").readOrStream(&reader, id, w) orelse continue;
         var kept = false;
         defer if (!kept) obj.deinit(reader.gpa);
         const eligible = opt.window != 0 and obj.data.len <= capacity and (obj.kind != .blob or obj.data.len <= repo.pack_cache.big_file);

@@ -37,7 +37,7 @@ pub const Repo = struct {
         if (repo.gitfile_root) |p| repo.gpa.free(p);
     }
 
-    fn objectPath(_: *const Repo, oid: *const Oid, buf: *[80]u8) []const u8 {
+    pub fn objectPath(_: *const Repo, oid: *const Oid, buf: *[80]u8) []const u8 {
         var hex_buf: [64]u8 = undefined;
         const hex = oid.hex(&hex_buf);
         return std.fmt.bufPrint(buf, "objects/{s}/{s}", .{ hex[0..2], hex[2..] }) catch unreachable;

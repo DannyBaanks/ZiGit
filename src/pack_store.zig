@@ -11,7 +11,26 @@ pub const Cache = struct {
     big_file: usize = 512 << 20,
 };
 
+const BlobSink = @import("pack_stream.zig").BlobSink;
+/// Null means the blob was streamed. Otherwise the caller owns the object.
+pub fn readOrStream(repo: *const Repo, id: o.Oid, w: ?*std.Io.Writer) !?o.Object {
+    const sink: BlobSink = .{ .limit = @min(16 << 20, repo.pack_cache.big_file), .writer = w };
+    var buf: [80]u8 = undefined;
+    if (Source.open(repo.io, repo.commonDir(), repo.objectPath(&id, &buf), repo.algo)) |src| {
+        defer src.close();
+        if (try sink.forward(src, null, id)) return null;
+        return try repo.readObject(&id);
+    } else |err| if (err != error.FileNotFound) return err;
+    var found: ?o.Oid = null;
+    const result = try lookupImpl(repo, id, "", &found, sink);
+    if (result == null and found == null) return error.MissingObject;
+    return result;
+}
+
 pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Object {
+    return lookupImpl(repo, id, prefix, found, null);
+}
+fn lookupImpl(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid, sink: ?BlobSink) !?o.Object {
     const cache = repo.pack_cache;
     var dir = repo.commonDir().openDir(repo.io, "objects/pack", .{ .iterate = true }) catch return null;
     defer dir.close(repo.io);
@@ -33,6 +52,10 @@ pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Ob
                     cache.bases.sum = idx.sum;
                 }
                 const src: Source = .{ .file = f, .io = repo.io, .algo = repo.algo };
+                if (sink) |dest| if (try dest.forward(src, row.offset, wanted)) {
+                    found.* = wanted;
+                    return null;
+                };
                 const obj = src.resolve(&cache.bases, idx, row.offset) catch break;
                 defer obj.deinit(std.heap.smp_allocator);
                 if (!o.hash(repo.algo, obj.kind, obj.data).eql(wanted)) break;
