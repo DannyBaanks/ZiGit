@@ -42,8 +42,10 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | `add`, `rm`, `status`, `check-ignore` (reglas de ignore) | parcial | ver `docs/f3/worktree.md` |
 | `init`, `commit`, `log`, `rev-list` | parcial | identidad implícita como git (FQDN por nombre canónico, gecos); ver `docs/f3/commit.md` |
 | `diff`, `diff-tree`, `diff-index`, `diff-files` | parcial | Myers (heurística de indentación), `--minimal`, `--patience`, `--histogram`, renombres y copias, `--stat`; falta diff combinado, etapas sin fusionar, color, pickaxe, `--check`, attributes; ver `docs/f4/diff.md` |
-| `checkout`, `switch`, `restore`, `reset`, `branch`, `checkout-index`, `read-tree -m` (1 y 2 árboles) | parcial | sin merge de 3 vías (F5), upstream tracking ni rollback entre archivos; ver `docs/f4/checkout.md` |
+| `checkout`, `switch`, `restore`, `reset`, `branch`, `checkout-index`, `read-tree -m` (1 y 2 árboles) | parcial | sin upstream tracking ni rollback entre archivos; ver `docs/f4/checkout.md` |
 | `show-index`, `verify-pack`, `index-pack`, `unpack-objects`, `pack-objects`, `count-objects` | parcial | ver `docs/f6/pack.md` |
+| `merge`, `merge-base`, `merge-file`, `read-tree -m` (3 vías), `cherry-pick`, `revert`, `rebase` | parcial | merge ort de dos cabezas con estado y recuperación; sin bases virtuales recursivas, renombres complejos ni conflictos dir/archivo; sin rebase interactivo, autostash, rerere ni backend apply; ver `docs/f5/merge.md` |
+| `ls-remote`, `clone`, `fetch`, `push`, `upload-pack`, `receive-pack` | parcial | transporte local (ruta y `file://`); servidor v0/v1/v2 probado contra git real; cliente solo protocolo v0; sin smart HTTP, shallow, partial clone, hooks ni mirror; ver `docs/f7/transport.md` |
 
 ## Divergencias conocidas
 
@@ -70,4 +72,10 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 
 - F3: fallos inyectados en refs y worktrees enlazados (`docs/f3/refsfaults.md`), `init/commit/log/rev-list` (`docs/f3/commit.md`), `add/rm/status/ignore` (`docs/f3/worktree.md`). F4: `diff*` (`docs/f4/diff.md`) y `checkout/switch/restore/reset/branch` (`docs/f4/checkout.md`). F6: packfiles (`docs/f6/pack.md`).
 - `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
+- Totales de la última corrida en `LEDGER.md`.
+
+## Gates F5 y F7 (integrados 2026-12-17)
+
+- F5: merge, cherry-pick, revert y rebase con sequencer y fallos inyectados (`docs/f5/merge.md`). F7: pkt-line, upload-pack/receive-pack y clientes locales (`docs/f7/transport.md`).
+- Los fallos de fetch/push se numeran por proceso, porque strace cuenta `when=` por proceso traceado.
 - Totales de la última corrida en `LEDGER.md`.
