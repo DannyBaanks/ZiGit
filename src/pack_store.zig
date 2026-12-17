@@ -6,7 +6,7 @@ const o = @import("object.zig");
 const Str = []const u8;
 
 pub const Cache = struct {
-    idx: search.Cache = .{},
+    idx: @import("perf_index.zig").Cache = .{},
     bases: @import("pack_cache.zig").Cache = .{},
     big_file: usize = 512 << 20,
 };
@@ -39,7 +39,7 @@ fn lookupImpl(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid, sink: 
         if (!std.mem.endsWith(u8, file.name, ".idx")) continue;
         const idx = cache.idx.load(dir, repo.io, file.name, repo.algo) catch continue;
         var buf: [64]u8 = undefined;
-        const start = search.lowerBound(idx.rows, if (id) |wanted| wanted.hex(&buf) else prefix);
+        const start = if (id) |wanted| idx.lowerBound(wanted) else search.lowerBound(idx.rows, prefix);
         for (idx.rows[start..]) |row| {
             if (id) |wanted| {
                 if (!row.id.eql(wanted)) break;

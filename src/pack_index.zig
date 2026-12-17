@@ -15,9 +15,21 @@ pub const Row = struct {
 pub const Index = struct {
     rows: []Row,
     sum: o.Oid,
+    fanout: *const [1024]u8,
+
+    pub fn lowerBound(idx: Index, id: o.Oid) usize {
+        const at = @as(usize, id.raw[0]) * 4;
+        var lo: usize = if (at == 0) 0 else word(idx.fanout, at - 4);
+        var hi: usize = word(idx.fanout, at);
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (std.mem.lessThan(u8, idx.rows[mid].id.bytes(), id.bytes())) lo = mid + 1 else hi = mid;
+        }
+        return lo;
+    }
+
     pub fn offsetOf(idx: Index, id: o.Oid) !u64 {
-        var buf: [64]u8 = undefined;
-        const at = @import("selfhost_index.zig").lowerBound(idx.rows, id.hex(&buf));
+        const at = idx.lowerBound(id);
         if (at == idx.rows.len or !idx.rows[at].id.eql(id)) return error.MissingBase;
         return idx.rows[at].offset;
     }
@@ -68,7 +80,7 @@ pub fn parse(a: A, algo: o.Algo, data: Str) !Index {
         total += c;
         if (word(fan, 4 * i) != total) return error.BadFanout;
     }
-    return .{ .rows = rows, .sum = o.Oid.fromBytes(algo, body[body.len - h ..]) };
+    return .{ .fanout = fan, .rows = rows, .sum = o.Oid.fromBytes(algo, body[body.len - h ..]) };
 }
 pub const Format = struct { version: u8 = 2, threshold: u32 = 0x7fffffff };
 pub const Files = struct { idx: Str, rev: Str };
