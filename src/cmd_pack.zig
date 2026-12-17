@@ -80,6 +80,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         rev = refs.boolean(cfg.get("pack", "writereverseindex"), true);
     }
     var paths: std.ArrayList(Str) = .empty;
+    var human = false;
     var mode: Mode = .quiet;
     var input = false;
     var dry = false;
@@ -117,7 +118,10 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
                 if (eq(arg, "-n")) dry = true else if (!eq(arg, "-q")) c.usage("unpack-objects [-n] [-q]");
             },
             .@"verify-pack", .@"count-objects" => {
-                if (eq(arg, "-v") or eq(arg, "--verbose")) mode = .verbose else if (cmd == .@"verify-pack" and (eq(arg, "-s") or eq(arg, "--stat-only"))) mode = .stats else c.usage("invalid option");
+                if (cmd == .@"count-objects" and (eq(arg, "-H") or eq(arg, "--human-readable") or eq(arg, "-vH") or eq(arg, "-Hv"))) {
+                    human = true;
+                    if (arg.len == 3) mode = .verbose;
+                } else if (eq(arg, "-v") or eq(arg, "--verbose")) mode = .verbose else if (cmd == .@"verify-pack" and (eq(arg, "-s") or eq(arg, "--stat-only"))) mode = .stats else c.usage("invalid option");
             },
             .@"pack-objects" => {
                 if (eq(arg, "--stdout")) stdout = true else if (eq(arg, "--delta-base-offset")) opt.ofs = true else if (eq(arg, "--progress")) progress = true else if (starts(arg, "--window=")) opt.window = @intCast(@max(0, try std.fmt.parseInt(i32, arg[9..], 10))) else if (starts(arg, "--depth=")) opt.depth = @intCast(@max(0, try std.fmt.parseInt(i32, arg[8..], 10))) else if (!eq(arg, "-q") and !eq(arg, "--quiet")) c.usage("pack-objects [--stdout | base]");
@@ -155,7 +159,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
         else => if (n != 0) c.usage("unexpected argument"),
     }
     if (r == null and (cmd != .@"index-pack" or input)) c.die("not a git repository (or any of the parent directories): .git", .{});
-    if (cmd == .@"count-objects") return count(c, &r.?, mode);
+    if (cmd == .@"count-objects") return count(c, &r.?, mode, human);
     if (check) return verify(c, algo, path, .quiet);
     const writing = cmd == .@"pack-objects";
     const data = if (writing) try write.encode(&r.?, try stdin(c), opt) else if (input or cmd == .@"unpack-objects") try stdin(c) else try Dir.cwd().readFileAlloc(c.io, path, c.gpa, .limited(pack.limit));
@@ -220,7 +224,7 @@ fn execute(c: *Ctx, cmd: Command, args: Args) !void {
     };
     try c.out.print("{s}{x}\n", .{ if (!input) "" else if (kept) "keep\t" else "pack\t", p.sum.bytes() });
 }
-fn count(c: *Ctx, r: *const repo_mod.Repo, mode: Mode) !void {
+fn count(c: *Ctx, r: *const repo_mod.Repo, mode: Mode, human: bool) !void {
     var objects = try r.commonDir().openDir(c.io, "objects", .{ .iterate = true });
     defer objects.close(c.io);
     var ids: std.AutoHashMapUnmanaged(o.Oid, void) = .empty;
@@ -290,6 +294,8 @@ fn count(c: *Ctx, r: *const repo_mod.Repo, mode: Mode) !void {
             size += st.blocks * 512;
         }
     }
-    if (mode == .quiet) return c.out.print("{d} objects, {d} kilobytes\n", .{ loose, size / 1024 });
-    try c.out.print("count: {d}\nsize: {d}\nin-pack: {d}\npacks: {d}\nsize-pack: {d}\nprune-packable: {d}\ngarbage: {d}\nsize-garbage: {d}\n", .{ loose, size / 1024, entries, packs, bytes / 1024, redundant, garbage, waste / 1024 });
+    const display = @import("maint_size.zig").display;
+    const total = try display(c.gpa, size, human);
+    if (mode == .quiet) return c.out.print("{d} objects, {s}{s}\n", .{ loose, total, if (human) "" else " kilobytes" });
+    try c.out.print("count: {d}\nsize: {s}\nin-pack: {d}\npacks: {d}\nsize-pack: {s}\nprune-packable: {d}\ngarbage: {d}\nsize-garbage: {s}\n", .{ loose, total, entries, packs, try display(c.gpa, bytes, human), redundant, garbage, try display(c.gpa, waste, human) });
 }
