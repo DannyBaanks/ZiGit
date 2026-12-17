@@ -384,10 +384,14 @@ echo "$BLOB" | git pack-objects --stdout >"$ROOT/input.pack" || exit 2
 echo "$BLOB" >"$ROOT/pack.ids"
 git update-ref HEAD "$(git commit-tree "$TREE" -m bundle)" &&
 git bundle create "$ROOT/input.bundle" HEAD || exit 2
-for pack_op in index-pack pack-objects unbundle; do
+printf 'blob\nmark :1\ndata 4\npack\ndone\n' >"$ROOT/input.fast"
+for pack_op in index-pack pack-objects unbundle fast-import; do
 if [[ $pack_op == index-pack ]]; then
     pack_args=(index-pack --stdin)
     pack_input=$ROOT/input.pack
+elif [[ $pack_op == fast-import ]]; then
+    pack_args=(fast-import --quiet)
+    pack_input=$ROOT/input.fast
 elif [[ $pack_op == unbundle ]]; then
     pack_args=(bundle unbundle -)
     pack_input=$ROOT/input.bundle

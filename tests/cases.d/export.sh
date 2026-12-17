@@ -90,3 +90,82 @@ t export.bundle-sha256 exact '
 git init -q --object-format=sha256 && echo hi >a && git add a && git commit -qm hi &&
 $G bundle create b --all && head -n4 b && git bundle verify b'
 t export.bundle-stdin-verify exact "$export_fixture"'git bundle create b HEAD && $G bundle verify - <b'
+
+t export.fast-export exact "$export_fixture"'$G fast-export HEAD'
+t export.fast-original exact "$export_fixture"'$G fast-export --show-original-ids HEAD'
+t export.fast-range exact "$export_fixture"'$G fast-export HEAD~..master'
+t export.fast-range-parents exact "$export_fixture"'$G fast-export --reference-excluded-parents HEAD~..HEAD'
+t export.fast-full exact "$export_fixture"'$G fast-export --no-data --full-tree --use-done-feature HEAD'
+t export.fast-marks exact "$export_fixture"'$G fast-export --export-marks=m HEAD && cat m && $G fast-export --import-marks=m HEAD'
+t export.fast-tag exact "$export_fixture"'git tag -am message ann && $G fast-export --mark-tags HEAD ann'
+t export.fast-all exact "$export_fixture"'$G fast-export --all'
+t export.fast-progress exact "$export_fixture"'$G fast-export --progress=2 HEAD'
+t export.fast-roundtrip exact "$export_fixture"'
+git init -q --bare dest &&
+$G fast-export --all | git -C dest fast-import --quiet &&
+git -C dest show-ref && git -C dest fsck --strict'
+t export.fast-import exact "$export_fixture"'
+git tag -am message ann &&
+git init -q --bare dest &&
+git fast-export --all --show-original-ids --use-done-feature |
+$G -C dest fast-import --quiet --export-marks=m &&
+git -C dest show-ref && cat dest/m && git -C dest fsck --strict'
+fast_input='
+git init -q --bare dest &&
+cat >stream <<EOF
+feature done
+option git quiet
+blob
+mark :1
+data 3
+abc
+commit refs/heads/master
+mark :2
+committer A <a@example.com> 1112912053 -0700
+data <<MSG
+first
+MSG
+M 100644 :1 dir/a
+M 755 inline run
+data 2
+hi
+
+checkpoint
+cat-blob :1
+get-mark :2
+ls :2 dir/a
+ls :2 absent
+reset refs/heads/side
+from :2
+
+commit refs/heads/master
+committer B <b@example.com> 1112912054 -0700
+data 3
+two
+from :2
+C dir/a copy
+R run go
+D dir
+
+progress imported
+done
+EOF
+'
+t export.fast-queries exact "$fast_input"'
+$G -C dest fast-import --quiet --export-marks=m <stream &&
+cat dest/m && git -C dest show-ref && git -C dest ls-tree -r HEAD && git -C dest fsck --strict'
+t export.fast-import-marks exact "$fast_input"'
+git -C dest fast-import --quiet --export-marks=m <stream &&
+printf "reset refs/heads/other\nfrom :2\n\ndone\n" |
+$G -C dest fast-import --quiet --import-marks=m &&
+git -C dest show-ref'
+t export.fast-rfc exact '
+git init -q --bare dest &&
+printf "commit refs/heads/master\ncommitter Name <n@example.com> Thu, 7 Apr 2005 15:27:00 -0700\ndata 1\nx\ndone\n" |
+$G -C dest fast-import --quiet --date-format=rfc2822 &&
+git -C dest cat-file commit master'
+t export.fast-force exact "$export_fixture"'
+git init -q --bare dest &&
+git fast-export HEAD | git -C dest fast-import --quiet &&
+printf "reset refs/heads/master\nfrom %s\ndone\n" "$(git rev-parse HEAD~)" |
+$G -C dest fast-import --quiet --force && git -C dest show-ref'

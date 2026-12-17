@@ -167,7 +167,17 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
-        if (!options or !starts(arg, "-")) try words.append(c.gpa, arg) else if (eq(arg, "--")) options = false else if (eq(arg, "--list") or eq(arg, "-l")) list = true else if (eq(arg, "--verbose") or eq(arg, "-v")) verbose = true else if (eq(arg, "--worktree-attributes")) work = true else if (arg.len == 2 and std.ascii.isDigit(arg[1])) level = arg[1] - '0' else {
+        if (!options or !starts(arg, "-")) {
+            try words.append(c.gpa, arg);
+        } else if (eq(arg, "--")) {
+            options = false;
+        } else if (eq(arg, "--list") or eq(arg, "-l")) {
+            list = true;
+        } else if (eq(arg, "--verbose") or eq(arg, "-v")) {
+            verbose = true;
+        } else if (eq(arg, "--worktree-attributes")) {
+            work = true;
+        } else if (arg.len == 2 and std.ascii.isDigit(arg[1])) level = arg[1] - '0' else {
             const split = mem.indexOfScalar(u8, arg, '=');
             const key = arg[0 .. split orelse arg.len];
             const val: Str = if (split) |at| arg[at + 1 ..] else blk: {
@@ -175,7 +185,17 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
                 if (i == args.len) return error.Usage;
                 break :blk args[i];
             };
-            if (eq(key, "-o") or eq(key, "--output")) output = val else if (eq(key, "--format")) format = val else if (eq(key, "--prefix")) prefix = val else if (eq(key, "--remote")) remote = val else if (eq(key, "--mtime")) time = timestamp(val) catch c.die("Not a valid timestamp: {s}", .{val}) else if (eq(key, "--add-virtual-file")) try extra.append(c.gpa, try virtual(c, val)) else if (eq(key, "--add-file")) {
+            if (eq(key, "-o") or eq(key, "--output")) {
+                output = val;
+            } else if (eq(key, "--format")) {
+                format = val;
+            } else if (eq(key, "--prefix")) {
+                prefix = val;
+            } else if (eq(key, "--remote")) {
+                remote = val;
+            } else if (eq(key, "--mtime")) time = timestamp(val) catch c.die("Not a valid timestamp: {s}", .{val}) else if (eq(key, "--add-virtual-file")) {
+                try extra.append(c.gpa, try virtual(c, val));
+            } else if (eq(key, "--add-file")) {
                 const st = Io.Dir.cwd().statFile(c.io, val, .{}) catch c.die("File not found: {s}", .{val});
                 if (st.kind != .file) c.die("Not a regular file: {s}", .{val});
                 const data = try Io.Dir.cwd().readFileAlloc(c.io, val, c.gpa, .unlimited);

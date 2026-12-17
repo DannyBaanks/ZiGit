@@ -2073,3 +2073,50 @@ t6020.22 Bundle creation has no progress meter.
 t6020.23 Requires a TTY to check progress suppression.
 t6020.24 Bundle creation has no progress meter.
 t6020.8 --since header matches, but non-thin output lacks the four extra delta bases counted after --fix-thin.
+t9300.15 Transport validation rejects the fixture’s empty committer name.
+t9300.22 Transport validation rejects the fixture’s empty committer name.
+t9300.25 Transport validation rejects the fixture’s empty committer name.
+t9300.21 Fast-import accepts only fully qualified refs.
+t9300.24 Transport validation rejects a noncanonical timezone.
+t9300.47 Rejected non-fast-forward cancels the entire ref transaction including other.
+t9300.55 Pack edge reporting is unsupported.
+t9300.56 Pack edge reporting is unsupported.
+t9300.94 Series Q depends on note modifications outside the import subset.
+t9300.95 Series Q depends on note modifications outside the import subset.
+t9300.96 Series Q depends on note modifications outside the import subset.
+t9300.97 Series Q depends on note modifications outside the import subset.
+t9300.98 Series Q depends on note modifications outside the import subset.
+t9300.99 Series Q depends on note modifications outside the import subset.
+t9300.100 Series Q depends on note modifications outside the import subset.
+t9300.101 Series Q depends on note modifications outside the import subset.
+t9300.102 Series Q depends on note modifications outside the import subset.
+t9300.103 Series Q depends on note modifications outside the import subset.
+t9300.104 Series Q depends on note modifications outside the import subset.
+t9300.105 Series Q depends on note modifications outside the import subset.
+t9300.106 Series Q depends on note modifications outside the import subset.
+t9300.107 Series Q depends on note modifications outside the import subset.
+t9300.108 Series Q depends on note modifications outside the import subset.
+t9300.109 Series Q depends on note modifications outside the import subset.
+t9300.110 Series Q depends on note modifications outside the import subset.
+t9300.111 Series Q depends on note modifications outside the import subset.
+t9300.112 Series Q depends on note modifications outside the import subset.
+t9300.113 Series Q depends on note modifications outside the import subset.
+t9300.114 Series Q depends on note modifications outside the import subset.
+t9300.164 Malformed note modification diagnostics require the N command.
+t9300.165 Malformed note modification diagnostics require the N command.
+t9300.166 Malformed note modification diagnostics require the N command.
+t9300.167 Malformed note modification diagnostics require the N command.
+t9300.192 The stream parser tolerates extra blank lines.
+t9300.195 Cross-repository submodule OID rewriting is unsupported.
+t9350.22 Copy detection emits file modifications instead of C directives.
+t9350.26 No rewriting of tag targets through path-limited history.
+t9350.27 No rewriting of tag targets through path-limited history.
+t9350.28 No rewriting of tag targets through path-limited history.
+t9350.29 Upstream TODO for revisions lacking exact refs.
+t9350.35 Export walker requires tags that peel to commits.
+t9350.36 Export walker requires tags that peel to commits.
+t9350.37 Export walker requires tags that peel to commits.
+t9350.38 Export walker requires tags that peel to commits.
+t9350.39 Export walker requires tags that peel to commits.
+t9350.40 Nested tag ordering and references are incomplete.
+t9350.51 First-parent limitation after the path separator is unsupported.

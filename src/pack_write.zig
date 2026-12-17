@@ -47,6 +47,10 @@ pub fn send(repo: *const Repo, input: Str, opt: Options, dest: *std.Io.Writer) !
     return sendIds(repo, order.items, opt, dest);
 }
 pub fn sendIds(repo: *const Repo, order: []const o.Oid, opt: Options, dest: *std.Io.Writer) !void {
+    return sendObjects(repo, order, null, opt, dest);
+}
+/// Fast-import owns the staged object data until pack publication.
+pub fn sendObjects(repo: *const Repo, order: []const o.Oid, objects: ?[]const o.Object, opt: Options, dest: *std.Io.Writer) !void {
     const a = repo.gpa;
     var items: std.ArrayList(Item) = .empty;
     var buf: [65536]u8 = undefined;
@@ -59,8 +63,8 @@ pub fn sendIds(repo: *const Repo, order: []const o.Oid, opt: Options, dest: *std
     defer for (items.items) |it| it.obj.deinit(reader.gpa);
     var retained: usize = 0;
     const capacity = 16 << 20;
-    for (order) |id| {
-        const obj = try @import("pack_store.zig").readOrStream(&reader, id, w) orelse continue;
+    for (order, 0..) |id, i| {
+        const obj = if (objects) |staged| o.Object{ .kind = staged[i].kind, .data = try reader.gpa.dupe(u8, staged[i].data) } else try @import("pack_store.zig").readOrStream(&reader, id, w) orelse continue;
         var kept = false;
         defer if (!kept) obj.deinit(reader.gpa);
         const eligible = opt.window != 0 and obj.data.len <= capacity and (obj.kind != .blob or obj.data.len <= repo.pack_cache.big_file);

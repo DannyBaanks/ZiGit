@@ -189,7 +189,11 @@ fn create(c: *Ctx, path: Str, version: ?u8, args: Args) !void {
             if (eq(arg, "--since")) {
                 filter.since = try date(c, args[i]);
             } else limit = try std.fmt.parseInt(usize, args[i], 10);
-        } else if (starts(arg, "--max-count=")) limit = try std.fmt.parseInt(usize, arg[12..], 10) else if (arg.len > 1 and arg[0] == '-' and std.ascii.isDigit(arg[1])) limit = try std.fmt.parseInt(usize, arg[1..], 10) else if (starts(arg, "--since=")) {
+        } else if (starts(arg, "--max-count=")) {
+            limit = try std.fmt.parseInt(usize, arg[12..], 10);
+        } else if (arg.len > 1 and arg[0] == '-' and std.ascii.isDigit(arg[1])) {
+            limit = try std.fmt.parseInt(usize, arg[1..], 10);
+        } else if (starts(arg, "--since=")) {
             filter.since = try date(c, arg[8..]);
         } else try revision(c, &set, arg, ignore);
     }
