@@ -265,7 +265,7 @@ t1300.174  leading git -c would run built Git instead of ZiGit
 t1300.175  leading git -c would run built Git instead of ZiGit
 t1300.184  --blob is unsupported
 t1300.185  --blob is unsupported
-t1300.187  separate config.worktree and leading git -c are unsupported
+t1300.187  leading git -c would run built Git instead of ZiGit
 t1300.188  --blob is unsupported
 t1300.191  leading git -c would run built Git instead of ZiGit
 t1300.195  alias dispatch is handled by built Git

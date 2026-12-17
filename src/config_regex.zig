@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Str = []const u8;
+const Class = enum { alpha, alnum, digit, space, lower, upper, blank, xdigit, cntrl, graph, print, punct };
 const Set = std.StaticBitSet(256);
 const Error = error{InvalidPattern} || Allocator.Error;
 const Op = struct {
@@ -100,7 +101,7 @@ const Builder = struct {
                     var op: Op = .{ .kind = .byte, .next = b.code.items.len + 1 };
                     if (b.eat('^')) op.kind = .bol else if (b.eat('$')) op.kind = .eol else if (b.eat('.')) op.bytes = Set.initFull() else if (b.eat('[')) op.bytes = try b.bracket() else {
                         if (b.eat('\\')) {
-                            if (b.i == b.s.len) return error.InvalidPattern;
+                            if (b.i == b.s.len or std.ascii.isDigit(b.s[b.i])) return error.InvalidPattern;
                         } else if (std.mem.indexOfScalar(u8, "*+?", b.s[b.i]) != null) return error.InvalidPattern;
                         op.bytes.set(b.s[b.i]);
                         b.i += 1;
@@ -114,7 +115,7 @@ const Builder = struct {
                         b.code.items[before].kind = .split;
                         b.code.items[before].alt = b.code.items.len;
                     }
-                }
+                } else if (b.eat('{')) try b.interval(before);
             }
             _ = try b.emit(.{ .kind = .jump, .next = exit });
             if (!b.eat('|')) break;
@@ -125,6 +126,42 @@ const Builder = struct {
         }
         b.code.items[exit].next = b.code.items.len;
     }
+    fn number(b: *Builder) Error!usize {
+        const start = b.i;
+        while (b.i < b.s.len and std.ascii.isDigit(b.s[b.i])) b.i += 1;
+        if (start == b.i) return error.InvalidPattern;
+        return std.fmt.parseInt(u15, b.s[start..b.i], 10) catch error.InvalidPattern;
+    }
+
+    // Each atom starts with a jump. For an optional copy, change it to
+    // a split whose second arm skips the copy. Bound nested expansions.
+    fn interval(b: *Builder, start: usize) Error!void {
+        const min = try b.number();
+        const max: ?usize = if (b.eat(',')) (if (b.i < b.s.len and b.s[b.i] == '}') null else try b.number()) else min;
+        if (!b.eat('}') or (max != null and max.? < min)) return error.InvalidPattern;
+        const copies = max orelse @max(min, 1);
+        const width = b.code.items.len - start;
+        if (copies * width > 262144) return error.InvalidPattern;
+        if (copies == 0) {
+            b.code.shrinkRetainingCapacity(start);
+            return;
+        }
+        for (1..copies) |n| {
+            for (start..start + width) |pc| {
+                var op = b.code.items[pc];
+                op.next += n * width;
+                if (op.kind == .split) op.alt += n * width;
+                _ = try b.emit(op);
+            }
+        }
+        if (max == null) _ = try b.emit(.{ .kind = .split, .next = start + (copies - 1) * width + 1, .alt = b.code.items.len + 1 });
+        for (min..copies) |n| {
+            const pc = start + n * width;
+            b.code.items[pc].kind = .split;
+            b.code.items[pc].alt = if (max == null) b.code.items.len else pc + width;
+        }
+    }
+
     fn bracket(b: *Builder) Error!Set {
         const invert = b.eat('^');
         var bytes = Set.initEmpty();
@@ -141,7 +178,20 @@ const Builder = struct {
                 const class = b.s[b.i..end];
                 for (0..128) |j| {
                     const x: u8 = @intCast(j);
-                    const ok = if (std.mem.eql(u8, class, "alpha")) std.ascii.isAlphabetic(x) else if (std.mem.eql(u8, class, "alnum")) std.ascii.isAlphanumeric(x) else if (std.mem.eql(u8, class, "digit")) std.ascii.isDigit(x) else if (std.mem.eql(u8, class, "space")) std.ascii.isWhitespace(x) else if (std.mem.eql(u8, class, "lower")) std.ascii.isLower(x) else if (std.mem.eql(u8, class, "upper")) std.ascii.isUpper(x) else return error.InvalidPattern;
+                    const ok = switch (std.meta.stringToEnum(Class, class) orelse return error.InvalidPattern) {
+                        .alpha => std.ascii.isAlphabetic(x),
+                        .alnum => std.ascii.isAlphanumeric(x),
+                        .digit => std.ascii.isDigit(x),
+                        .space => std.ascii.isWhitespace(x),
+                        .lower => std.ascii.isLower(x),
+                        .upper => std.ascii.isUpper(x),
+                        .blank => x == ' ' or x == '\t',
+                        .xdigit => std.ascii.isHex(x),
+                        .cntrl => x < 32 or x == 127,
+                        .graph => x > 32 and x < 127,
+                        .print => x >= 32 and x < 127,
+                        .punct => x > 32 and x < 127 and !std.ascii.isAlphanumeric(x),
+                    };
                     if (ok) bytes.set(j);
                 }
                 b.i = end + 2;

@@ -9,7 +9,7 @@ const Str = []const u8;
 const cwd = std.Io.Dir.cwd();
 const path = std.fs.path;
 const Action = enum { get, all, regexp, list, set, add, replace, unset, unset_all, rename, remove };
-const Scope = enum { system, global, local, command };
+const Scope = enum { system, global, local, worktree, command };
 const Type = enum { raw, boolean, int, mixed, path };
 const Source = struct {
     file: ?Str = null,
@@ -65,6 +65,8 @@ const Command = struct {
     result: std.Io.Writer.Allocating = undefined,
     local: ?Str = null,
     prefix: Str = "",
+    per_tree: bool = false,
+    worktree: ?Str = null,
 
     fn fail(c: *Command, code: u8, comptime fmt: Str, args: anytype) error{Reported} {
         c.status = code;
@@ -112,10 +114,38 @@ const Command = struct {
             if (cut != opt.len) return c.usage("unexpected option value");
             if (eq(opt, "--local") or eq(opt, "--worktree")) {
                 try c.select(.local);
-            } else if (eq(opt, "--system")) try c.select(.system) else if (eq(opt, "--global")) try c.select(.global) else if (eq(opt, "--null") or eq(opt, "-z")) c.nul = true else if (eq(opt, "--name-only")) c.names = true else if (eq(opt, "--show-scope")) c.scope = true else if (eq(opt, "--show-origin")) c.origin = true else if (eq(opt, "--includes")) c.includes = true else if (eq(opt, "--no-includes")) c.includes = false else if (eq(opt, "--fixed-value")) c.fixed = true else if (eq(opt, "--no-type")) c.kind = .raw else if (eq(opt, "--bool") or eq(opt, "--int") or eq(opt, "--bool-or-int") or eq(opt, "--path")) try c.setType(opt[2..]) else {
+                c.per_tree = eq(opt, "--worktree");
+            } else if (eq(opt, "--global")) {
+                try c.select(.global);
+            } else if (eq(opt, "--system")) {
+                try c.select(.system);
+            } else if (eq(opt, "--null") or eq(opt, "-z")) {
+                c.nul = true;
+            } else if (eq(opt, "--name-only")) {
+                c.names = true;
+            } else if (eq(opt, "--show-origin")) {
+                c.origin = true;
+            } else if (eq(opt, "--show-scope")) {
+                c.scope = true;
+            } else if (eq(opt, "--includes") or eq(opt, "--no-includes")) {
+                c.includes = eq(opt, "--includes");
+            } else if (eq(opt, "--fixed-value")) {
+                c.fixed = true;
+            } else if (eq(opt, "--no-type")) {
+                c.kind = .raw;
+            } else if (eq(opt, "--bool") or eq(opt, "--int") or eq(opt, "--bool-or-int") or eq(opt, "--path")) {
+                try c.setType(opt[2..]);
+            } else {
                 if (action != null) return c.usage("only one action at a time");
                 if (eq(opt, "-zl") or eq(opt, "-lz")) c.nul = true;
-                action = if (eq(opt, "--get")) .get else if (eq(opt, "--get-all")) .all else if (eq(opt, "--get-regexp")) .regexp else if (eq(opt, "--list") or eq(opt, "-l") or eq(opt, "-lz") or eq(opt, "-zl")) .list else if (eq(opt, "--add")) .add else if (eq(opt, "--replace-all")) .replace else if (eq(opt, "--unset")) .unset else if (eq(opt, "--unset-all")) .unset_all else if (eq(opt, "--rename-section")) .rename else if (eq(opt, "--remove-section")) .remove else return c.usage("unknown option");
+                const actions = std.StaticStringMap(Action).initComptime(.{
+                    .{ "--get", .get },               .{ "--get-all", .all },         .{ "--get-regexp", .regexp },
+                    .{ "--list", .list },             .{ "-l", .list },               .{ "-lz", .list },
+                    .{ "-zl", .list },                .{ "--add", .add },             .{ "--replace-all", .replace },
+                    .{ "--unset", .unset },           .{ "--unset-all", .unset_all }, .{ "--rename-section", .rename },
+                    .{ "--remove-section", .remove },
+                });
+                action = actions.get(opt) orelse return c.usage("unknown option");
             }
         }
         const rest = args[i..];
@@ -197,15 +227,18 @@ const Command = struct {
                     c.prefix = here[root.len + 1 ..];
                     c.local = try path.join(c.a, &.{ d, "config" });
                 }
-            } else c.local = try path.join(c.a, &.{ d, "config" });
+            } else c.local = if (eq(here, d)) "config" else try path.join(c.a, &.{ d, "config" });
         } else |_| {}
         if (c.local) |f| {
             if (cwd.readFileAlloc(c.ctx.io, f, c.a, .unlimited)) |bytes| {
                 var conf = try cfg.parsePrefix(c.a, bytes);
                 defer conf.deinit(c.a);
                 if (conf.bad_line) |line| return c.badLine(.{ .file = c.display(f) }, line);
+                if (conf.get("extensions", "worktreeconfig")) |v| {
+                    if (cfg.boolWord(v) orelse eq(v, "1")) c.worktree = try c.fmtAlloc("{s}.worktree", .{f});
+                }
             } else |_| {}
-        } else if (c.selected == .local) return c.fail(128, "fatal: --local can only be used inside a git repository", .{});
+        } else if (c.selected == .local) return c.fail(128, "fatal: {s} can only be used inside a git repository", .{if (c.per_tree) "--worktree" else "--local"});
     }
     fn display(c: *Command, file: Str) Str {
         if (c.prefix.len != 0 and eq(file, c.local.?)) return ".git/config";
@@ -219,6 +252,7 @@ const Command = struct {
             .get, .all, .regexp, .list => false,
             else => true,
         };
+        if (write and c.origin) return c.usage("--show-origin is only applicable to --get, --get-all, --get-regexp, and --list");
         try c.patterns(rest, write);
         const system = c.env("GIT_CONFIG_SYSTEM") orelse "/etc/gitconfig";
         const home = c.env("HOME");
@@ -229,7 +263,8 @@ const Command = struct {
         if (c.selected != null or write) {
             const scope = c.selected orelse .local;
             const file = switch (scope) {
-                .local => c.local orelse return c.fail(128, "fatal: not in a git directory", .{}),
+                .worktree => unreachable,
+                .local => if (c.per_tree and c.worktree != null) c.worktree.? else c.local orelse return c.fail(128, "fatal: not in a git directory", .{}),
                 .system => system,
                 .global => if (xdg != null and c.exists(xdg.?) and (global == null or !c.exists(global.?))) xdg.? else global orelse return c.fail(128, "fatal: $HOME not set", .{}),
                 .command => c.file.?,
@@ -245,9 +280,13 @@ const Command = struct {
             if (xdg) |x| try c.load(.{ .file = x, .scope = .global }, 0);
             if (global) |g| try c.load(.{ .file = g, .scope = .global }, 0);
             if (c.local) |f| try c.load(.{ .file = f, .scope = .local }, 0);
+            if (c.worktree) |f| try c.load(.{ .file = f, .scope = .worktree }, 0);
             try c.environment();
         }
-        if (!c.found) if (c.fallback) |v| try c.record(.{}, c.key, v, 0);
+        if (!c.found) if (c.fallback) |v| {
+            c.filter = .{};
+            try c.record(.{}, c.key, v, 0);
+        };
         try c.ctx.out.writeAll(c.result.written());
         return if (c.found or c.action == .list) 0 else 1;
     }
@@ -265,7 +304,7 @@ const Command = struct {
         if (source.scope == .command and c.prefix.len != 0 and !stdin and !path.isAbsolute(f)) src.file = try path.join(c.a, &.{ c.prefix, f });
         if (source.scope == .local and c.prefix.len != 0 and depth > 0) {
             const root = path.dirname(path.dirname(c.local.?).?).?;
-            if (starts(f, root)) src.file = f[root.len + 1 ..];
+            if (f.len > root.len and starts(f, root) and f[root.len] == '/') src.file = f[root.len + 1 ..];
         }
         const text = if (stdin) c.ctx.readStdin() else cwd.readFileAlloc(c.ctx.io, f, c.a, .unlimited) catch |err| {
             if (depth == 0 and c.selected != null and c.action == .list) return c.fail(128, "fatal: unable to read config file '{s}': {s}", .{ src.file.?, reason(err) });
@@ -275,7 +314,10 @@ const Command = struct {
         for (conf.entries.items) |e| {
             try c.record(src, e.name, if (e.implicit) null else e.value, e.line);
             if ((c.includes orelse (c.selected == null)) and eq(e.name, "include.path")) {
-                if (e.implicit) return c.badLine(src, e.line);
+                if (e.implicit) {
+                    try c.ctx.err.writeAll("error: missing value for 'include.path'\n");
+                    return c.badLine(src, e.line);
+                }
                 const expanded = try c.expand(e.value);
                 const target = if (path.isAbsolute(expanded)) expanded else if (stdin) return c.fail(128, "error: relative config includes must come from files\nfatal: bad config line {d} in standard input", .{e.line}) else if (path.dirname(f)) |dir| try path.join(c.a, &.{ dir, expanded }) else expanded;
                 if (depth >= 10) return c.fail(128, "fatal: exceeded maximum include depth (10) while including\n\t{s}\nfrom\n\t{s}\nThis might be due to circular includes.", .{ target, f });
@@ -347,7 +389,7 @@ const Command = struct {
         if (c.key_re) |re| {
             if (!re.matches(key)) return;
         } else if (c.action != .list and !eq(c.key, key)) return;
-        if (!c.filter.matches(value orelse "") and line != 0) return;
+        if (!c.filter.matches(value orelse "")) return;
         const v = if (c.action == .list or c.names) value else try c.convert(src, key, value, line, false);
         c.found = true;
         if (c.action == .get) c.result.writer.end = 0;

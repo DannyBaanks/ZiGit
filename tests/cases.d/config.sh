@@ -100,3 +100,13 @@ t config.lock exact 'git init -q && echo busy >.git/config.lock && $G config x.a
 t config.global-write exact 'export GIT_CONFIG_GLOBAL=$PWD/gitconfig && $G config --global x.y v && cat gitconfig'
 t config.xdg-write exact 'unset GIT_CONFIG_GLOBAL && export HOME=$PWD && mkdir -p .config/git && touch .config/git/config && $G config --global x.y v && cat .config/git/config'
 t config.symlink exact 'ln -s target cfg && $G config -f cfg x.y v && test -L cfg && cat target'
+t config.counted-pattern exact 'printf "[x]\ny=a\ny=aa\ny=aaa\ny=abab\n" >cfg && $G config -f cfg --get-all x.y "^(a{2,3}|(ab){2,})$"'
+t config.bad-count exact '$G config --get-regexp "x{3,2}"'
+t config.bare-origin exact 'git init -q --bare repo.git && cd repo.git && $G config --local --show-origin -l'
+t config.empty-header-comment exact 'printf "[s] # preserve\n[next]\n" >cfg && $G config -f cfg s.a v && cat cfg'
+t config.missing-include-value exact 'printf "[include]\npath\n" >cfg && $G config -f cfg --includes -l'
+t config.env-filter exact 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=x.y GIT_CONFIG_VALUE_0=one $G config --get-all x.y "^two"'
+t config.malformed-global exact 'printf "[broken\n" >global && GIT_CONFIG_GLOBAL=global $G config --list'
+t config.worktree exact 'git init -q && git config core.repositoryformatversion 1 && git config extensions.worktreeconfig true &&
+	$G config --worktree foo.bar abc && cat .git/config.worktree && $G config --show-origin --show-scope --get foo.bar'
+t config.origin-write exit 'git init -q && $G config --show-origin x.y no'

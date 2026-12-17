@@ -162,7 +162,7 @@ const Parser = struct {
         if (commented) p.comment();
         if (p.peek() == '\n') p.newline();
         const n = p.cfg.entries.items.len;
-        try p.cfg.sections.append(p.a, .{ .name = name, .spelling = spelling, .start = start, .close = close, .insert = p.i, .first = n, .last = n, .commented = commented, .preceded_by_comment = p.after_comment });
+        try p.cfg.sections.append(p.a, .{ .name = name, .spelling = spelling, .start = start, .close = close, .insert = if (close < p.text.len and (p.text[close] == '\n' or p.text[close] == '\r')) p.i else close, .first = n, .last = n, .commented = commented, .preceded_by_comment = p.after_comment });
         p.after_comment = false;
     }
 
