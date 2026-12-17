@@ -516,6 +516,7 @@ pub const Transaction = struct {
     force_log: bool = false,
     pack_on_delete: bool = false,
     // Branch copy/rename inherits the source history before appending.
+    replace_log: ?struct { dest: Str, data: Str, previous: Str } = null,
     inherit_log: ?struct { dest: Str, history: Str, tip: Oid } = null,
     detail: Str = "",
     dirs: std.StringHashMapUnmanaged(Dir) = .empty,
@@ -634,6 +635,10 @@ pub const Transaction = struct {
             error.FileNotFound => "",
             else => return e,
         };
+        if (tx.replace_log) |replacement| if (eq(name, replacement.dest)) {
+            if (!eq(previous, replacement.previous)) return error.LogChanged;
+            return l.write(r.io, replacement.data);
+        };
         // Do not mark this lock for publication until both writes succeed.
         try l.file.?.writeStreamingAll(r.io, previous);
         const who = tx.ident;
@@ -746,7 +751,7 @@ pub const Transaction = struct {
                 const log_lock = try tx.lock(path, null);
                 log_lock.action = .remove;
             } else |_| {}
-        } else if (u.new != null and (!new.eql(old) or value.target != null or tx.inherit_log != null)) {
+        } else if (u.new != null and (!new.eql(old) or value.target != null or tx.inherit_log != null or tx.replace_log != null)) {
             const hex = new.hex(&a);
             const hdr = r.readHeader(&new) catch return tx.fail("cannot update ref '{s}': trying to write ref '{s}' with nonexistent object {s}", .{ name, name, hex });
             if ((eq(name, "HEAD") or mem.startsWith(u8, name, "refs/heads/")) and hdr.kind != .commit)
