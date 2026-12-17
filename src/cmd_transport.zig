@@ -636,7 +636,8 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     if (remote.list.items.len == 0) try c.err.writeAll("warning: You appear to have cloned an empty repository.\n");
     if (!opt.bare and !opt.no_checkout and chosen != null) {
         var state = try @import("cmd_index.zig").initState(c, &repo, root);
-        try @import("cmd_checkout.zig").execute(&state, "reset", &.{ "--hard", "-q", "HEAD" }, root);
+        // Like git: fill the index and work tree only; no ORIG_HEAD or reset reflog entry.
+        try @import("cmd_checkout.zig").execute(&state, "read-tree", &.{ "--reset", "-u", "HEAD" }, root);
     }
     if (!opt.quiet and !starts(url, "file://")) try c.err.writeAll("done.\n");
 }

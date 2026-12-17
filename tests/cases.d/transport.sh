@@ -135,4 +135,8 @@ done
 # A linked worktree's `.git` is a `gitdir:` file; upload-pack must follow it (git's enter_repo does).
 t transport.from-linked-worktree exact "$transport_setup"' &&
 git -C source worktree add -q ../linked topic &&
-$G ls-remote linked && $G clone -q linked copy && git -C copy show-ref && git -C copy fsck'
+$G ls-remote linked && git clone -q --upload-pack="$G upload-pack" "file://$PWD/linked" copy &&
+git -C copy show-ref && git -C copy fsck && rm -rf copy'
+# A checkout after clone leaves no ORIG_HEAD and only the clone entry in the reflog.
+t transport.clone-checkout-state exact "$transport_setup"' && $G clone -q source copy && cat copy/file && git -C copy status --porcelain &&
+test ! -e copy/.git/ORIG_HEAD && git -C copy reflog --format=%gs'
