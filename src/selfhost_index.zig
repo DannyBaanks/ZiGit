@@ -20,7 +20,7 @@ pub const Cache = struct {
         c.saved = null;
         _ = c.arena.reset(.free_all);
         const a = c.arena.allocator();
-        const bytes = try dir.readFileAlloc(io, name, a, .limited(pack.limit));
+        const bytes = try dir.readFileAlloc(io, name, a, .unlimited);
         const idx = try index.parse(a, algo, bytes);
         c.saved = .{ .name = try a.dupe(u8, name), .stat = st, .idx = idx };
         return idx;

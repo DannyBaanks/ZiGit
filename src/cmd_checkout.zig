@@ -188,7 +188,10 @@ pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !vo
         } else |err| if (err != error.FileNotFound) return err;
         return dir.createDir(io, dest, .default_dir);
     }
-    const blob = try s.repo.readObject(&e.oid);
+    var reader = s.repo.*;
+    reader.gpa = std.heap.smp_allocator;
+    const blob = try reader.readObject(&e.oid);
+    defer blob.deinit(reader.gpa);
     if (blob.kind != .blob) return error.NotBlob;
     if (clear) {
         if (dir.statFile(io, dest, .{ .follow_symlinks = false })) |st| {

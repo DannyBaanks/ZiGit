@@ -22,23 +22,49 @@ fn distance(a: A, out: *List, n: usize) !void {
     try out.appendSlice(a, b[i..]);
 }
 
-pub fn encode(repo: *const Repo, input: Str, opt: Options) !Str {
+const stream = @import("pack_stream.zig");
+pub fn encode(repo: *const Repo, input: Str, opt: Options) !stream.Source {
+    const src = try stream.Source.spool(repo.io, repo.commonDir(), repo.algo);
+    errdefer src.close();
+    var buf: [65536]u8 = undefined;
+    var w = src.file.writer(repo.io, &buf);
+    try send(repo, input, opt, &w.interface);
+    try w.interface.flush();
+    return src;
+}
+pub fn send(repo: *const Repo, input: Str, opt: Options, dest: *std.Io.Writer) !void {
     const a = repo.gpa;
-    var items: std.ArrayList(Item) = .empty;
     var ids: std.AutoHashMapUnmanaged(o.Oid, void) = .empty;
     var lines = std.mem.splitScalar(u8, input, '\n');
-    var out: List = .empty;
-    try out.appendSlice(a, "PACK\x00\x00\x00\x02\x00\x00\x00\x00");
-    var budget: usize = pack.limit;
+    var order: std.ArrayList(o.Oid) = .empty;
     while (lines.next()) |line| {
         if (line.len == 0 and lines.peek() == null) break;
         if (line.len < repo.algo.hexLen()) return error.InvalidOid;
         const id = try o.Oid.parseHex(repo.algo, line[0..repo.algo.hexLen()]);
         if ((try ids.getOrPut(a, id)).found_existing) continue;
-        const obj = try repo.readObject(&id);
-        if (obj.data.len > budget or items.items.len >= pack.max_entries) return error.TooLarge;
-        budget -= obj.data.len;
-        var item = Item{ .id = id, .obj = obj, .offset = out.items.len };
+        try order.append(a, id);
+    }
+    return sendIds(repo, order.items, opt, dest);
+}
+pub fn sendIds(repo: *const Repo, order: []const o.Oid, opt: Options, dest: *std.Io.Writer) !void {
+    const a = repo.gpa;
+    var items: std.ArrayList(Item) = .empty;
+    var buf: [65536]u8 = undefined;
+    var hashed = dest.hashed(stream.CountHash{ .hash = .init(repo.algo) }, &buf);
+    const w = &hashed.writer;
+    try w.writeAll("PACK\x00\x00\x00\x02");
+    try w.writeInt(u32, std.math.cast(u32, order.len) orelse return error.TooLarge, .big);
+    var reader = repo.*;
+    reader.gpa = std.heap.smp_allocator;
+    defer for (items.items) |it| it.obj.deinit(reader.gpa);
+    var retained: usize = 0;
+    const capacity = 16 << 20;
+    for (order) |id| {
+        const obj = try reader.readObject(&id);
+        var kept = false;
+        defer if (!kept) obj.deinit(reader.gpa);
+        const eligible = opt.window != 0 and obj.data.len <= capacity and (obj.kind != .blob or obj.data.len <= repo.pack_cache.big_file);
+        var item = Item{ .id = id, .obj = obj, .offset = hashed.hasher.count + w.end };
         var kind: u8 = switch (obj.kind) {
             .commit => 1,
             .tree => 2,
@@ -52,7 +78,7 @@ pub fn encode(repo: *const Repo, input: Str, opt: Options) !Str {
         const scratch = local.get();
         var best: ?[]u8 = null;
         defer if (best) |code| scratch.free(code);
-        while (j > items.items.len -| opt.window) {
+        while (eligible and j > 0) {
             j -= 1;
             const candidate = items.items[j];
             if (candidate.obj.kind != obj.kind or candidate.depth >= @min(opt.depth, pack.max_depth)) continue;
@@ -67,25 +93,38 @@ pub fn encode(repo: *const Repo, input: Str, opt: Options) !Str {
         if (base != null) kind = if (opt.ofs) 6 else 7;
         var b: u8 = (kind << 4) | @as(u8, @intCast(payload.len & 15));
         if (payload.len >= 16) b |= 128;
-        try out.append(a, b);
-        if (payload.len >= 16) try delta.putSize(a, &out, payload.len >> 4);
+        var out: List = .empty;
+        const a_header = scratch;
+        defer out.deinit(a_header);
+        try out.append(a_header, b);
+        if (payload.len >= 16) try delta.putSize(a_header, &out, payload.len >> 4);
         if (base) |parent| {
             item.depth = parent.depth + 1;
-            if (opt.ofs) try distance(a, &out, item.offset - parent.offset) else try out.appendSlice(a, parent.id.bytes());
+            if (opt.ofs) try distance(a_header, &out, item.offset - parent.offset) else try out.appendSlice(a_header, parent.id.bytes());
         }
-        const z = try o.deflateWithHeader(scratch, "", payload);
-        defer scratch.free(z);
-        try out.appendSlice(a, z);
-        try items.append(a, item);
+        try w.writeAll(out.items);
+        var window: [std.compress.flate.max_window_len]u8 = undefined;
+        var compressor = try std.compress.flate.Compress.init(w, &window, .zlib, .default);
+        try compressor.writer.writeAll(payload);
+        try compressor.finish();
+        if (eligible) {
+            while (items.items.len >= opt.window or retained + obj.data.len > capacity) {
+                const old = items.orderedRemove(0);
+                retained -= old.obj.data.len;
+                old.obj.deinit(reader.gpa);
+            }
+            try items.append(a, item);
+            retained += obj.data.len;
+            kept = true;
+        }
     }
-    std.mem.writeInt(u32, out.items[8..12], @intCast(items.items.len), .big);
-    const sum = pack.checksum(repo.algo, out.items);
-    try out.appendSlice(a, sum.bytes());
-    return out.items;
+    try w.flush();
+    const sum = hashed.hasher.hash.finish();
+    try dest.writeAll(sum.bytes());
 }
 
 const Dir = std.Io.Dir;
-pub const Output = struct { dir: Dir, path: Str, data: Str, exclusive: bool = false };
+pub const Output = struct { dir: Dir, path: Str, data: Str = "", source: ?stream.Source = null, exclusive: bool = false };
 /// Stage every file before publishing. Keep a hard link to any old file
 /// until the index (last) is visible, so earlier renames can be undone.
 pub fn publish(a: A, io: std.Io, files: []const Output) !void {
@@ -109,8 +148,9 @@ pub fn publish(a: A, io: std.Io, files: []const Output) !void {
         const file = try f.dir.createFile(io, tmp[i], .{ .exclusive = true, .permissions = Repo.object_permissions });
         staged += 1;
         defer file.close(io);
-        var w = file.writer(io, &.{});
-        try w.interface.writeAll(f.data);
+        var buffer: [65536]u8 = undefined;
+        var w = file.writer(io, &buffer);
+        if (f.source) |src| try src.copy(&w.interface) else try w.interface.writeAll(f.data);
         try w.interface.flush();
         if (f.exclusive) continue;
         const backup = try std.fmt.allocPrint(a, "{s}.old", .{tmp[i]});

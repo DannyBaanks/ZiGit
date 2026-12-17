@@ -41,9 +41,10 @@ const Check = struct {
             return s.report(id, @tagName(key), msg, key == .badFilemode or (!s.strict and key != .treeNotSorted and key != .duplicateEntries));
         }
         var names: std.StringHashMapUnmanaged(void) = .empty;
+        defer names.deinit(std.heap.smp_allocator);
         var it = tree.iterate(id.algo, data);
         while (try it.next()) |e| {
-            if ((try names.getOrPut(s.g.c.gpa, e.name)).found_existing) return s.report(id, "duplicateEntries", "contains duplicate file entries", false);
+            if ((try names.getOrPut(std.heap.smp_allocator, e.name)).found_existing) return s.report(id, "duplicateEntries", "contains duplicate file entries", false);
             if (!@import("index.zig").validPath(e.name, 0)) return s.report(id, "hasDotgit", "contains '.git'", !s.strict);
             if (std.mem.allEqual(u8, e.oid.bytes(), 0)) return s.report(id, "nullSha1", "contains entries pointing to null sha1", !s.strict);
             if (s.g.nodes.get(e.oid)) |n| if (n.kind) |kind| {
@@ -144,9 +145,12 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
     s.code |= g.ref_errors;
     const ids = try c.gpa.dupe(Id, g.nodes.keys());
     std.mem.sort(Id, ids, {}, less);
+    var reader = g.r.*;
+    reader.gpa = std.heap.smp_allocator;
     for (ids) |id| {
         const n = g.nodes.getPtr(id).?;
-        if (n.loose == null and !n.in_pack) continue;
+        if (n.loose == null) continue;
+        n.kind = null;
         if (connectivity) {
             if (g.r.readHeader(&id)) |hdr| {
                 if (hdr.kind == .blob) {
@@ -155,18 +159,20 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
                 }
             } else |_| {}
         }
-        const obj = g.r.readObject(&id) catch {
+        const obj = reader.readObject(&id) catch {
             s.code |= 1;
             try c.err.print("error: {x}: object corrupt or missing: .git/{s}\n", .{ id.bytes(), n.loose orelse "objects/pack" });
             continue;
         };
+        defer obj.deinit(reader.gpa);
         n.kind = obj.kind;
     }
     for (ids) |id| {
         const n = g.nodes.get(id).?;
         const kind = n.kind orelse continue;
         if (kind == .blob) continue;
-        const obj = try g.r.readObject(&id);
+        const obj = try reader.readObject(&id);
+        defer obj.deinit(reader.gpa);
         if (!connectivity) {
             if (kind == .tree) try s.checkTree(id, obj.data) else try s.headers(id, obj);
         }
@@ -192,9 +198,13 @@ pub fn run(g: *m.Graph, args: []const [:0]const u8) !void {
             const kind = n.expected orelse .commit;
             if (n.parent) |p| try c.out.print("broken link from  {s:>6} {x}{s}\n              to  {s:>6} {x}{s}\n", .{ @tagName(g.nodes.get(p).?.kind.?), p.bytes(), label(g, p, names), @tagName(kind), id.bytes(), label(g, id, names) });
             try c.out.print("missing {t} {x}{s}\n", .{ kind, id.bytes(), label(g, id, names) });
-        } else if (n.kind != .blob) g.edges(id, try g.r.readObject(&id), true) catch {
-            s.code |= 1;
-        };
+        } else if (n.kind != .blob) {
+            const obj = try reader.readObject(&id);
+            defer obj.deinit(reader.gpa);
+            g.edges(id, obj, true) catch {
+                s.code |= 1;
+            };
+        }
     }
     for (ids) |id| {
         const n = g.nodes.get(id).?;
