@@ -37,11 +37,24 @@ fn has(caps: Str, word: Str) bool {
     while (it.next()) |v| if (eq(v, word)) return true;
     return false;
 }
+fn hidden(cfg: *const Config, name: Str, push: bool) bool {
+    var hide = false;
+    for (cfg.entries.items) |entry| {
+        if (!std.ascii.eqlIgnoreCase(entry.key, "hiderefs")) continue;
+        if (!std.ascii.eqlIgnoreCase(entry.section, "transfer") and !std.ascii.eqlIgnoreCase(entry.section, if (push) "receive" else "uploadpack")) continue;
+        const negative = starts(entry.value, "!");
+        var prefix = std.mem.trimEnd(u8, entry.value[@intFromBool(negative)..], "/");
+        if (starts(prefix, "^")) prefix = prefix[1..];
+        if (starts(name, prefix) and (name.len == prefix.len or name[prefix.len] == '/')) hide = !negative;
+    }
+    return hide;
+}
 fn advertise(c: *Ctx, s: *refs.Store, push: bool, v2: bool, opts: []const Str) !void {
     const w = c.out;
+    const cfg = try refs.readConfig(s.repo);
     const head = try s.follow("HEAD");
     const sym = if (eq(head.name, "HEAD")) "" else fmt(c, " symref=HEAD:{s}", .{head.name});
-    const caps = fmt(c, "\x00{s} object-format={s}", .{ if (push) @as(Str, "report-status atomic delete-refs ofs-delta") else fmt(c, "multi_ack_detailed side-band-64k ofs-delta no-progress{s}", .{sym}), @tagName(s.repo.algo) });
+    const caps = fmt(c, "\x00{s} object-format={s}", .{ if (push) @as(Str, "report-status atomic delete-refs no-thin ofs-delta") else fmt(c, "multi_ack_detailed side-band-64k ofs-delta no-progress{s}", .{sym}), @tagName(s.repo.algo) });
     var first = true;
     var peel = !v2;
     var symrefs = false;
@@ -55,6 +68,7 @@ fn advertise(c: *Ctx, s: *refs.Store, push: bool, v2: bool, opts: []const Str) !
     if (!push) try all.append(c.gpa, .{ .name = "HEAD", .value = .{ .oid = head.value.oid, .target = if (sym.len != 0) head.name else null } });
     try all.appendSlice(c.gpa, try s.list());
     for (all.items) |ref| {
+        if (hidden(&cfg, ref.name, push)) continue;
         var match = true;
         for (opts) |o| if (starts(o, "ref-prefix ")) {
             match = starts(ref.name, o[11..]);
@@ -104,8 +118,9 @@ fn upload(c: *Ctx, in: *Input, s: *refs.Store, v2: bool) !void {
     var caps: Str = "";
     var done = false;
     var tips = std.AutoHashMapUnmanaged(Oid, void).empty;
-    for (try s.list()) |ref| if (ref.value.oid) |id| try tips.put(c.gpa, id, {});
-    if ((try s.follow("HEAD")).value.oid) |id| try tips.put(c.gpa, id, {});
+    const cfg = try refs.readConfig(r);
+    for (try s.list()) |ref| if (!hidden(&cfg, ref.name, false)) if (ref.value.oid) |id| try tips.put(c.gpa, id, {});
+    if (!hidden(&cfg, "HEAD", false)) if ((try s.follow("HEAD")).value.oid) |id| try tips.put(c.gpa, id, {});
     while (try in.next()) |line| {
         if (starts(line, "want ")) {
             var it = std.mem.tokenizeScalar(u8, line, ' ');
@@ -179,10 +194,11 @@ fn receive(c: *Ctx, in: *Input, s: *refs.Store) !void {
         const new = try Oid.parseHex(r.algo, words.next() orelse return error.BadRequest);
         const name = words.rest();
         if (!starts(name, "refs/") or !refs.valid(name, false, false)) return error.BadRef;
+        if (hidden(&cfg, name, true)) reason = if (new.eql(zero)) "deny deleting a hidden ref" else "deny updating a hidden ref";
         if (!new.eql(zero)) needs_pack = true;
         if (!refs.boolean(cfg.get("core", "bare"), false) and eq(name, head.name)) {
             const mode = cfg.get("receive", if (new.eql(zero)) "denyDeleteCurrent" else "denyCurrentBranch") orelse "refuse";
-            if (!eq(mode, "ignore") and !eq(mode, "warn") and refs.boolean(mode, true)) reason = if (new.eql(zero)) "deletion of the current branch prohibited" else "branch is currently checked out";
+            if (!has("ignore warn false no off 0", mode) or mode.len == 0) reason = if (new.eql(zero)) "deletion of the current branch prohibited" else "branch is currently checked out";
         }
         if (new.eql(zero) and refs.boolean(cfg.get("receive", "denyDeletes"), false)) reason = "deletion prohibited";
         try list.append(c.gpa, .{ .name = name, .old = old, .new = new, .no_deref = true });
@@ -279,7 +295,7 @@ const Options = struct {
     single: bool = false,
     all: bool = false,
     positional: std.ArrayList(Str) = .empty,
-    fn parse(c: *Ctx, args: Args) !Options {
+    fn parse(c: *Ctx, cmd: Str, args: Args) !Options {
         var opt: Options = .{};
         var i: usize = 0;
         var flags = true;
@@ -293,6 +309,9 @@ const Options = struct {
                 flags = false;
                 continue;
             }
+            const key_name = std.mem.sliceTo(arg, '=');
+            const allowed: Str = if (eq(cmd, "push")) "-f --force -d --delete --tags --all --atomic --receive-pack --exec" else if (eq(cmd, "clone")) "--bare -n --no-checkout --no-tags --single-branch -b --branch -u --upload-pack" else if (eq(cmd, "fetch")) "-f --force -p --prune -t --tags --no-tags --atomic --upload-pack" else "-h --heads -t --tags --symref --refs --exit-code --get-url --upload-pack";
+            if (!has(allowed, key_name) and !eq(arg, "-q") and !eq(arg, "--quiet")) return error.UnsupportedOption;
             const pairs = [_]struct { Str, Str, *bool }{
                 .{ "-q", "--quiet", &opt.quiet },    .{ "", "--bare", &opt.bare },       .{ "-n", "--no-checkout", &opt.no_checkout },
                 .{ "-f", "--force", &opt.force },    .{ "-d", "--delete", &opt.delete }, .{ "-t", "--tags", &opt.tags },
@@ -487,7 +506,7 @@ fn ls(c: *Ctx, remote: *Remote, opt: Options, patterns: []const Str) !void {
     if (!found and opt.exit_code) return error.NoMatch;
 }
 fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
-    const opt = try Options.parse(c, args);
+    const opt = try Options.parse(c, cmd, args);
     const pos = opt.positional.items;
     var name: Str = if (pos.len > 0) pos[0] else "origin";
     const rest: []const Str = if (pos.len > 1) pos[1..] else &.{};
@@ -520,7 +539,7 @@ fn client(c: *Ctx, cmd: Str, args: Args) anyerror!void {
     if (clone) return cloneRepo(c, &remote, opt, url, rest);
     const r = if (repo) |*value| value else return error.NotARepository;
     if (r.algo != remote.algo) return error.ObjectFormatMismatch;
-    if (push) return send(c, &remote, r, opt, rest, url);
+    if (push) return send(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"));
     return fetch(c, &remote, r, opt, rest, url, cfg.get(section, "fetch"), name);
 }
 const setFile = @import("cmd_config.zig").setFile;
@@ -718,6 +737,130 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
     try t.installDecoded(c, r, data, p, updates.items, wants.items[0..primary], false, "fetch", output.written());
     if (!opt.quiet and (changed or args.len > 0 or configured == null)) try c.err.print("From {s}\n", .{clean});
 }
-fn send(_: *Ctx, _: *Remote, _: *Repo, _: Options, _: []const Str, _: Str) !void {
-    return error.Todo;
+const Change = struct { src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
+fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {
+    try c.err.print("To {s}\n ! [rejected]        {s} -> {s} ({s})\nerror: failed to push some refs to '{s}'\n", .{ url, short(change.src), short(change.dst), reason, url });
+    if (eq(reason, "non-fast-forward")) try c.err.writeAll("hint: Updates were rejected because the tip of your current branch is behind\n" ++
+        "hint: its remote counterpart. If you want to integrate the remote changes,\n" ++
+        "hint: use 'git pull' before pushing again.\n" ++
+        "hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n");
+    return error.Rejected;
+}
+fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url: Str, tracking: ?Str) !void {
+    const a = c.gpa;
+    const zero: Oid = .{ .algo = r.algo };
+    const w = remote.w;
+    var store: refs.Store = .{ .repo = r };
+    const head = try store.follow("HEAD");
+    if (!has(remote.caps, "report-status") or (opt.atomic and !has(remote.caps, "atomic"))) return error.MissingCapability;
+    if (opt.delete and (args.len == 0 or opt.tags or opt.all)) return error.Usage;
+    var specs: std.ArrayList(Str) = .empty;
+    for (args) |arg| {
+        const spec = RefSpec.parse(arg);
+        if (std.mem.indexOfScalar(u8, spec.src, '*') != null) {
+            if (opt.delete or spec.dst == null) return error.BadRefspec;
+            for (try store.list()) |ref| if (spec.map(c, ref.name)) |dst| {
+                try specs.append(a, fmt(c, "{s}{s}:{s}", .{ if (spec.force) @as(Str, "+") else "", ref.name, dst }));
+            };
+        } else try specs.append(a, arg);
+    }
+    if (opt.tags or opt.all) {
+        for (try store.list()) |ref| {
+            if ((opt.tags and starts(ref.name, "refs/tags/")) or (opt.all and starts(ref.name, "refs/heads/"))) try specs.append(a, ref.name);
+        }
+    } else if (args.len == 0) {
+        if (!starts(head.name, "refs/heads/")) return error.DetachedHead;
+        const cfg = try refs.readConfig(r);
+        const upstream = cfg.get(fmt(c, "branch.{s}", .{short(head.name)}), "merge");
+        if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+        try specs.append(a, head.name);
+    }
+    var changes: std.ArrayList(Change) = .empty;
+    var wants: Ids = .empty;
+    var haves: Ids = .empty;
+    var local: Updates = .empty;
+    var graph: t.Graph = .{ .repo = r };
+    for (specs.items) |raw| {
+        const spec = RefSpec.parse(raw);
+        if (std.mem.count(u8, raw, ":") > 1) return error.BadRefspec;
+        if (opt.delete and spec.dst != null) return error.BadRefspec;
+        const deleting = opt.delete or spec.src.len == 0;
+        const src = if (deleting) "" else if (eq(spec.src, "HEAD")) head.name else spec.src;
+        const found = if (deleting) null else store.lookup(src);
+        if (found != null and found.?.ambiguous) return error.Ambiguous;
+        const new = if (deleting) zero else if (found) |m| m.oid else try refs.resolve(r, src, null);
+        const target = if (opt.delete) spec.src else spec.dst orelse if (found) |m| m.name else return error.BadRefspec;
+        const dst = if (remote.find(target)) |ref| ref.name else try full(c, target, found != null and starts(found.?.name, "refs/tags/"));
+        if (!starts(dst, "refs/")) return error.BadRef;
+        const old = if (remote.find(dst)) |ref| ref.id else zero;
+        if (deleting and old.eql(zero)) {
+            try c.err.print("error: unable to delete '{s}': remote ref does not exist\nerror: failed to push some refs to '{s}'\n", .{ target, url });
+            return error.Rejected;
+        }
+        if (deleting and !has(remote.caps, "delete-refs")) return error.DeleteUnsupported;
+        if (old.eql(new)) continue;
+        var change: Change = .{ .src = if (eq(spec.src, "HEAD")) "HEAD" else src, .dst = dst, .old = old, .new = new };
+        if (!deleting and !old.eql(zero)) {
+            const reason: ?Str = if (starts(dst, "refs/tags/")) "already exists" else if (!r.hasObject(&old)) "fetch first" else if (!try graph.ancestor(old, new)) "non-fast-forward" else null;
+            if (reason) |why| {
+                if (!spec.force and !opt.force) {
+                    try flush(w);
+                    try remote.finish();
+                    return reject(c, url, change, why);
+                }
+                change.forced = true;
+            }
+        }
+        for (changes.items) |other| if (eq(other.dst, dst)) return error.DuplicateDestination;
+        try changes.append(a, change);
+        if (!deleting) try wants.append(a, new);
+        if (tracking) |pattern| if (RefSpec.parse(pattern).map(c, dst)) |name| {
+            try local.append(a, .{ .name = name, .new = new, .no_deref = true });
+        };
+    }
+    for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
+    const ofs = has(remote.caps, "ofs-delta");
+    const data = if (wants.items.len > 0) try t.encode(r, wants.items, haves.items, ofs) else "";
+    const caps = fmt(c, "\x00 report-status{s}{s}", .{ if (opt.atomic) @as(Str, " atomic") else "", if (ofs) @as(Str, " ofs-delta") else "" });
+    for (changes.items, 0..) |item, i| try pkt.write(w, fmt(c, "{x} {x} {s}{s}", .{ item.old.bytes(), item.new.bytes(), item.dst, if (i == 0) caps else "" }));
+    try flush(w);
+    if (changes.items.len == 0) {
+        try remote.finish();
+        if (!opt.quiet) try c.err.writeAll("Everything up-to-date\n");
+        return;
+    }
+    try w.writeAll(data);
+    try remote.closeInput();
+    const result = try remote.in.next() orelse return error.NoStatus;
+    if (!eq(result, "unpack ok")) return error.UnpackFailed;
+    var rejected = false;
+    for (changes.items) |change| {
+        const status = try remote.in.next() orelse return error.NoStatus;
+        if (eq(status, fmt(c, "ok {s}", .{change.dst}))) continue;
+        const prefix = fmt(c, "ng {s} ", .{change.dst});
+        if (!starts(status, prefix)) return error.BadStatus;
+        if (!rejected) try c.err.print("To {s}\n", .{url});
+        rejected = true;
+        try c.err.print(" ! [remote rejected] {s} -> {s} ({s})\n", .{ short(change.src), short(change.dst), status[prefix.len..] });
+    }
+    if (try remote.in.next() != null) return error.ExtraStatus;
+    try remote.finish();
+    if (rejected) {
+        try c.err.print("error: failed to push some refs to '{s}'\n", .{url});
+        return error.Rejected;
+    }
+    if (local.items.len > 0) try t.install(c, r, "", local.items, &.{}, false, "update by push", null);
+    if (!opt.quiet) {
+        try c.err.print("To {s}\n", .{url});
+        for (changes.items) |change| {
+            const dst = short(change.dst);
+            if (change.new.eql(zero)) {
+                try c.err.print(" - [deleted]         {s}\n", .{dst});
+                continue;
+            }
+            const kind = if (starts(change.dst, "refs/tags/")) @as(Str, "[new tag]") else "[new branch]";
+            const summary = if (change.old.eql(zero)) kind else fmt(c, "{s}{s}{s}", .{ hex(c, change.old)[0..7], if (change.forced) @as(Str, "...") else "..", hex(c, change.new)[0..7] });
+            try c.err.print(" {c} {s:<17} {s} -> {s}{s}\n", .{ if (change.old.eql(zero)) @as(u8, '*') else if (change.forced) @as(u8, '+') else ' ', summary, short(change.src), dst, if (change.forced) @as(Str, " (forced update)") else "" });
+        }
+    }
 }
