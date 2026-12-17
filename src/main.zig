@@ -11,6 +11,10 @@ const Oid = object.Oid;
 
 pub const version = "0.0.1";
 
+// Handled OS errors (for example a denied DNS lookup during identity
+// discovery) must not inject Zig debug backtraces into CLI diagnostics.
+pub const std_options: std.Options = .{ .unexpected_error_tracing = false };
+
 pub const Ctx = struct {
     io: Io,
     gpa: Allocator,
