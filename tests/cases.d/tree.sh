@@ -49,3 +49,19 @@ t tree-clean-force exact "$tree_seed"' && touch untracked && $G clean'
 t tree-clean-nested exact "$tree_seed"' && git init -q nested && touch nested/f &&
  $G clean -nd && $G clean -ffd && test ! -d nested'
 t tree-clean-config exact "$tree_seed"' && git config clean.requireForce false && touch x && $G clean -q && test ! -f x'
+grep_seed='git init -q -b main && mkdir -p d/n &&
+ printf "int fun()\n{\n  foo foo\n  bar\n}\n\nnext()\n" >a &&
+ printf "Foo bar\nfoo_bar\nFOO\n" >d/b && echo "abcd 123" >d/n/c &&
+ git add . && git commit -qm files'
+t tree-grep-source exact "$grep_seed"' && echo local >>a && echo staged >>d/b && git add d/b &&
+ $G grep -n local && $G grep --cached -i staged && $G grep -w -n foo HEAD -- a'
+t tree-grep-bre exact "$grep_seed"' && $G grep -Gno "\(foo\|bar\)\+" && $G grep -Eio "([[:digit:]]{2,3}|foo)+"'
+t tree-grep-fixed exact "$grep_seed"' && $G grep -F -h "fun()" && $G grep -Hinow foo -- d'
+t tree-grep-expr exact "$grep_seed"' && $G grep -i \( -e foo --or -e bar \) --and --not -e _'
+t tree-grep-context exact "$grep_seed"' && $G grep -n -A1 -B1 -p foo && $G grep -W bar && $G grep -nC1 --heading --break -i foo'
+t tree-grep-list exact "$grep_seed"' && $G grep -l foo && $G grep -L foo && $G grep -civ foo && $G grep --max-depth=1 -n . -- d'
+t tree-grep-untracked exact "$grep_seed"' && echo foo >extra && echo extra >.gitignore && $G grep --untracked foo && $G grep --no-index foo'
+t tree-grep-config exact "$grep_seed"' && git config grep.patternType extended && git config grep.lineNumber true && $G grep "foo|bar" -- "d/*"'
+t tree-grep-absent exact "$grep_seed"' && $G grep -e NOMATCH'
+t tree-grep-noindex exact 'mkdir outside && cd outside && echo hi >a && $G grep --no-index -n hi'
+t tree-grep-perl exact "$grep_seed"' && $G grep -Po "\d+"'
