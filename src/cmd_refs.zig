@@ -108,7 +108,7 @@ fn ident(ctx: *Ctx, cfg: *const Config) !commit.Ident {
     return .{ .name = commit.trimCrud(name), .email = commit.trimCrud(email), .date = date };
 }
 
-fn transaction(ctx: *Ctx, r: *const Repo, msg: Str, force: bool) !refs.Transaction {
+pub fn transaction(ctx: *Ctx, r: *const Repo, msg: Str, force: bool) !refs.Transaction {
     const cfg = try ctx.gpa.create(Config);
     cfg.* = try refs.readConfig(r);
     if (cfg.get("core", "logAllRefUpdates")) |mode| {

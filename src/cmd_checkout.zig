@@ -3,6 +3,7 @@ const main = @import("main.zig");
 const ci = @import("cmd_index.zig");
 const index = @import("index.zig");
 const refs = @import("refs.zig");
+const branch = @import("checkout_branch.zig");
 const State = ci.State;
 const Entry = index.Entry;
 const Str = []const u8;
@@ -31,6 +32,7 @@ pub fn run(ctx: *main.Ctx, cmd: Str, args: Args) void {
 }
 
 fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
+    if (eq(cmd, "branch")) return branch.run(s, args);
     const ctx = s.ctx;
     const a = ctx.gpa;
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ s.repo.path, "index" });

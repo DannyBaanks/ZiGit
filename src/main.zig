@@ -93,7 +93,7 @@ pub fn main(init: std.process.Init) !void {
         try @import("cmd_refs.zig").revParse(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "for-each-ref")) {
         try @import("cmd_refs.zig").forEach(&ctx, args);
-    } else if (std.mem.eql(u8, cmd, "checkout-index") or
+    } else if (std.mem.eql(u8, cmd, "branch") or std.mem.eql(u8, cmd, "checkout-index") or
         (std.mem.eql(u8, cmd, "read-tree") and @import("cmd_checkout.zig").mergeArgs(args)))
     {
         @import("cmd_checkout.zig").run(&ctx, cmd, args);

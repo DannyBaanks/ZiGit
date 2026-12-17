@@ -514,6 +514,9 @@ pub const Transaction = struct {
     ident: Ident,
     msg: Str = "",
     force_log: bool = false,
+    pack_on_delete: bool = false,
+    // Branch copy/rename inherits the source history before appending.
+    inherit_log: ?struct { dest: Str, history: Str, tip: Oid } = null,
     detail: Str = "",
     dirs: std.StringHashMapUnmanaged(Dir) = .empty,
     locks: std.ArrayList(*Lock) = .empty,
@@ -626,7 +629,8 @@ pub const Transaction = struct {
         const create = tx.force_log or std.ascii.eqlIgnoreCase(mode orelse "", "always") or (enabled and usual);
         if (!create) refDir(r, name).access(r.io, path, .{}) catch return;
         const l = try tx.lock(path, null);
-        const previous = l.dir.readFileAlloc(r.io, std.fs.path.basename(name), r.gpa, .unlimited) catch |e| switch (e) {
+        const inherit = if (tx.inherit_log) |source| eq(name, source.dest) else false;
+        const previous = if (inherit) tx.inherit_log.?.history else l.dir.readFileAlloc(r.io, std.fs.path.basename(name), r.gpa, .unlimited) catch |e| switch (e) {
             error.FileNotFound => "",
             else => return e,
         };
@@ -637,7 +641,7 @@ pub const Transaction = struct {
         var b: [64]u8 = undefined;
         var line: std.Io.Writer.Allocating = .init(r.gpa);
         const w = &line.writer;
-        try w.print("{s} {s} {s} <{s}> {s}", .{ old.hex(&a), new.hex(&b), who.name, who.email, who.date });
+        try w.print("{s} {s} {s} <{s}> {s}", .{ (if (inherit) tx.inherit_log.?.tip else old).hex(&a), new.hex(&b), who.name, who.email, who.date });
         var words = mem.tokenizeAny(u8, tx.msg, " \t\r\n\x0b\x0c");
         var sep: u8 = '\t';
         while (words.next()) |word| {
@@ -742,7 +746,7 @@ pub const Transaction = struct {
                 const log_lock = try tx.lock(path, null);
                 log_lock.action = .remove;
             } else |_| {}
-        } else if (u.new != null and (!new.eql(old) or value.target != null)) {
+        } else if (u.new != null and (!new.eql(old) or value.target != null or tx.inherit_log != null)) {
             const hex = new.hex(&a);
             const hdr = r.readHeader(&new) catch return tx.fail("cannot update ref '{s}': trying to write ref '{s}' with nonexistent object {s}", .{ name, name, hex });
             if ((eq(name, "HEAD") or mem.startsWith(u8, name, "refs/heads/")) and hdr.kind != .commit)
@@ -809,7 +813,13 @@ pub const Transaction = struct {
         for (tx.locks.items) |item| {
             if (item.action == .remove and records.remove(item.name)) changed = true;
         }
-        if (!changed) return;
+        if (!changed) {
+            if (tx.pack_on_delete) r.commonDir().access(r.io, "packed-refs", .{}) catch |err| {
+                if (err != error.FileNotFound) return err;
+                try l.write(r.io, "# pack-refs with: peeled fully-peeled sorted \n");
+            };
+            return;
+        }
         const bytes = try r.commonDir().readFileAlloc(r.io, "packed-refs", r.gpa, .unlimited);
         var lines = mem.tokenizeScalar(u8, bytes, '\n');
         var keep = true;
