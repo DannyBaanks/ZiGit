@@ -9,12 +9,21 @@ pub const Cache = struct {
     sum: ?o.Oid = null,
     limit: usize = 96 << 20,
     used: usize = 0,
+    inflate_window: ?[]u8 = null,
+
+    // History walks run with a 128 KiB stack in the upstream suite.
+    pub fn window(c: *Cache) ![]u8 {
+        if (c.inflate_window == null) c.inflate_window = try a.alloc(u8, std.compress.flate.max_window_len);
+        return c.inflate_window.?;
+    }
 
     pub fn clear(c: *Cache) void {
         for (&c.slots) |*slot| if (slot.*) |s| {
             s.obj.deinit(a);
             slot.* = null;
         };
+        if (c.inflate_window) |buf| a.free(buf);
+        c.inflate_window = null;
         c.used = 0;
     }
     fn at(c: *Cache, pos: u64) *?Slot {

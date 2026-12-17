@@ -33,9 +33,8 @@ fn header(r: *Io.Reader, algo: o.Algo, offset: u64) !Header {
     return h;
 }
 
-fn inflate(r: *Io.Reader, n: usize) ![]u8 {
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var d = Inflate.init(r, .zlib, &window);
+fn inflate(r: *Io.Reader, n: usize, cache: *Cache) ![]u8 {
+    var d = Inflate.init(r, .zlib, try cache.window());
     var bytes: std.ArrayList(u8) = .empty;
     defer bytes.deinit(tmp);
     try d.reader.appendRemaining(tmp, &bytes, .limited(n + 1));
@@ -92,7 +91,7 @@ pub const Source = struct {
             if (try cache.get(pos)) |base| break base;
             try reader.seekTo(pos);
             const h = try header(r, s.algo, pos);
-            if (h.kind) |kind| break o.Object{ .kind = kind, .data = try inflate(r, h.size) };
+            if (h.kind) |kind| break o.Object{ .kind = kind, .data = try inflate(r, h.size, cache) };
             if (depth == chain.len) return error.TooDeep;
             chain[depth] = .{ .pos = pos, .data = reader.logicalPos(), .size = h.size };
             depth += 1;
@@ -105,7 +104,7 @@ pub const Source = struct {
             const item = chain[depth];
             pos = item.pos;
             try reader.seekTo(item.data);
-            const code = try inflate(r, item.size);
+            const code = try inflate(r, item.size, cache);
             defer tmp.free(code);
             const result = try delta.apply(tmp, obj.data, code, std.math.maxInt(u32));
             obj.deinit(tmp);
