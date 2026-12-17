@@ -107,9 +107,13 @@ const State = struct {
             } else if (eq(arg, "--text")) {
                 o.text = true;
             } else if (eq(arg, "--minimal") or eq(arg, "--diff-algorithm=minimal")) {
-                o.lines.minimal = true;
+                o.lines.algorithm = .minimal;
+            } else if (eq(arg, "--patience") or eq(arg, "--diff-algorithm=patience")) {
+                o.lines.algorithm = .patience;
+            } else if (eq(arg, "--histogram") or eq(arg, "--diff-algorithm=histogram")) {
+                o.lines.algorithm = .histogram;
             } else if (eq(arg, "--diff-algorithm=myers") or eq(arg, "--diff-algorithm=default")) {
-                o.lines.minimal = false;
+                o.lines.algorithm = .myers;
             } else if (eq(arg, "--no-indent-heuristic")) {
                 o.lines.indent = false;
             } else if (eq(arg, "--indent-heuristic")) {

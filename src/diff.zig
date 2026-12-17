@@ -12,7 +12,7 @@ pub const Options = struct {
     context: usize = 3,
     inter: usize = 0,
     indent: bool = true,
-    minimal: bool = false,
+    algorithm: enum { myers, minimal, patience, histogram } = .myers,
 };
 
 pub const Edit = struct { start: Point, end: Point };
@@ -96,7 +96,7 @@ pub fn compare(a: Allocator, old: Bytes, new: Bytes, opt: Options) !Script {
     const lines = [2]Lines{ try split(a, old), try split(a, new) };
     var matches: Matches = .empty;
     try matches.ensureTotalCapacity(a, @min(lines[0].len, lines[1].len) + 1);
-    try myers(a, lines, &matches, opt.minimal);
+    try alignLines(a, lines, &matches, opt, .{ 0, 0 }, 0);
     matches.appendAssumeCapacity(.{ lines[0].len, lines[1].len });
     for (0..2) |side| compact(matches.items, lines[side], side, opt.indent);
 
@@ -113,6 +113,56 @@ pub fn compare(a: Allocator, old: Bytes, new: Bytes, opt: Options) !Script {
     }
     result.edits = edits.items;
     return result;
+}
+
+// Recompute uniqueness and frequency inside each gap. Limit nesting on
+// adversarial inputs and fall back to a linear-space search.
+fn alignLines(a: Allocator, lines: [2]Lines, matches: *Matches, opt: Options, offset: Point, depth: usize) anyerror!void {
+    const x = lines[0];
+    const y = lines[1];
+    if (x.len == 0 or y.len == 0) return;
+    const anchors = @import("diff_anchors.zig");
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const runs: []const anchors.Run = if (depth >= 128) &.{} else switch (opt.algorithm) {
+        .patience => try anchors.patience(scratch, x, y),
+        .histogram => try anchors.histogram(scratch, x, y),
+        else => &.{},
+    };
+    if (runs.len == 0) {
+        const first = matches.items.len;
+        try myers(a, lines, matches, opt.algorithm == .minimal);
+        for (matches.items[first..]) |*m| {
+            m[0] += offset[0];
+            m[1] += offset[1];
+        }
+        return;
+    }
+    var i: usize = 0;
+    var j: usize = 0;
+    for (0..runs.len + 1) |index| {
+        const run = if (index < runs.len) runs[index] else anchors.Run{ .start = .{ x.len, y.len }, .len = 0 };
+        var u = run.start[0];
+        var v = run.start[1];
+        if (opt.algorithm == .patience) {
+            if (run.len != 0) {
+                while (u > i and v > j and std.mem.eql(u8, x[u - 1], y[v - 1])) {
+                    u -= 1;
+                    v -= 1;
+                }
+            }
+            while (i < u and j < v and std.mem.eql(u8, x[i], y[j])) {
+                matches.appendAssumeCapacity(.{ offset[0] + i, offset[1] + j });
+                i += 1;
+                j += 1;
+            }
+        }
+        try alignLines(a, .{ x[i..u], y[j..v] }, matches, opt, .{ offset[0] + i, offset[1] + j }, depth + 1);
+        i = run.start[0] + run.len;
+        j = run.start[1] + run.len;
+        for (0..i - u) |k| matches.appendAssumeCapacity(.{ offset[0] + u + k, offset[1] + v + k });
+    }
 }
 
 const Token = struct { id: usize, line: usize };
