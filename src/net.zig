@@ -23,7 +23,7 @@ pub const Endpoint = struct {
         const uri = starts(url[colon..], "://");
         const scheme = if (uri) url[0..colon] else "ssh";
         if (eq(scheme, "file")) return .{ .path = url };
-        if (!eq(scheme, "ssh") and !eq(scheme, "git+ssh") and !eq(scheme, "ssh+git")) return error.UnsupportedTransport;
+        if (!eq(scheme, "git") and !eq(scheme, "ssh") and !eq(scheme, "git+ssh") and !eq(scheme, "ssh+git")) return error.UnsupportedTransport;
         const rest = if (uri) std.Uri.percentDecodeInPlace(try c.gpa.dupe(u8, url[colon + 3 ..])) else url;
         if (std.mem.indexOfScalar(u8, rest, 0) != null) return error.BadPath;
         const end = if (uri) std.mem.indexOfScalar(u8, rest, '/') orelse return error.BadPath else if (std.mem.indexOf(u8, prefix, "]:")) |i| i + 1 else colon;
@@ -47,7 +47,7 @@ pub const Endpoint = struct {
         }
         if (host.len == 0 or host[0] == '-' or std.mem.indexOfAny(u8, host, "\r\n") != null) return error.BadHost;
         if (path.len == 0 or path[0] == '-') return error.BadPath;
-        return .{ .scheme = "ssh", .path = path, .host = host, .port = port };
+        return .{ .scheme = if (eq(scheme, "git")) "git" else "ssh", .path = path, .host = host, .port = port };
     }
 
     pub fn check(ep: Endpoint, c: *Ctx, cfg: *const Config) void {
@@ -132,13 +132,33 @@ fn ssh(c: *Ctx, cfg: *const Config, ep: Endpoint, service: Str, env: *Env, proto
 
 pub const Connection = struct {
     c: *Ctx,
-    child: std.process.Child,
+    child: std.process.Child = undefined,
+    socket: ?std.Io.net.Stream = null,
     r: *std.Io.Reader,
     w: *std.Io.Writer,
 
-    pub fn open(c: *Ctx, cfg: *const Config, ep: Endpoint, program: ?Str, push: bool, family: ?Str) !Connection {
+    pub fn open(c: *Ctx, cfg: *const Config, ep: Endpoint, program: ?Str, push: bool, family: ?Str, verbose: bool) !Connection {
         const a = c.gpa;
         const service: Str = if (push) "receive-pack" else "upload-pack";
+        if (eq(ep.scheme, "git")) {
+            if (std.mem.indexOfAny(u8, ep.path, "\n\r") != null) c.die("newline is forbidden in git:// repositories", .{});
+            const proto = version(c, cfg, push);
+            const port = if (ep.port) |p| try std.fmt.parseInt(u16, p, 10) else 9418;
+            if (verbose) try c.err.print("Looking up {s} ... done.\nConnecting to {s} (port {d}) ... ", .{ ep.host, ep.host, port });
+            const opts: std.Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
+            const socket = if (std.Io.net.IpAddress.parse(ep.host, port)) |addr| try addr.connect(c.io, opts) else |_| try (try std.Io.net.HostName.init(ep.host)).connect(c.io, port, opts);
+            errdefer socket.close(c.io);
+            if (verbose) try c.err.writeAll("done.\n");
+            const reader = try a.create(std.Io.net.Stream.Reader);
+            reader.* = socket.reader(c.io, try a.alloc(u8, 8192));
+            const writer = try a.create(std.Io.net.Stream.Writer);
+            writer.* = socket.writer(c.io, try a.alloc(u8, 8192));
+            const host = c.env.get("GIT_OVERRIDE_VIRTUAL_HOST") orelse if (ep.port) |p| fmt(c, "{s}:{s}", .{ ep.host, p }) else ep.host;
+            const extra = if (proto.len == 0) "" else fmt(c, "\x00{s}\x00", .{proto});
+            try @import("pktline.zig").write(&writer.interface, fmt(c, "git-{s} {s}\x00host={s}\x00{s}", .{ service, ep.path, host, extra }));
+            try writer.interface.flush();
+            return .{ .c = c, .socket = socket, .r = &reader.interface, .w = &writer.interface };
+        }
         var env = try c.env.clone(a);
         for ([_]Str{ "GIT_DIR", "GIT_WORK_TREE", "GIT_PROTOCOL" }) |key| _ = env.swapRemove(key);
         const argv: []const Str = if (eq(ep.scheme, "ssh")) try ssh(c, cfg, ep, program orelse fmt(c, "git-{s}", .{service}), &env, version(c, cfg, push), family) else if (program) |exe| &.{ exe, ep.path } else &.{ try std.process.executablePathAlloc(c.io, a), service, ep.path };
@@ -151,14 +171,17 @@ pub const Connection = struct {
         return .{ .c = c, .child = child, .r = &reader.interface, .w = &writer.interface };
     }
     pub fn close(self: *Connection) void {
+        if (self.socket) |socket| return socket.close(self.c.io);
         self.child.kill(self.c.io);
     }
     pub fn closeInput(self: *Connection) !void {
         try self.w.flush();
+        if (self.socket) |socket| return socket.shutdown(self.c.io, .send);
         self.child.stdin.?.close(self.c.io);
         self.child.stdin = null;
     }
     pub fn finish(self: *Connection) !void {
+        if (self.socket != null) return self.w.flush();
         if (self.child.stdin != null) try self.closeInput();
         const term = try self.child.wait(self.c.io);
         if (term != .exited or term.exited != 0) return error.RemoteFailure;

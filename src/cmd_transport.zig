@@ -24,6 +24,7 @@ pub fn run(c: *Ctx, cmd: Str, args: Args) void {
         client(c, cmd, args) catch |e| switch (e) {
             error.Rejected => c.exit(1),
             error.NoMatch => c.exit(2),
+            error.RemoteError => c.exit(128),
             else => c.die("{s}: {t}", .{ cmd, e }),
         };
         return;
@@ -105,6 +106,10 @@ const Input = struct {
             .delim => return error.Delimiter,
             .data => |data| {
                 return std.mem.trimEnd(u8, try in.c.gpa.dupe(u8, data), "\n");
+            },
+            .failure => |msg| {
+                try in.c.err.print("fatal: remote error: {s}\n", .{std.mem.trimEnd(u8, msg, "\n")});
+                return error.RemoteError;
             },
             else => return error.BadPacket,
         }
@@ -238,12 +243,15 @@ fn serve(c: *Ctx, push: bool, args: Args) !void {
         const target = try @import("repo.zig").readGitfile(c.io, c.gpa, base, dotgit) orelse return error.NotARepository;
         break :blk try t.open(c, target);
     };
-    var s: refs.Store = .{ .repo = &repo };
-    const protocol = c.env.get("GIT_PROTOCOL") orelse "";
-    const v2 = !push and starts(protocol, "version=2");
     var buf: [8192]u8 = undefined;
     var file = std.Io.File.stdin().readerStreaming(c.io, &buf);
-    var in: Input = .{ .c = c, .r = &file.interface };
+    return serveRepo(c, &repo, &file.interface, push, c.env.get("GIT_PROTOCOL") orelse "", rpc, only);
+}
+
+pub fn serveRepo(c: *Ctx, repo: *Repo, reader: *std.Io.Reader, push: bool, protocol: Str, rpc: bool, only: bool) !void {
+    var s: refs.Store = .{ .repo = repo };
+    const v2 = !push and starts(protocol, "version=2");
+    var in: Input = .{ .c = c, .r = reader };
     if (!rpc or only) {
         if (v2) {
             try pkt.write(c.out, "version 2\n");
@@ -283,6 +291,7 @@ const object = @import("object.zig");
 const fs_path = std.fs.path;
 const Config = @import("config.zig").Config;
 const Options = struct {
+    verbose: bool = false,
     family: ?Str = null,
     program: ?Str = null,
     branch: ?Str = null,
@@ -319,6 +328,10 @@ const Options = struct {
             }
             if (!eq(cmd, "ls-remote") and (eq(arg, "-4") or eq(arg, "-6") or eq(arg, "--ipv4") or eq(arg, "--ipv6"))) {
                 opt.family = if (arg[arg.len - 1] == '4') "-4" else "-6";
+                continue;
+            }
+            if (eq(arg, "-v") or eq(arg, "--verbose")) {
+                opt.verbose = true;
                 continue;
             }
             const key_name = std.mem.sliceTo(arg, '=');
@@ -386,7 +399,7 @@ const Remote = struct {
                 }
             } else |_| {}
         }
-        var conn = try net.Connection.open(c, cfg, ep, opt.program, push, opt.family);
+        var conn = try net.Connection.open(c, cfg, ep, opt.program, push, opt.family, opt.verbose);
         errdefer conn.close();
         var self: Remote = .{ .c = c, .conn = conn, .in = .{ .c = c, .r = conn.r }, .w = conn.w };
         while (try self.in.next()) |line| {

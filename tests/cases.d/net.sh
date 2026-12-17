@@ -41,3 +41,16 @@ END
 done
 t net.deny-env exact "$net_setup"' && GIT_ALLOW_PROTOCOL=ssh $G ls-remote source'
 t net.deny-user exact "$net_setup"' && GIT_PROTOCOL_FROM_USER=0 $G -c protocol.file.allow=user ls-remote source'
+t net.daemon-denied exact '
+git init -q --bare x && printf "001egit-upload-pack /x\0host=a\0" | $G daemon --inetd --base-path="$PWD"'
+t net.daemon-disabled exact '
+git init -q --bare x && printf "001egit-upload-pack /x\0host=a\0" | $G daemon --inetd --base-path="$PWD" --export-all --disable=upload-pack --informative-errors'
+t net.daemon-refs exact "$net_setup"' &&
+touch source/.git/git-daemon-export-ok &&
+python3 "$HERE/net_wire.py" daemon-v2 | $G daemon --inetd --base-path="$PWD" >result &&
+python3 -c "print(open(\"result\",\"rb\").read().split(b\"0000\",1)[1])"'
+t net.daemon-receive exact "$net_setup"' &&
+git init -qb main --bare sink &&
+git -C sink config daemon.receivepack true &&
+python3 "$HERE/net_wire.py" daemon-push | $G daemon --inetd --base-path="$PWD" --export-all >result &&
+git -C sink show-ref && git -C sink fsck --strict && rm -rf sink'
