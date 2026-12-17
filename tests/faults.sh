@@ -525,5 +525,48 @@ for operation in merge cherry-pick; do
     done
 done
 
+# F9. A failed rename may leave a completed pack, but all IDs from
+# before maintenance must still be readable, including staged-only data.
+for operation in repack gc; do
+    fixture="$ROOT/maint-$operation"
+    git init -qb main "$fixture" && cd "$fixture" &&
+    echo base >file && git add file && git commit -qm base &&
+    git repack -ad && echo second >file && git commit -qam second &&
+    echo staged >file && git add file &&
+    git cat-file --batch-all-objects --batch-check | sort >"$ROOT/maint-ids" || exit 2
+    args=(repack -adn)
+    [[ $operation == gc ]] && args=(gc --quiet)
+    cp -a "$fixture" "$fixture-probe" && cd "$fixture-probe" || exit 2
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+    declare -A maint_seen=()
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        maint_seen[$entry]=$(( ${maint_seen[$entry]:-0} + 1 ))
+        case "$call" in
+            *write*) errors=(ENOSPC EIO) ;;
+            rename*) errors=(EIO) ;;
+            *) continue ;;
+        esac
+        for fault in "${errors[@]}"; do
+            spec="$call:when=${maint_seen[$entry]}:error=$fault"
+            target="$fixture-$entry-$spec"
+            cp -a "$fixture" "$target" && cd "$target" || exit 2
+            if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err &&
+               grep -q '(INJECTED)' "$REF_TRACE" &&
+               [[ -z $(find .git \( -name '*.lock' -o -name 'tmp_*' \)) ]] &&
+               git fsck --strict >/dev/null 2>&1 &&
+               diff "$ROOT/maint-ids" <(git cat-file --batch-all-objects --batch-check | sort) &&
+               "$ZIGIT" "${args[@]}" && git fsck --strict >/dev/null 2>&1; then
+                echo "ok     $operation/$spec"
+                ((pass+=1))
+            else
+                echo "FAIL   $operation/$spec"
+                failed+=("$operation/$spec")
+                ((fail+=1))
+            fi
+        done
+    done
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
