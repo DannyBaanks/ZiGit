@@ -52,3 +52,52 @@ t merge.read-update exact '
 t merge.combined exact '
     merge_history && (git merge side >out || test $? = 1) &&
     $G diff && $G diff --name-status && $G diff --cached --name-only'
+merge_clean() {
+    merge_history && git reset -q --hard root &&
+    echo other >g && git add g && git commit -qm other
+}
+merge_check() {
+    git log -1 --format=raw && git reflog -1 --format=%gs &&
+    git ls-files -s && cat f
+}
+t merge.ff exact '
+    merge_history && git reset -q --hard root &&
+    $G merge --ff-only side && $G merge side && cat .git/ORIG_HEAD && merge_check'
+t merge.noff exact '
+    merge_history && git reset -q --hard root &&
+    $G merge --no-ff -m custom side && merge_check'
+t merge.clean exact '
+    merge_clean && $G merge --no-edit side && merge_check'
+t merge.ff-only exact '
+    merge_clean && $G merge --ff-only side'
+t merge.conflict exact '
+    merge_history && $G merge side; echo $?; cat f .git/MERGE_{HEAD,MSG,MODE} .git/AUTO_MERGE && $G ls-files -u && $G diff'
+t merge.add-add exact '
+    merge_clean && git checkout -q side && echo theirs >g && git add g && git commit -qm add &&
+    git checkout -q master && $G merge side; echo $?; cat g .git/MERGE_MSG && git ls-files -u'
+t merge.modify-delete exact '
+    merge_history && git rm -q f && git commit -qm delete &&
+    $G merge side; echo $?; cat f .git/MERGE_MSG && git ls-files -u'
+t merge.abort exact '
+    merge_history && ($G merge side || test $? = 1) && $G merge --abort && merge_check'
+t merge.continue exact '
+    merge_history && ($G merge side || test $? = 1) && echo resolved >f && git add f &&
+    GIT_EDITOR=true $G merge --continue && merge_check'
+t merge.no-commit exact '
+    merge_clean && $G merge --no-commit side && cat .git/MERGE_MSG .git/AUTO_MERGE && merge_check'
+t merge.squash exact '
+    merge_history && git reset -q --hard root &&
+    $G merge --squash side && cat .git/SQUASH_MSG && merge_check'
+t merge.squash-diverged exact '
+    merge_clean && $G merge --squash side && cat .git/SQUASH_MSG && merge_check'
+t merge.rename exact '
+    merge_history && git reset -q --hard root &&
+    git mv f moved && git commit -qm rename &&
+    $G merge --no-edit side && git log -1 --format=raw && git ls-files -s && cat moved'
+t merge.squash-conflict exact '
+    merge_history && $G merge --squash side; echo $?; cat .git/{MERGE_MSG,SQUASH_MSG} && cat f'
+t merge.in-file exact '
+    merge_history && git reset -q --hard root && merge_inputs && cp base f && git commit -qam start &&
+    git checkout -qb edit && sed -i "1s/a/aa/" f && git commit -qam first &&
+    git checkout -q master && sed -i "7s/g/gg/" f && git commit -qam last &&
+    $G merge --no-edit edit && merge_check'
