@@ -287,7 +287,7 @@ ref_faults() {
 }
 
 declare -A oracle sym_result
-for scenario in loose existing new packed symbolic batch head branch; do
+for scenario in loose existing missing-log new packed packed-branch packed-head symbolic batch head branch; do
 	base=$ROOT/refs-$scenario
 	before=$base/before
 	after=$base/git-probe
@@ -309,15 +309,29 @@ for scenario in loose existing new packed symbolic batch head branch; do
 		args=(update-ref -m move refs/heads/side "$first")
 		git_writes+=(log)
 		zig_writes+=(log log) ;;
-	new)
-		args=(update-ref refs/heads/nested/new "$second")
+	missing-log|new)
+		if [[ $scenario == new ]]; then
+			args=(update-ref refs/heads/nested/new "$second")
+		else
+			git -c core.logAllRefUpdates=false update-ref refs/heads/unlogged "$first" || exit 2
+			args=(update-ref refs/heads/unlogged "$second")
+		fi
 		git_writes+=(log)
 		zig_writes+=(log) ;;
-	packed)
-		git tag -a -m peeled example "$first" && git pack-refs --all || exit 2
-		args=(update-ref -d refs/tags/example)
+	packed|packed-branch|packed-head)
+		git tag -a -m peeled example "$first" &&
+		git update-ref refs/heads/archive/drop "$first" &&
+		git pack-refs --all || exit 2
 		git_writes=(packed)
-		zig_writes=(packed) ;;
+		zig_writes=(packed)
+		case $scenario in
+		packed) args=(update-ref -d refs/tags/example) ;;
+		packed-branch) args=(update-ref -d refs/heads/archive/drop) ;;
+		packed-head)
+			args=(update-ref -d HEAD)
+			git_writes+=(headlog)
+			zig_writes=(headlog headlog packed) ;;
+		esac ;;
 	symbolic)
 		args=(symbolic-ref -m switch HEAD refs/heads/side)
 		git_writes=(log ref)

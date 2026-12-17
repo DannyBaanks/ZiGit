@@ -517,7 +517,8 @@ pub const Transaction = struct {
     detail: Str = "",
     dirs: std.StringHashMapUnmanaged(Dir) = .empty,
     locks: std.ArrayList(*Lock) = .empty,
-    groups: std.ArrayList(usize) = .empty,
+    groups: std.ArrayList(struct { begin: usize, end: usize }) = .empty,
+    deletions: std.ArrayList(*Lock) = .empty,
     created: std.ArrayList(struct { root: Dir, path: Str }) = .empty,
     packed_lock: ?*Lock = null,
     committed: bool = false,
@@ -782,8 +783,14 @@ pub const Transaction = struct {
         for (updates) |u| {
             const begin = tx.locks.items.len;
             try tx.stage(u);
-            // Keep indices, not slices into a growing lock array.
-            try tx.groups.append(tx.store.repo.gpa, begin);
+            // All deletions share a single packed-refs rename. Keep their
+            // indirect log updates together until that rename succeeds.
+            const zero: Oid = .{ .algo = tx.store.repo.algo };
+            if (u.new != null and u.new.?.eql(zero)) {
+                try tx.deletions.appendSlice(tx.store.repo.gpa, tx.locks.items[begin..]);
+            } else {
+                try tx.groups.append(tx.store.repo.gpa, .{ .begin = begin, .end = tx.locks.items.len });
+            }
             // The directory entry keeps the lock alive. Release descriptors
             // as we go, leaving only the packed rewrite open until the end.
             for (tx.locks.items[begin..]) |item| {
@@ -839,18 +846,18 @@ pub const Transaction = struct {
             try l.publish(io);
         }
         for (group) |l| {
-            if (l == tx.packed_lock or l.published) continue;
-            try l.publish(io);
+            if (l.action == .replace and !l.published) try l.publish(io);
         }
         complete = true;
     }
 
     pub fn commit(tx: *Transaction) !void {
-        if (tx.packed_lock) |l| try l.publish(tx.store.repo.io);
-        const groups = tx.groups.items;
-        for (groups, 0..) |begin, i| {
-            const end = if (i + 1 < groups.len) groups[i + 1] else tx.locks.items.len;
-            try tx.publishGroup(tx.locks.items[begin..end]);
+        for (tx.groups.items) |group| try tx.publishGroup(tx.locks.items[group.begin..group.end]);
+        if (tx.deletions.items.len != 0) {
+            try tx.publishGroup(tx.deletions.items);
+            for (tx.deletions.items) |l| {
+                if (l.action == .remove) try l.publish(tx.store.repo.io);
+            }
         }
         tx.committed = true;
     }
