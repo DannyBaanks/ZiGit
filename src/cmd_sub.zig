@@ -5,6 +5,7 @@ const State = ci.State;
 const index = @import("index.zig");
 const wt = @import("worktree.zig");
 const sub = @import("sub.zig");
+const store = @import("sub_store.zig");
 const Module = sub.Module;
 const branch = @import("checkout_branch.zig");
 const fmt = branch.fmt;
@@ -79,6 +80,7 @@ fn execute(s: *State, cmd: Str, args: Args) !void {
     s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
     try sub.loadIndex(s);
     const modules = try sub.Modules.load(s);
+    if (eq(o.op, "add")) return store.add(s, modules, o);
     if (eq(o.op, "is-active") and eq(cmd, "submodule--helper") and o.args.len == 1) {
         const m = modules.find(o.args[0]) orelse return error.Refused;
         if (!try m.active(s)) return error.Refused;
@@ -176,6 +178,10 @@ fn visit(s: *State, modules: sub.Modules, o: Options, prefix: Str, depth: usize)
                 try s.ctx.out.writeByte('\n');
             }
             if (actual == null) continue;
+        } else if (eq(o.op, "absorbgitdirs")) {
+            try store.absorb(s, m, display);
+        } else if (eq(o.op, "deinit")) {
+            try store.deinit(s, m, e, display, o);
         } else if (each) {
             if (try head(s, e.path) == null) continue;
             try foreach(s, m, e, display, o);

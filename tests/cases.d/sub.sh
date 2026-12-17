@@ -60,3 +60,30 @@ git config -f .gitmodules submodule.lib.update "!touch unsafe" && $G submodule i
 t sub-unmatched exact "$sub_fixture"'
 $G submodule status missing
 '
+t sub-deny exact "$sub_source"'
+$G submodule add ../u x
+'
+t sub-name exact "$sub_source"'
+$G submodule add --name a/../b ../u x
+'
+t sub-add-embedded exact "$sub_source"'
+mv ../u src && $G submodule add ./src && cat .gitmodules && git ls-files --stage
+'
+t sub-absorb exact "$sub_source"'
+mv ../u src && git submodule add -q --name a/b ./src &&
+$G submodule absorbgitdirs && cat src/.git && git -C src rev-parse HEAD &&
+$G submodule absorbgitdirs
+'
+t sub-add exact "$sub_source"'
+$G -c protocol.file.allow=always submodule add --name a/b -b master ../u dir/sub &&
+cat .gitmodules dir/sub/.git && git ls-files --stage &&
+git -C dir/sub config --local -l && git -C dir/sub show-ref --head &&
+git -C dir/sub fsck && git -C dir/sub status --porcelain &&
+rm -rf .git/modules
+'
+t sub-deinit exact "$sub_fixture"'
+$G submodule deinit d/x && test -d d/x && test ! -e d/x/.git
+'
+t sub-dirty exact "$sub_fixture"'
+echo edit >>d/x/f && $G submodule deinit --all
+'

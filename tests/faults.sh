@@ -734,5 +734,53 @@ for operation in bisect notes; do
     done
     ((published)) || exit 2
 done
+# Embedded repositories isolate the metadata writes from transport. Pre-store
+# the immutable blob to focus add on its index, config and .gitmodules locks.
+sub_fixture() {
+    git init -qb main "$1" && cd "$1" &&
+    git init -qb main child && git -C child commit --allow-empty -qm first || exit 2
+    if [[ $operation == add ]]; then
+        printf '[submodule "child"]\n\tpath = child\n\turl = ./child\n' | git hash-object -w --stdin >/dev/null || exit 2
+        args=(submodule add -q ./child)
+    else
+        git submodule add -q ./child >/dev/null || exit 2
+        args=(submodule absorbgitdirs)
+    fi
+    cp child/.git/config child-original && cp .git/config original || exit 2
+}
+for operation in add absorbgitdirs; do
+    sub_fixture "$ROOT/sub-$operation"
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" 2>err || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+    declare -A seen_sub=()
+    published=0
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        seen_sub[$entry]=$(( ${seen_sub[$entry]:-0} + 1 ))
+        case $call in
+            rename*) ((published+=1)); fault=EIO ;;
+            *write*) ((published==0)) || continue; fault=ENOSPC ;;
+            *) continue ;;
+        esac
+        spec="$call:when=${seen_sub[$entry]}:error=$fault"
+        sub_fixture "$ROOT/sub-$operation-$spec"
+        if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" 2>err &&
+           grep -q '(INJECTED)' "$REF_TRACE" && test -d child/.git &&
+           cmp original .git/config && cmp child-original child/.git/config &&
+           [[ ! -e .git/modules/child && -z $(find . -name '*.lock') ]] &&
+           [[ $operation != add || ( ! -e .git/index && ! -e .gitmodules ) ]] &&
+           "$ZIGIT" "${args[@]}" 2>err &&
+           git -C child fsck --strict >out 2>err &&
+           [[ $(git rev-parse :child) == "$(git -C child rev-parse HEAD)" ]]; then
+            echo "ok     sub-$operation/$spec"
+            ((pass+=1))
+        else
+            echo "FAIL   sub-$operation/$spec"
+            failed+=("sub-$operation/$spec")
+            ((fail+=1))
+        fi
+    done
+    ((published>=3)) || exit 2
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
