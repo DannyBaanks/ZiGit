@@ -433,11 +433,14 @@ git -C "$ROOT/transport-src" branch topic || exit 2
 for operation in fetch push; do
     transport_fixture "$ROOT/$operation-probe"
     trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
-    mapfile -t calls < <(sed -nE 's/^ *([0-9]+ +)?([a-z0-9]+) *\(.*/\2/p' "$REF_TRACE")
+    # strace numbers when= per tracee, and client and server both write
+    # here, so count per pid when the trace has one.
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
     declare -A seen_transport=()
     published=0
-    for call in "${calls[@]}"; do
-        seen_transport[$call]=$(( ${seen_transport[$call]:-0} + 1 ))
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        seen_transport[$entry]=$(( ${seen_transport[$entry]:-0} + 1 ))
         case "$call" in
             pwrite*) errors=(ENOSPC EIO) ;;
             rename*) ((published+=1)); errors=(EIO) ;;
@@ -445,7 +448,7 @@ for operation in fetch push; do
             *) continue ;;
         esac
         for fault in "${errors[@]}"; do
-            spec="$call:when=${seen_transport[$call]}:error=$fault"
+            spec="$call:when=${seen_transport[$entry]}:error=$fault"
             target="$ROOT/$operation-$spec"
             transport_fixture "$target"
             if ! trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err &&
