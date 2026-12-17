@@ -70,7 +70,7 @@ pub fn main(init: std.process.Init) !void {
     const args = argv[2..];
 
     if (std.mem.eql(u8, cmd, "init")) {
-        cmdInit(&ctx, args);
+        @import("cmd_init.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "config")) {
         @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {
