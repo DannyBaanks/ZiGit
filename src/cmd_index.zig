@@ -788,7 +788,7 @@ fn readTree(s: *State, args: Args) !void {
     if (name == null and !empty) try s.ctx.err.writeAll("warning: read-tree: emptying the index with no arguments is deprecated; use --empty\n");
     if (prefix.len == 0) s.idx = .{};
     if (name) |n| {
-        const oid = s.repo.resolve(n) catch return s.fatal("Not a valid object name {s}", .{n});
+        const oid = @import("refs.zig").resolve(s.repo, n, s.ctx.err) catch return s.fatal("Not a valid object name {s}", .{n});
         const data = treeObject(s.repo, oid) catch return s.fatal("failed to unpack tree object {s}", .{n});
         try unpack(s, data, prefix, 0);
     }

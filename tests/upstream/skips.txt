@@ -276,3 +276,124 @@ t1300.218  includeIf.hasconfig:remote.*.url is unsupported
 t1300.219  includeIf.hasconfig:remote.*.url is unsupported
 t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing
 t1400.173  Linked worktree gitfiles and per-worktree refs require shared repository discovery
+# F3 worktree
+t0008.389  ls-files -X uses an explicit exclude file outside check-ignore and porcelain traversal
+t0008.390  ls-files -X uses an explicit exclude file outside check-ignore and porcelain traversal
+t0008.391  ls-files -X uses an explicit exclude file outside check-ignore and porcelain traversal
+t3700.4  Batch fsync and cat-file --batch-check are unavailable
+t3700.5  Batch fsync and cat-file --batch-check are unavailable
+t3700.25  add --refresh with icase pathspec magic is outside literal matching
+t3700.31  Bracket pathspec expansion is unsupported for add
+t3700.36  Adding an embedded repository needs gitlink HEAD resolution
+t3700.42  Interactive staging and its option conflicts are unsupported
+t3700.55  Test requires a case-insensitive filesystem
+t3600.33  Leading --git-dir and --work-tree options route rm to built Git
+t3600.35  SIGPIPE test requires wildcard pathspec expansion for rm
+t3600.36  SIGPIPE test requires wildcard pathspec expansion for rm
+t3600.39  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.40  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.41  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.42  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.45  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.46  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.47  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.48  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.49  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.50  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.51  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.52  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.53  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.54  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.55  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.56  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.57  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.58  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.59  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.60  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.61  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.62  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.63  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.64  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.65  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.66  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.67  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.68  Submodule removal, nested gitlinks and .gitmodules edits are out of scope
+t3600.73  Upstream expected failure traverses a symlink parent, which ZiGit refuses to unlink through
+t7060.8  Only exercises diff-index delegated to built Git
+t7060.9  Only exercises diff-index delegated to built Git
+t7060.10  Only exercises diff-index delegated to built Git
+t7061.5  Glob pathspec matching is outside literal status selection
+t7064.10  Rename detection and two-path records are out of scope
+t7064.11  Rename detection and two-path records are out of scope
+t7064.21  Submodule dirtiness and gitlink state are out of scope
+t7064.22  Submodule dirtiness and gitlink state are out of scope
+t7064.23  Submodule dirtiness and gitlink state are out of scope
+t7064.24  Submodule dirtiness and gitlink state are out of scope
+t7064.25  Submodule dirtiness and gitlink state are out of scope
+t7064.26  Submodule dirtiness and gitlink state are out of scope
+t7064.27  Submodule dirtiness and gitlink state are out of scope
+t7064.28  Submodule dirtiness and gitlink state are out of scope
+t7508.2  Checks commit usage, delegated to built Git
+t7508.6  Column formatting is unsupported
+t7508.7  Column formatting is unsupported
+t7508.8  Comment-prefixed status output is unsupported
+t7508.9  Comment-prefixed status output is unsupported
+t7508.10  Verbose status requires staged and unstaged diff output
+t7508.11  Verbose status requires staged and unstaged diff output
+t7508.12  Editor fixture and commit template exercise built Git commit
+t7508.13  Editor fixture and commit template exercise built Git commit
+t7508.16  Expected ignored files include expect-with-v created by the skipped verbose diff tests
+t7508.17  Expected ignored files include expect-with-v created by the skipped verbose diff tests
+t7508.39  Requires a TTY and color output
+t7508.40  Requires a TTY and color output
+t7508.41  Requires a TTY and color output
+t7508.42  Requires a TTY and color output
+t7508.43  Requires a TTY and color output
+t7508.44  Requires a TTY and color output
+t7508.45  Requires a TTY and color output
+t7508.50  Partial commit --dry-run is delegated to built Git
+t7508.53  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.54  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.55  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.56  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.57  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.58  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.59  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.60  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.61  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.62  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.63  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.65  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.67  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.68  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.69  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.70  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.71  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.72  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.73  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.74  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.75  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.76  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.77  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.78  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.79  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.80  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.81  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.82  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.83  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.84  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.85  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.86  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.87  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.88  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.89  Submodule summaries, gitlink fixtures and ignore-submodules modes are out of scope
+t7508.102  Requires a staged submodule and commit integration
+t7508.103  Requires a staged submodule and commit integration
+t7508.104  Requires a staged submodule and commit integration
+t7508.112  Commit template assertions run built Git commit
+t7508.113  Commit template assertions run built Git commit
+t7508.117  Slow status advice requires timing instrumentation and untracked cache or fsmonitor policy
+t7508.118  Slow status advice requires timing instrumentation and untracked cache or fsmonitor policy
+t7508.119  Slow status advice requires timing instrumentation and untracked cache or fsmonitor policy
+t7508.120  Slow status advice requires timing instrumentation and untracked cache or fsmonitor policy
+t7508.121  EXPENSIVE multi-GiB fixture disabled by test-lib

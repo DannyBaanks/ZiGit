@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Git v2.43.0's unmodified object and config tests against ZiGit.
+# Run Git v2.43.0's unmodified tests against ZiGit.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0008|t3600|t3700|t706[014]|t7508)\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -33,9 +33,26 @@ while test "$1" = -C; do
     cd "$2" || exit 1
     shift 2
 done
+# Keep the previous suites' Git setup (including gitlinks and index.skipHash).
+# t0008 also needs a real empty template and an embedded repo in its fixture.
+case "$ZIGIT_TEST" in
+    t0008-*) case "$1" in init|add) exec "$BUILT_GIT" "$@" ;; esac ;;
+    t3600-*|t3700-*|t706[014]-*|t7508-*) ;;
+    *) case "$1" in add|rm|status|check-ignore) exec "$BUILT_GIT" "$@" ;; esac ;;
+esac
+# Translate single worktree command overrides to their environment equivalents.
+if test "$1" = -c; then
+    case "$3" in status|rm|check-ignore)
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="${2%%=*}" GIT_CONFIG_VALUE_0="${2#*=}"
+        shift 2 ;;
+    esac
+elif test "$1" = --no-optional-locks && test "$2" = status; then
+    export GIT_OPTIONAL_LOCKS=0
+    shift
+fi
 case "$1" in
     init) shift; exec "$ZIGIT" init -b "$GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME" "$@" ;;
-    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse|for-each-ref|config|update-index|ls-files|read-tree|write-tree) exec "$ZIGIT" "$@" ;;
+    hash-object|cat-file|mktree|commit-tree|update-ref|symbolic-ref|check-ref-format|show-ref|rev-parse|for-each-ref|config|update-index|ls-files|read-tree|write-tree|check-ignore|add|rm|status) exec "$ZIGIT" "$@" ;;
     *) exec "$BUILT_GIT" "$@" ;;
 esac
 WRAPPER
@@ -50,11 +67,12 @@ fi
 status=0
 for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t1401-symbolic-ref t1402-check-ref-format t1403-show-ref t1503-rev-parse-verify \
               t1600-index t2102-update-index-symlinks t2104-update-index-skip-worktree t2106-update-index-assume-unchanged t2107-update-index-basic \
-              t1003-read-tree-prefix t3006-ls-files-long; do
+              t1003-read-tree-prefix t3006-ls-files-long \
+              t0008-ignores t3700-add t3600-rm t7060-wtstatus t7064-wtstatus-pv2 t7061-wtstatus-ignore t7508-status; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \
-            ZIGIT="$zigit" BUILT_GIT="$src/git" \
+            ZIGIT_TEST="$script" ZIGIT="$zigit" BUILT_GIT="$src/git" \
             GIT_TEST_INSTALLED="$bindir" GIT_TEST_EXEC_PATH="$src" \
             TEST_OUTPUT_DIRECTORY="$tmp" GIT_SKIP_TESTS="${skips//$'\n'/ }" \
             sh "./$script.sh" --root="$tmp" --no-color

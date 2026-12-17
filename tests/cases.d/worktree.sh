@@ -220,3 +220,6 @@ t worktree.add-refresh-missing exact 'git init -q; touch a; $G add --refresh a'
 t worktree.add-ignore-missing exact '
  git init -q; echo missing >.gitignore; touch a; $G add -n --ignore-missing a missing'
 t worktree.add-ignore-missing-error exact 'git init -q; $G add --ignore-missing a'
+t worktree.read-head-refresh exact '
+ git init -q; echo base >file; git add file; git commit -qm base; echo modified >file; git add file
+ $G read-tree HEAD; git ls-files -s; git diff-files --name-only'
