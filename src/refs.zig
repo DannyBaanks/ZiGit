@@ -300,3 +300,318 @@ pub fn abbrev(r: *const Repo, oid: Oid, requested: usize, buf: *[64]u8) Str {
     }
     return hex;
 }
+
+const config = @import("config.zig");
+const Ident = @import("commit.zig").Ident;
+const Dir = std.Io.Dir;
+
+pub fn readConfig(r: *const Repo) !config.Config {
+    const bytes = r.dir.readFileAlloc(r.io, "config", r.gpa, .limited(1 << 20)) catch |e| switch (e) {
+        error.FileNotFound => "",
+        else => return e,
+    };
+    return config.parse(r.gpa, bytes);
+}
+
+pub fn boolean(v: ?Str, default: bool) bool {
+    const text = v orelse return default;
+    return std.ascii.eqlIgnoreCase(text, "true") or std.ascii.eqlIgnoreCase(text, "yes") or std.ascii.eqlIgnoreCase(text, "on") or (std.fmt.parseInt(i32, text, 10) catch 0) != 0;
+}
+
+pub const Update = struct {
+    name: Str,
+    new: ?Oid = null, // null means verify, all zeros means delete
+    old: ?Oid = null,
+    target: ?Str = null,
+    no_deref: bool = false,
+    symbolic_only: bool = false,
+};
+
+const Lock = struct {
+    name: Str,
+    dir: Dir,
+    path: Str,
+    file: std.Io.File,
+    action: enum { hold, replace, remove } = .hold,
+    published: bool = false,
+
+    fn write(l: *Lock, io: std.Io, data: Str) !void {
+        try l.file.writeStreamingAll(io, data);
+        l.action = .replace;
+    }
+
+    fn publish(l: *Lock, io: std.Io) !void {
+        const base = std.fs.path.basename(l.name);
+        switch (l.action) {
+            .hold => {},
+            .replace => {
+                try l.dir.rename(l.path, l.dir, base, io);
+                l.published = true;
+            },
+            .remove => l.dir.deleteFile(io, base) catch |e| switch (e) {
+                error.FileNotFound => {},
+                else => return e,
+            },
+        }
+    }
+};
+
+const busy =
+    \\File exists.
+    \\
+    \\Another git process seems to be running in this repository, e.g.
+    \\an editor opened by 'git commit'. Please make sure all processes
+    \\are terminated then try again. If it still fails, a git process
+    \\may have crashed in this repository earlier:
+    \\remove the file manually to continue.
+;
+
+/// The caller must run deinit before exiting, including on prepare/commit failure.
+/// Each pathname is published atomically. As in Git, readers may see a partial
+/// transaction while a sequence of independent renames is being published.
+pub const Transaction = struct {
+    store: Store,
+    cfg: *const config.Config,
+    ident: Ident,
+    msg: Str = "",
+    force_log: bool = false,
+    detail: Str = "",
+    locks: std.ArrayList(*Lock) = .empty,
+    created: std.ArrayList(Str) = .empty,
+    packed_lock: ?*Lock = null,
+    committed: bool = false,
+
+    fn fail(tx: *Transaction, comptime format: Str, args: anytype) error{RefFailure} {
+        tx.detail = tx.store.fmt(format, args);
+        return error.RefFailure;
+    }
+
+    pub fn deinit(tx: *Transaction) void {
+        const r = tx.store.repo;
+        for (tx.locks.items) |l| {
+            l.file.close(r.io);
+            if (!l.published) l.dir.deleteFile(r.io, l.path) catch {};
+            if (std.fs.path.dirname(l.name) != null) l.dir.close(r.io);
+            if (tx.committed and l.action == .remove) prune(r, l.name);
+        }
+        while (tx.created.pop()) |path| r.dir.deleteDir(r.io, path) catch {};
+    }
+
+    fn prune(r: *const Repo, name: Str) void {
+        const ref = if (mem.startsWith(u8, name, "logs/")) name[5..] else name;
+        if (!mem.startsWith(u8, ref, "refs/")) return;
+        var path = name;
+        while (std.fs.path.dirname(path)) |dir| {
+            const relative = dir[name.len - ref.len ..];
+            if (mem.countScalar(u8, relative, '/') < 2) break;
+            r.dir.deleteDir(r.io, dir) catch break;
+            path = dir;
+        }
+    }
+
+    // Pin the parent and refuse symlink traversal while creating the lock.
+    fn parentDir(tx: *Transaction, name: Str) !Dir {
+        const r = tx.store.repo;
+        var dir = r.dir;
+        var owned = false;
+        errdefer if (owned) dir.close(r.io);
+        var parts = mem.splitScalar(u8, name, '/');
+        while (parts.next()) |part| {
+            const end = part.ptr - name.ptr + part.len;
+            if (end == name.len) break;
+            const next = dir.openDir(r.io, part, .{ .follow_symlinks = false }) catch |e| blk: {
+                if (e != error.FileNotFound) return e;
+                try tx.created.ensureUnusedCapacity(r.gpa, 1);
+                if (dir.createDir(r.io, part, .default_dir)) {
+                    tx.created.appendAssumeCapacity(name[0..end]);
+                } else |err| if (err != error.PathAlreadyExists) return err;
+                break :blk try dir.openDir(r.io, part, .{ .follow_symlinks = false });
+            };
+            if (owned) dir.close(r.io);
+            owned = true;
+            dir = next;
+        }
+        return dir;
+    }
+
+    fn lock(tx: *Transaction, name: Str, via: ?Str) !*Lock {
+        const r = tx.store.repo;
+        if (!safe(name)) return error.InvalidRef;
+        for (tx.locks.items) |l| if (eq(l.name, name)) return tx.fail("multiple updates for ref '{s}' not allowed", .{name});
+        const dir = try tx.parentDir(name);
+        errdefer if (std.fs.path.dirname(name) != null) dir.close(r.io);
+        const path = tx.store.fmt("{s}.lock", .{std.fs.path.basename(name)});
+        const l = try r.gpa.create(Lock);
+        try tx.locks.ensureUnusedCapacity(r.gpa, 1);
+        const file = dir.createFile(r.io, path, .{ .exclusive = true }) catch |e| {
+            const prefix = if (via) |ref| tx.store.fmt("cannot lock ref '{s}': ", .{ref}) else "";
+            const why: Str = if (e == error.PathAlreadyExists) busy else @errorName(e);
+            return tx.fail("{s}Unable to create '{s}/{s}.lock': {s}", .{ prefix, r.path, name, why });
+        };
+        l.* = .{ .name = name, .dir = dir, .path = path, .file = file };
+        tx.locks.appendAssumeCapacity(l);
+        return l;
+    }
+
+    fn log(tx: *Transaction, name: Str, old: Oid, new: Oid) !void {
+        const r = tx.store.repo;
+        const path = tx.store.fmt("logs/{s}", .{name});
+        const mode = tx.cfg.get("core", "logAllRefUpdates");
+        const enabled = boolean(mode, !boolean(tx.cfg.get("core", "bare"), false));
+        const usual = eq(name, "HEAD") or mem.startsWith(u8, name, "refs/heads/") or mem.startsWith(u8, name, "refs/remotes/") or mem.startsWith(u8, name, "refs/notes/");
+        const create = tx.force_log or std.ascii.eqlIgnoreCase(mode orelse "", "always") or (enabled and usual);
+        if (!create) r.dir.access(r.io, path, .{}) catch return;
+        const l = try tx.lock(path, null);
+        const previous = l.dir.readFileAlloc(r.io, std.fs.path.basename(name), r.gpa, .unlimited) catch |e| switch (e) {
+            error.FileNotFound => "",
+            else => return e,
+        };
+        try l.write(r.io, previous);
+        const who = tx.ident;
+        var a: [64]u8 = undefined;
+        var b: [64]u8 = undefined;
+        var line: std.Io.Writer.Allocating = .init(r.gpa);
+        const w = &line.writer;
+        try w.print("{s} {s} {s} <{s}> {s}", .{ old.hex(&a), new.hex(&b), who.name, who.email, who.date });
+        var words = mem.tokenizeAny(u8, tx.msg, " \t\r\n\x0b\x0c");
+        var sep: u8 = '\t';
+        while (words.next()) |word| {
+            try w.writeByte(sep);
+            try w.writeAll(word);
+            sep = ' ';
+        }
+        try w.writeByte('\n');
+        try l.write(r.io, line.written());
+    }
+
+    fn conflict(tx: *Transaction, name: Str, other: Str) error{RefFailure} {
+        return tx.fail("cannot lock ref '{s}': '{s}' exists; cannot create '{s}'", .{ name, other, name });
+    }
+
+    fn checkPath(tx: *Transaction, name: Str) !void {
+        const r = tx.store.repo;
+        var ancestor = std.fs.path.dirname(name);
+        while (ancestor) |p| : (ancestor = std.fs.path.dirname(p)) {
+            if ((try tx.store.pack()).contains(p)) return tx.conflict(name, p);
+            const st = r.dir.statFile(r.io, p, .{ .follow_symlinks = false }) catch continue;
+            if (st.kind != .directory) return tx.conflict(name, p);
+        }
+        const prefix = tx.store.fmt("{s}/", .{name});
+        var keys = (try tx.store.pack()).keyIterator();
+        while (keys.next()) |other| if (mem.startsWith(u8, other.*, prefix)) return tx.conflict(name, other.*);
+        const st = r.dir.statFile(r.io, name, .{ .follow_symlinks = false }) catch return;
+        if (st.kind == .directory) {
+            for (try tx.store.list()) |ref| if (mem.startsWith(u8, ref.name, prefix)) return tx.conflict(name, ref.name);
+        }
+    }
+
+    fn stage(tx: *Transaction, u: Update) !void {
+        const r = tx.store.repo;
+        const zero: Oid = .{ .algo = r.algo };
+        const deleting = if (u.new) |id| id.eql(zero) else false;
+        if (!safe(u.name) or (!valid(u.name, true, false) and !(deleting and mem.startsWith(u8, u.name, "refs/"))))
+            return tx.fail("refusing to update ref with bad name '{s}'", .{u.name});
+        var name = u.name;
+        var chain: [5]Str = undefined;
+        var depth: usize = 0;
+        var l: *Lock = undefined;
+        var value: Value = undefined;
+        while (depth < chain.len) : (depth += 1) {
+            if (!deleting) try tx.checkPath(name);
+            l = try tx.lock(name, if (u.target != null) null else u.name);
+            // Read after O_EXCL so a racing writer cannot invalidate the CAS.
+            tx.store.records = null;
+            value = tx.store.raw(name) catch |e| switch (e) {
+                error.IsDir => .{},
+                error.InvalidOid, error.InvalidRef => if (deleting) .{} else return tx.fail("cannot lock ref '{s}': unable to resolve reference '{s}': reference broken", .{ u.name, name }),
+                else => return e,
+            };
+            if (u.symbolic_only and value.target == null) return tx.fail("Cannot delete {s}, not a symbolic ref", .{name});
+            if (value.target == null or u.no_deref or u.target != null) break;
+            chain[depth] = name;
+            name = value.target.?;
+        } else return error.TooDeep;
+
+        const old = if (value.target != null) blk: {
+            const ref = tx.store.follow(name) catch break :blk zero;
+            break :blk ref.value.oid orelse zero;
+        } else value.oid orelse zero;
+        var a: [64]u8 = undefined;
+        var b: [64]u8 = undefined;
+        if (u.old) |expect| {
+            if (!expect.eql(old)) {
+                if (expect.eql(zero)) return tx.fail("cannot lock ref '{s}': reference already exists", .{u.name});
+                if (old.eql(zero)) return tx.fail("cannot lock ref '{s}': unable to resolve reference '{s}'", .{ u.name, name });
+                return tx.fail("cannot lock ref '{s}': is at {s} but expected {s}", .{ u.name, old.hex(&a), expect.hex(&b) });
+            }
+        }
+        if (u.target) |target| {
+            if (!valid(target, true, false)) return error.InvalidRef;
+            try l.write(r.io, tx.store.fmt("ref: {s}\n", .{target}));
+            const dest = tx.store.follow(target) catch return;
+            if (dest.value.oid) |id| try tx.log(name, old, id);
+            return;
+        }
+        const new = u.new orelse return;
+        if (deleting) {
+            if (tx.packed_lock == null) tx.packed_lock = try tx.lock("packed-refs", null);
+            l.action = .remove;
+            const path = tx.store.fmt("logs/{s}", .{name});
+            if (r.dir.access(r.io, path, .{})) {
+                const log_lock = try tx.lock(path, null);
+                log_lock.action = .remove;
+            } else |_| {}
+        } else if (!new.eql(old) or value.target != null) {
+            const hex = new.hex(&a);
+            const hdr = r.readHeader(&new) catch return tx.fail("cannot update ref '{s}': trying to write ref '{s}' with nonexistent object {s}", .{ name, name, hex });
+            if ((eq(name, "HEAD") or mem.startsWith(u8, name, "refs/heads/")) and hdr.kind != .commit)
+                return tx.fail("cannot update ref '{s}': trying to write non-commit object {s} to branch '{s}'", .{ name, hex, name });
+            try l.write(r.io, tx.store.fmt("{s}\n", .{hex}));
+            try tx.log(name, old, new);
+        }
+        for (chain[0..depth]) |sym| try tx.log(sym, old, new);
+        if (!eq(u.name, "HEAD") and !eq(name, "HEAD")) {
+            const head = tx.store.raw("HEAD") catch return;
+            if (head.target) |target| {
+                if (eq(target, name) or eq(target, u.name)) {
+                    _ = try tx.lock("HEAD", "HEAD");
+                    try tx.log("HEAD", old, new);
+                }
+            }
+        }
+    }
+
+    pub fn prepare(tx: *Transaction, updates: []const Update) !void {
+        for (updates) |u| try tx.stage(u);
+        const l = tx.packed_lock orelse return;
+        // Re-read under packed-refs.lock and remove both the record and its
+        // optional peeled line, preserving unrelated entries and header traits.
+        const r = tx.store.repo;
+        tx.store.records = null;
+        const records = try tx.store.pack();
+        var changed = false;
+        for (tx.locks.items) |item| {
+            if (item.action == .remove and records.remove(item.name)) changed = true;
+        }
+        if (!changed) return;
+        const bytes = try r.dir.readFileAlloc(r.io, "packed-refs", r.gpa, .unlimited);
+        var lines = mem.tokenizeScalar(u8, bytes, '\n');
+        var keep = true;
+        var output: std.Io.Writer.Allocating = .init(r.gpa);
+        while (lines.next()) |line| {
+            if (line[0] != '^') keep = line[0] == '#' or records.contains(line[r.algo.hexLen() + 1 ..]);
+            if (keep) try output.writer.print("{s}\n", .{line});
+        }
+        try l.write(r.io, output.written());
+    }
+
+    pub fn commit(tx: *Transaction) !void {
+        const io = tx.store.repo.io;
+        if (tx.packed_lock) |l| try l.publish(io);
+        for (tx.locks.items) |l| {
+            if (l == tx.packed_lock) continue;
+            try l.publish(io);
+        }
+        tx.committed = true;
+    }
+};

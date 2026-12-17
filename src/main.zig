@@ -80,6 +80,10 @@ pub fn main(init: std.process.Init) !void {
         cmdCommitTree(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "check-ref-format")) {
         try @import("cmd_refs.zig").check(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "update-ref")) {
+        try @import("cmd_refs.zig").update(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "symbolic-ref")) {
+        try @import("cmd_refs.zig").symbolic(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "version") or std.mem.eql(u8, cmd, "--version")) {
         try ctx.out.print("zigit version {s}\n", .{version});
     } else {
