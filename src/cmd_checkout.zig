@@ -32,7 +32,7 @@ pub fn run(ctx: *main.Ctx, cmd: Str, args: Args) void {
 }
 
 pub fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
-    s.cfg = try @import("cmd_config.zig").effective(s.ctx, @import("attr.zig").commonPath(s.repo));
+    s.cfg = try @import("cmd_config.zig").read(s.ctx, s.repo);
     if (eq(cmd, "branch")) return branch.run(s, args);
     if (s.repo.common == null and refs.boolean(s.cfg.get("core", "bare"), false) and !eq(cmd, "read-tree") and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});
     const ctx = s.ctx;

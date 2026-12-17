@@ -53,16 +53,28 @@ fn fail(s: *State, comptime f: Str, args: anytype) !void {
     return error.Refused;
 }
 
-// Only inspect peer HEADs. A move that would require updating one of
-// them is refused until the transaction can lock multiple worktrees.
+fn inProgress(s: *State, dir: std.Io.Dir, name: Str) !bool {
+    const ref = full(s, name);
+    for ([_]Str{ "rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START", "rebase-merge/update-refs" }) |file| {
+        const data = dir.readFileAlloc(s.ctx.io, file, s.ctx.gpa, .limited(1 << 20)) catch |e| switch (e) {
+            error.FileNotFound, error.NotDir => continue,
+            else => return e,
+        };
+        var lines = std.mem.tokenizeAny(u8, data, "\r\n");
+        while (lines.next()) |line| if (eq(line, ref) or (eq(file, "BISECT_START") and eq(line, name))) return true;
+    }
+    return false;
+}
+
 pub fn occupied(s: *State, name: Str) !?Str {
     const dir = s.repo.commonDir();
     const io = s.ctx.io;
     const a = s.ctx.gpa;
     const needle = fmt(s, "ref: {s}", .{full(s, name)});
+    if (s.repo.common == null and try inProgress(s, dir, name)) return s.root;
     if (s.repo.common) |common| {
         const head = try dir.readFileAlloc(io, "HEAD", a, .limited(65536));
-        if (!refs.boolean(s.cfg.get("core", "bare"), false) and eq(std.mem.trimEnd(u8, head, " \r\n"), needle)) return std.fs.path.dirname(common.path);
+        if (!refs.boolean(s.cfg.get("core", "bare"), false) and (eq(std.mem.trimEnd(u8, head, " \r\n"), needle) or try inProgress(s, dir, name))) return std.fs.path.dirname(common.path);
     }
     var peers = dir.openDir(io, "worktrees", .{ .iterate = true, .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => return null,
@@ -72,14 +84,14 @@ pub fn occupied(s: *State, name: Str) !?Str {
     var it = peers.iterate();
     while (try it.next(io)) |entry| {
         if (entry.kind != .directory) continue;
-        if (s.repo.common != null and eq(entry.name, std.fs.path.basename(s.repo.path))) continue;
+        const self = s.repo.common != null and eq(entry.name, std.fs.path.basename(s.repo.path));
         var peer = try peers.openDir(io, entry.name, .{ .follow_symlinks = false });
         defer peer.close(io);
         const head = peer.readFileAlloc(io, "HEAD", a, .limited(65536)) catch |err| switch (err) {
             error.FileNotFound => continue,
             else => return err,
         };
-        if (eq(std.mem.trimEnd(u8, head, " \r\n"), needle)) {
+        if ((!self and eq(std.mem.trimEnd(u8, head, " \r\n"), needle)) or try inProgress(s, peer, name)) {
             const path = try peer.readFileAlloc(io, "gitdir", a, .limited(65536));
             return std.fs.path.dirname(std.mem.trimEnd(u8, path, " \r\n"));
         }

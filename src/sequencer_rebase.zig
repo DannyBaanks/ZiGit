@@ -192,6 +192,9 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
             force = true;
         } else if (eq(arg, "-i") or eq(arg, "--interactive")) {
             return s.fatal("interactive rebase is unsupported", .{});
+        } else if (upstream != null and i + 1 == args.len and !std.mem.startsWith(u8, arg, "-")) {
+            if (try branch.occupied(s, arg)) |root| return s.fatal("'{s}' is already used by worktree at '{s}'", .{ arg, root });
+            return s.usage("rebase");
         } else if (upstream != null or (arg.len > 1 and arg[0] == '-')) return s.usage("rebase") else upstream = if (eq(arg, "-")) "@{-1}" else arg;
     }
     const head = try resolve(s, "HEAD");
