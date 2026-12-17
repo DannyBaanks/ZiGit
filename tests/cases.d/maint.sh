@@ -161,3 +161,15 @@ t maint.connectivity exact '
 t maint.unknown-log exact '
  git init -q && git commit -qm base --allow-empty && $G reflog expire absent
 '
+t maint.gc-roots exact '
+ git init -q && git config gc.reflogExpire never && git config gc.reflogExpireUnreachable never &&
+ git commit --allow-empty -qm root && git worktree add --detach -q peer &&
+ git -C peer commit -qm reflog-only --allow-empty && git -C peer commit --amend -qm detached --allow-empty &&
+ echo peer >peer/staged && git -C peer add staged && echo main >staged && git add staged &&
+ echo dead | git hash-object -w --stdin &&
+ $G repack -adn && $G gc --no-cruft --prune=now --quiet &&
+ git fsck --strict && git cat-file -p HEAD && git cat-file -p :staged &&
+ git -C peer cat-file -p HEAD && git -C peer cat-file -p HEAD@{1} &&
+ git -C peer cat-file -p :staged && git count-objects &&
+ mv .git/objects/pack packs && mv .git/objects/info info
+'
