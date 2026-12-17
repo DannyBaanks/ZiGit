@@ -36,3 +36,7 @@ t plumb.each-filter exact "$plumb_refs"' && $G for-each-ref --ignore-case --excl
 t plumb.each-upstream exact "$plumb_refs"' && git remote add origin nowhere && git update-ref refs/remotes/origin/topic Topic && git config branch.master.remote origin && git config branch.master.merge refs/heads/topic && $G for-each-ref --format="%(HEAD) %(upstream:short) %(upstream:track) %(upstream:trackshort) %(ahead-behind:Topic)" refs/heads'
 t plumb.each-quote exact "$plumb_refs"' && git tag -a quoted -m "Don'\''t! [abc]" && for quote in shell python perl tcl; do $G for-each-ref "--$quote" --format="%(subject) %(body) %(taggername)" refs/tags/quoted refs/heads/master; done'
 t plumb.each-bad exact "$plumb_refs"' && $G for-each-ref --format="%(if)%(refname)%(then)"'
+t plumb.each-describe exact "$plumb_refs"' && git commit --allow-empty -qm next && $G for-each-ref --format="%(describe:match=rel*,abbrev=10) %(*describe:tags)"'
+t plumb.each-trailers exact "$plumb_refs"' && git commit --allow-empty -qm next -m "Acked-by: A
+  Person
+Signed-off-by: Another" && $G for-each-ref --format="%(trailers:unfold,separator=%x2C) %(contents:trailers:key=Acked-by,valueonly)" refs/heads'

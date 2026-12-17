@@ -11,6 +11,7 @@ const eq = @import("history.zig").eq;
 const starts = @import("history.zig").starts;
 const Writer = std.Io.Writer.Allocating;
 const Ident = @import("commit.zig").Ident;
+const extra = @import("plumbing_message.zig");
 const people = [_]Str{ "author", "committer", "tagger", "creator" };
 
 fn oneOf(text: Str, choices: []const Str) bool {
@@ -65,6 +66,14 @@ pub fn validate(q: *Session, atom: Str) !void {
     }
     if (eq(k, "color")) {
         if (arg.len == 0) ctx.die("expected format: %(color:<color>)", .{});
+        return;
+    }
+    if (eq(k, "describe")) {
+        _ = try extra.describe(q, arg, null);
+        return;
+    }
+    if (trailerArgs(k, arg)) |opts| {
+        _ = try extra.trailers(q, opts, "");
         return;
     }
     if (eq(k, "contents")) {
@@ -246,6 +255,15 @@ fn worktree(q: *Session, name: Str) !Str {
     return "";
 }
 
+fn trailerArgs(k: Str, arg: Str) ?Str {
+    if (eq(k, "trailers")) return arg;
+    if (eq(k, "contents")) {
+        if (eq(arg, "trailers")) return "";
+        if (starts(arg, "trailers:")) return arg[9..];
+    }
+    return null;
+}
+
 fn message(q: *Session, raw: Str, k: Str, arg: Str) !Str {
     if (eq(k, "contents") and arg.len == 0) return raw;
     if (eq(arg, "size")) return q.s.fmt("{d}", .{raw.len});
@@ -256,6 +274,7 @@ fn message(q: *Session, raw: Str, k: Str, arg: Str) !Str {
         };
     }
     const text = raw[0..sig];
+    if (trailerArgs(k, arg)) |opts| return extra.trailers(q, opts, text);
     if (eq(arg, "signature")) return raw[sig..];
     if (starts(arg, "lines=")) {
         const n = try std.fmt.parseInt(usize, arg[6..], 10);
@@ -348,6 +367,7 @@ pub const Item = struct {
         }
         const kind = data.obj.kind;
         const bytes = data.obj.data;
+        if (eq(k, "describe")) return extra.describe(q, arg, data.id);
         if (eq(k, "objectname")) return item.oidText(data.id, arg);
         if (eq(k, "objecttype")) return @tagName(kind);
         if (eq(k, "raw")) return if (arg.len == 0) bytes else s.fmt("{d}", .{bytes.len});
