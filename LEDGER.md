@@ -18,3 +18,12 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
   - 2 fixtures de objetos corruptos mal escapados que daban falsos "coincide".
 - Resultado: 12 tests unitarios, 100 casos diferenciales que coinciden con git, 3 divergencias conocidas, 0 fallos. Ver `CAPABILITIES.md`.
 - Regresiones: ninguna (primera sesión).
+
+## 2026-12-16 · sesión 2 · primer worker Adaption (prefijo ambiguo)
+
+- Worker: `zigit-ambig`, `adaption:deepseek-v4.1-flash-1017` vía swarm-ext → ISyCode headless. Coordinador y revisión: Claude Opus 5.5.
+- Tarea: fixture determinista de prefijo ambiguo (gate F1). Duración: 254 s; 24 comandos de shell y 22 llamadas a herramientas.
+- Tokens y costo: **no medidos**. Ni el log de swarm-ext ni el `tap.jsonl` de ISyCode guardan `usage`. Pendiente: que ISyCode registre tokens, o leer el consumo en el panel de Adaption.
+- Resultado: cortado por HTTP 429 de Adaption antes de terminar. Dejó sin commit 7 casos correctos (SHA-1, SHA-256, mayúsculas, `commit-tree -p`) con los pares de colisión fijados en el código. El coordinador verificó las colisiones, actualizó `CAPABILITIES.md` e hizo el commit.
+- Suite: 107 ok, 3 known, 0 fail (antes 100). Sin cambios en `src/`: el código de prefijos ya se comportaba igual que git.
+- Intervenciones de Danny: 1 ("dale con el commit y lanza el worker").

@@ -23,6 +23,21 @@ history() {
 	cd - >/dev/null || return
 }
 
+# Deterministic ambiguous-prefix fixture: two objects whose names collide on the first four
+# hex digits. Found once by birthday search (a few hundred candidates); the numbers are fixed
+# here so the suite never searches at run time.
+#   blobs, SHA-1    N=183 -> b2e7079e...  N=387 -> b2e71262...  share b2e7, split at b2e70 / b2e71
+#   blobs, SHA-256  N=26  -> a1deea7c...  N=167 -> a1de8fb2...  share a1de, split at a1dee / a1de8
+#   commits, SHA-1  msg-206 -> ba7a90ee...  msg-486 -> ba7a83c1...  share ba7a, split at ba7a9 / ba7a8
+ambig() { for n in "$@"; do printf "zigit-$n\n" | git hash-object -w --stdin >/dev/null; done; }
+ambigcommit() {
+	local empty=4b825dc642cb6eb9a060e54bf8d69288fbee4904 n
+	for n in "$@"; do
+		printf 'tree %s\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmsg-%s\n' "$empty" "$n" |
+			git hash-object -w -t commit --stdin >/dev/null
+	done
+}
+
 # ---------------------------------------------------------------- init
 t init.plain exact '$G init r'
 t init.cwd exact 'mkdir r && cd r && $G init'
@@ -84,6 +99,11 @@ t cat.typed-wrong exact 'history r && cd r && $G cat-file blob $c1'
 t cat.typed-unknown exit 'history r && cd r && $G cat-file bogus $b1'
 t cat.abbrev exact 'history r && cd r && $G cat-file -t ${b1:0:7} && $G cat-file -p ${c1:0:4}'
 t cat.abbrev-missing exact 'history r && cd r && $G cat-file -t ffff'
+t cat.ambiguous-prefix exit 'git init -q r && cd r && ambig 183 387 && $G cat-file -t b2e7'
+t cat.ambiguous-resolved exact 'git init -q r && cd r && ambig 183 387 && $G cat-file -t b2e70 && $G cat-file -p b2e71'
+t cat.ambiguous-upper exit 'git init -q r && cd r && ambig 183 387 && $G cat-file -t B2E7'
+t cat.ambiguous-prefix.sha256 exit 'git init -q --object-format=sha256 r && cd r && ambig 26 167 && $G cat-file -t a1de'
+t cat.ambiguous-resolved.sha256 exact 'git init -q --object-format=sha256 r && cd r && ambig 26 167 && $G cat-file -t a1dee && $G cat-file -p a1de8'
 t cat.missing-t exact 'git init -q r && cd r && $G cat-file -t 0000000000000000000000000000000000000000'
 t cat.missing-s exact 'git init -q r && cd r && $G cat-file -s 0000000000000000000000000000000000000000'
 t cat.missing-p exact 'git init -q r && cd r && $G cat-file -p 0000000000000000000000000000000000000000'
@@ -140,6 +160,8 @@ t commit.duplicate-parent exact 'history r && cd r && $G commit-tree $tr1 -p $c1
 t commit.ident-crud exact 'history r && cd r && GIT_AUTHOR_NAME=" <Ana;> " GIT_AUTHOR_EMAIL="<ana@x>" $G commit-tree $tr1 -m m'
 t commit.at-date exact 'history r && cd r && GIT_AUTHOR_DATE="@1700000000 +0530" $G commit-tree $tr1 -m m'
 t commit.parent-not-commit exit 'history r && cd r && $G commit-tree $tr1 -p $b1 -m m'
+t commit.ambiguous-parent exit 'git init -q r && cd r && ambigcommit 206 486 && t=$(printf "" | git mktree) && $G commit-tree $t -p ba7a -m m'
+t commit.ambiguous-parent-resolved exact 'git init -q r && cd r && ambigcommit 206 486 && t=$(printf "" | git mktree) && $G commit-tree $t -p ba7a9 -m m && $G commit-tree $t -p ba7a8 -m m'
 t commit.tree-missing exit 'git init -q r && cd r && $G commit-tree 1111111111111111111111111111111111111111 -m m'
 t commit.sha256 exact 'history r sha256 && cd r && c=$($G commit-tree $tr1 -p $c2 -m m) && git cat-file -p $c && git fsck --full --strict'
 t commit.chain-then-git-log exact 'history r && cd r && a=$($G commit-tree $tr1 -m a) && b=$($G commit-tree $sub -p $a -m b) && git update-ref refs/heads/master $b && git log --format="%H %T %P %an %s" && git fsck --full --strict'

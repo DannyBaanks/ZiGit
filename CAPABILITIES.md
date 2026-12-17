@@ -1,6 +1,6 @@
 # Capacidades
 
-Oráculo: git 2.43.0. Suite: `tests/cases.sh` (100 casos que coinciden con git, 3 divergencias conocidas). Estados: **sí** (probado contra git), **parcial** (lo que falta está listado), **no**.
+Oráculo: git 2.43.0. Suite: `tests/cases.sh` (107 casos que coinciden con git, 3 divergencias conocidas). Estados: **sí** (probado contra git), **parcial** (lo que falta está listado), **no**.
 
 ## Formato y almacenamiento
 
@@ -21,7 +21,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (100 casos que coinciden con git, 
 |---|---|---|
 | `init` | parcial | sin hooks ni `info/exclude` de plantilla; no lee `init.defaultBranch` ni `$GIT_DIR`; sin `--template`, `--shared`, `--separate-git-dir`; no imprime el hint de rama por defecto |
 | `hash-object` | parcial | `-t`, `-w`, `--stdin`, `--literally`, `--`; falta `--stdin-paths`, `--path`, `--no-filters` y filtros (CRLF, attributes). La validación tipo fsck cubre los casos probados, no todos los chequeos de fsck, y sus mensajes difieren |
-| `cat-file` | parcial | `-t -s -e -p` y `<tipo> <objeto>` con pelado tag→objeto y commit→tree; nombres: hex completo o prefijo único de 4+ (sin importar mayúsculas). Falta `--batch*`, `--textconv`, `--filters`, `--allow-unknown-type`, revisiones (`HEAD`, `rama`, `x^{tree}`, `x:ruta`) |
+| `cat-file` | parcial | `-t -s -e -p` y `<tipo> <objeto>` con pelado tag→objeto y commit→tree; nombres: hex completo o prefijo único de 4+ (sin importar mayúsculas); prefijo ambiguo falla como git, también en `commit-tree -p` (`cat.ambiguous-*`, `commit.ambiguous-*`). Falta `--batch*`, `--textconv`, `--filters`, `--allow-unknown-type`, revisiones (`HEAD`, `rama`, `x^{tree}`, `x:ruta`) |
 | `mktree` | parcial | `--missing`; falta `-z` y `--batch` |
 | `commit-tree` | parcial | `-p -m -F`, padres duplicados, limpieza de identidad, fechas crudas `<seg> <tz>` y `@<seg> <tz>`; falta `-S`/gpg, otros formatos de fecha, zona horaria local (sin fecha usa `+0000`), identidad desde `~/.gitconfig` o del sistema |
 
@@ -35,5 +35,4 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (100 casos que coinciden con git, 
 ## Pendiente del primer gate
 
 - Fuzzing del lector de objetos y fault injection (disco lleno, rename fallido).
-- Prefijos ambiguos: el código existe, falta un fixture determinista con dos objetos que compartan prefijo.
 - Pruebas upstream de git (`t/t1006-cat-file.sh`, `t/t1007-hash-object.sh`) con skips registrados.
