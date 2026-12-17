@@ -34,3 +34,23 @@ $G log --oneline -- file
 $G log --format=%s -- other
 $G rev-list --ancestry-path side..HEAD
 '
+t history.tags exact "$history_setup"'
+$G tag v10 HEAD^
+$G tag -a v2 -m "my release" -m body
+git cat-file tag v2
+$G tag -n3 --sort=version:refname
+$G tag --points-at HEAD
+$G tag --contains side
+$G tag -l "v?"
+$G tag -f v10 side
+git pack-refs --all
+$G tag -d v10 v2
+git show-ref --tags
+'
+t history.tag-file exact "$history_setup"'
+printf "test  \n\n#ignored\n\nmore\n" >msg
+$G tag -F msg release
+git cat-file tag release
+$G tag --sort=creatordate
+$G tag release
+'

@@ -59,3 +59,10 @@ pub fn revParse(ctx: *Ctx, args: Args) !void {
         ctx.die("Needed a single revision", .{});
     }
 }
+
+pub fn run(ctx: *Ctx, cmd: []const u8, args: Args) void {
+    if (eq(cmd, "tag")) @import("history_tag.zig").run(ctx, args) catch |e| {
+        if (e == error.Reported) ctx.exit(128);
+        ctx.die("tag: {t}", .{e});
+    };
+}

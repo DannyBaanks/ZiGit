@@ -77,6 +77,8 @@ pub fn main(init: std.process.Init) !void {
         @import("merge_file.zig").run(&ctx, args) catch |e| ctx.die("merge-file: {t}", .{e});
     } else if (std.mem.eql(u8, cmd, "merge-base")) {
         try @import("merge_base.zig").run(&ctx, args);
+    } else if (std.mem.eql(u8, cmd, "tag")) {
+        @import("cmd_history.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "log") or std.mem.eql(u8, cmd, "rev-list")) {
         @import("cmd_log.zig").run(&ctx, args, std.mem.eql(u8, cmd, "rev-list"));
     } else if (std.mem.eql(u8, cmd, "config")) {
