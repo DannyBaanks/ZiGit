@@ -139,6 +139,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
             'v' => verbose = true,
             'f' => force = true,
             'l', 'd', 'm', 'c', 'D', 'M', 'C' => {
+                if (mode != 0 and mode != std.ascii.toLower(c)) return s.usage("branch");
                 mode = std.ascii.toLower(c);
                 force = force or std.ascii.isUpper(c);
             },
@@ -147,6 +148,7 @@ pub fn run(s: *State, args: []const [:0]const u8) !void {
     }
     const n = names.items;
     if (mode == 'l' or all or (mode == 0 and n.len == 0)) return list(s, cur, all, verbose, if (n.len == 0) null else n[0]);
+    if (n.len == 0 and (mode == 'm' or mode == 'c')) return s.fatal("branch name required", .{});
     if (n.len == 0 or (mode != 'd' and n.len > 2)) return s.usage("branch");
     var store = refs.Store{ .repo = s.repo };
     if (mode == 'd') {

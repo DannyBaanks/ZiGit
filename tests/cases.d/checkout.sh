@@ -41,3 +41,13 @@ for co_mode in soft mixed hard; do
  t checkout.reset-$co_mode exact "$co_history && "'echo dirty >d/b && $G reset --'"$co_mode"' HEAD~ && git status --short && cat a d/b && git rev-parse HEAD ORIG_HEAD && tail -1 .git/logs/HEAD && tail -1 .git/logs/refs/heads/main'
 done
 t checkout.quiet-reset exact "$co_history"' && $G reset -q --hard old && git diff-files --name-only && git rev-parse HEAD ORIG_HEAD'
+t checkout.read-blocker exact "$co_history"' && git rm -qr d && git commit -qm empty && echo local >d && $G read-tree -mu HEAD HEAD~'
+t checkout.parent exact "$co_history"' && git rm -qr d && git commit -qm empty && ln -s . d && $G switch old'
+t checkout.directory exact "$co_history"' && git switch -q old && mkdir n && echo extra >n/untracked && $G switch main'
+t checkout.recreated exact "$co_history"' && git rm -q n && echo extra >n && $G switch old'
+t checkout.obstacles exact "$co_history"' && rm -r d a && mkdir a && echo extra >a/file && ln -s . d && $G checkout-index -af && cat a d/b && test ! -L d && test ! -e b'
+t checkout.skip exact "$co_history"' && echo changed >a && git add a && git update-index --skip-worktree a && $G reset --mixed && git ls-files -v'
+t checkout.orphan exact "$co_history"' && $G switch --orphan empty && git status --short && git ls-files && git symbolic-ref HEAD'
+t checkout.merge-state exact "$co_history"' && git rev-parse HEAD >.git/MERGE_HEAD && $G switch old'
+t checkout.bad-reset exact "$co_history"' && $G reset --hard missing'
+t checkout.rename-usage exact "$co_history"' && $G branch -m'

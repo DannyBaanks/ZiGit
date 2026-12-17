@@ -32,7 +32,9 @@ pub fn run(ctx: *main.Ctx, cmd: Str, args: Args) void {
 }
 
 fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
+    s.cfg = try refs.readConfig(s.repo);
     if (eq(cmd, "branch")) return branch.run(s, args);
+    if (refs.boolean(s.cfg.get("core", "bare"), false) and !eq(cmd, "read-tree") and s.ctx.env.get("GIT_WORK_TREE") == null) return s.fatal("this operation must be run in a work tree", .{});
     const ctx = s.ctx;
     const a = ctx.gpa;
     const path = if (ctx.env.get("GIT_INDEX_FILE")) |p| try std.fs.path.resolve(a, &.{ cwd, p }) else try std.fs.path.join(a, &.{ s.repo.path, "index" });
@@ -48,7 +50,7 @@ fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
     };
     if (bytes) |data| s.idx = try index.Index.decode(a, s.repo.algo, data, ctx.err);
     var action: ?Action = null;
-    if (eq(cmd, "checkout-index")) try checkoutIndex(s, args) else if (eq(cmd, "read-tree")) try readTree(s, args, bytes == null) else action = try porcelain(s, cmd, args);
+    if (eq(cmd, "checkout-index")) try checkoutIndex(s, args) else if (eq(cmd, "read-tree")) try readTree(s, args, bytes == null) else action = try runPorcelain(s, cmd, args);
     if (s.dirty) {
         if (s.idx.version == 0) s.idx.version = try s.initialVersion();
         try lock.?.commit(ctx.io, try s.idx.encode(a, s.repo.algo));
@@ -121,7 +123,11 @@ fn checkoutIndex(s: *State, args: Args) !void {
 fn exportEntry(s: *State, e: *Entry, prefix: Str, force: bool, quiet: bool, update: bool) !void {
     const dest = if (prefix.len == 0) try s.workPath(e.path) else try std.fs.path.resolve(s.ctx.gpa, &.{ s.root, try std.mem.concat(s.ctx.gpa, u8, &.{ prefix, e.path }) });
     if (prefix.len == 0) {
-        if (try s.stat(e.path, e)) |st| {
+        const info = s.stat(e.path, e) catch |err| switch (err) {
+            error.BeyondLink => null,
+            else => return err,
+        };
+        if (info) |st| {
             if (std.meta.eql(st, e.stat)) return;
         }
     }
@@ -132,7 +138,7 @@ fn exportEntry(s: *State, e: *Entry, prefix: Str, force: bool, quiet: bool, upda
             return;
         } else |err| if (err != error.FileNotFound) return err;
     }
-    try materialize(s, e.*, dest, force);
+    try materialize(s, e.*, dest, force, force and prefix.len == 0);
     if (update and prefix.len == 0) {
         try refresh(s, e);
         s.dirty = true;
@@ -147,9 +153,13 @@ fn refresh(s: *State, e: *Entry) !void {
 
 // Check each leading component before creating children. Never follow a
 // worktree symlink to place a file outside the selected directory.
-fn materialize(s: *State, e: Entry, dest: Str, force: bool) !void {
+fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !void {
     const io = s.ctx.io;
     const dir = Dir.cwd();
+    if (e.stat.mode == 0o160000) {
+        if (try s.stat(e.path, null)) |st| if (st.mode == 0o040000) return;
+        return error.UnsupportedGitlink;
+    }
     const blob = try s.repo.readObject(&e.oid);
     if (blob.kind != .blob) return error.NotBlob;
     for (dest, 0..) |ch, i| {
@@ -162,7 +172,16 @@ fn materialize(s: *State, e: Entry, dest: Str, force: bool) !void {
             },
             else => return err,
         };
-        if (st.kind != .directory) return error.NotDir;
+        if (st.kind != .directory) {
+            if (!clear or i <= s.root.len or !starts(parent, s.root)) return error.NotDir;
+            try dir.deleteFile(io, parent);
+            try dir.createDir(io, parent, .default_dir);
+        }
+    }
+    if (clear) {
+        if (dir.statFile(io, dest, .{ .follow_symlinks = false })) |st| {
+            if (st.kind == .directory) try dir.deleteTree(io, dest);
+        } else |err| if (err != error.FileNotFound) return err;
     }
     if (e.stat.mode == 0o120000 and refs.boolean(s.cfg.get("core", "symlinks"), true)) {
         if (std.mem.indexOfScalar(u8, blob.data, 0) != null) return error.InvalidLink;
@@ -224,6 +243,7 @@ fn removeFile(s: *State, path: Str) !void {
 
 const Plan = struct {
     result: Index,
+    clear: bool = false,
     remove: Paths = .empty,
     write: Paths = .empty,
 
@@ -242,10 +262,10 @@ const Plan = struct {
         for (p.write.items) |path| {
             const e = p.result.find(path).?;
             const dest = try s.workPath(path);
-            if (try s.stat(path, e)) |st| {
+            if (!p.clear and e.stat.mode != 0o160000) if (try s.stat(path, e)) |st| {
                 if (st.mode == 0o040000) try Dir.cwd().deleteDir(s.ctx.io, dest);
-            }
-            try materialize(s, e.*, dest, true);
+            };
+            try materialize(s, e.*, dest, true, p.clear);
             if (stage) try refresh(s, e) else if (s.idx.find(path)) |old| {
                 if (same(old, e)) try refresh(s, old);
             }
@@ -277,10 +297,76 @@ fn readTree(s: *State, args: Args, initial: bool) !void {
     try merge(s, base, try tree(s, names.getLast()), opts);
 }
 
-fn conflicts(s: *State, paths: Paths, untracked: bool) !void {
+// A directory can replace a file only if every child is accounted for.
+// Inspect directories without following symbolic links, including .git.
+fn untrackedIn(s: *State, path: Str) anyerror!bool {
+    var d = try Dir.cwd().openDir(s.ctx.io, try s.workPath(path), .{ .iterate = true, .follow_symlinks = false });
+    defer d.close(s.ctx.io);
+    var it = d.iterate();
+    while (try it.next(s.ctx.io)) |entry| {
+        const sub = branch.fmt(s, "{s}/{s}", .{ path, entry.name });
+        if (entry.kind == .directory) {
+            if (try untrackedIn(s, sub)) return true;
+        } else if (s.idx.find(sub) == null) return true;
+    }
+    return false;
+}
+
+const Obstructions = struct {
+    overwritten: Paths = .empty,
+    removed: Paths = .empty,
+    dirs: Paths = .empty,
+
+    fn check(b: *Obstructions, s: *State, path: Str, remove: bool, porcelain: bool) !void {
+        for (path, 0..) |ch, i| {
+            if (ch != '/') continue;
+            const part = path[0..i];
+            const st = try s.stat(part, null) orelse return;
+            if (st.mode != 0o040000) {
+                if (!remove and s.idx.find(part) == null) try b.block(s, part, false, porcelain);
+                return;
+            }
+        }
+        const st = try s.stat(path, null) orelse return;
+        if (st.mode != 0o040000) return b.block(s, path, remove, porcelain);
+        if (!remove and try untrackedIn(s, path)) {
+            if (!porcelain) {
+                try s.ctx.err.print("error: Updating '{s}' would lose untracked files in it\n", .{path});
+                return error.Reported;
+            }
+            try b.dirs.append(s.ctx.gpa, path);
+        }
+    }
+
+    fn block(b: *Obstructions, s: *State, path: Str, remove: bool, porcelain: bool) !void {
+        if (!porcelain) {
+            try s.ctx.err.print("error: Untracked working tree file '{s}' would be {s} by merge.\n", .{ path, if (remove) "removed" else "overwritten" });
+            return error.Reported;
+        }
+        const list = if (remove) &b.removed else &b.overwritten;
+        if (list.items.len == 0 or !eq(list.getLast(), path)) try list.append(s.ctx.gpa, path);
+    }
+
+    fn reject(b: Obstructions, s: *State, dirty: Paths) !void {
+        if (dirty.items.len + b.overwritten.items.len + b.removed.items.len + b.dirs.items.len == 0) return;
+        const w = s.ctx.err;
+        if (b.dirs.items.len != 0) {
+            try w.writeAll("error: Updating the following directories would lose untracked files in them:\n");
+            for (b.dirs.items) |p| try w.print("\t{s}\n", .{p});
+            try w.writeByte('\n');
+        }
+        try conflicts(s, dirty, false, false);
+        try conflicts(s, b.overwritten, true, false);
+        try conflicts(s, b.removed, true, true);
+        try w.writeAll("Aborting\n");
+        return error.Refused;
+    }
+};
+
+fn conflicts(s: *State, paths: Paths, untracked: bool, remove: bool) !void {
     if (paths.items.len == 0) return;
     const w = s.ctx.err;
-    try w.print("error: {s} would be overwritten by checkout:\n", .{if (untracked) "The following untracked working tree files" else "Your local changes to the following files"});
+    try w.print("error: {s} would be {s} by checkout:\n", .{ if (untracked) "The following untracked working tree files" else "Your local changes to the following files", if (remove) "removed" else "overwritten" });
     for (paths.items) |path| try w.print("\t{s}\n", .{path});
     try w.print("Please {s} before you switch branches.\n", .{if (untracked) "move or remove them" else "commit your changes or stash them"});
 }
@@ -289,17 +375,22 @@ fn conflicts(s: *State, paths: Paths, untracked: bool) !void {
 // tree entries carry staged changes, including staged deletions.
 fn merge(s: *State, base: ?Index, target: Index, opt: Merge) !void {
     const a = s.ctx.gpa;
-    var plan = Plan{ .result = .{ .version = s.idx.version } };
+    var plan = Plan{ .clear = opt.reset, .result = .{ .version = s.idx.version } };
     var dirty: Paths = .empty;
-    var unknown: Paths = .empty;
+    var blockers = Obstructions{};
     const old = base orelse Index{};
     for (try unionPaths(s, &.{ s.idx, old, target })) |path| {
         const i = s.idx.find(path);
         const h = old.find(path);
         const n = target.find(path);
         if (i != null and i.?.stage != 0 and !opt.reset) return s.fatal("You need to resolve your current index first", .{});
+        if (!opt.reset and opt.work and i == null and h != null and n == null) try blockers.check(s, path, true, opt.porcelain);
         if (!opt.reset and (same(i, n) or (base != null and same(h, n) and !opt.initial))) {
             if (i) |e| try plan.result.put(a, e.*);
+            continue;
+        }
+        if (opt.reset and !opt.work and same(i, n) and i != null) {
+            try plan.result.put(a, i.?.*);
             continue;
         }
         const staged = base != null and !same(i, h) and !opt.initial;
@@ -307,18 +398,7 @@ fn merge(s: *State, base: ?Index, target: Index, opt: Merge) !void {
         if (!opt.reset and !opt.ignore and !staged) {
             if (i) |e| {
                 if (try s.stat(path, e)) |st| modified = try s.changed(e.*, st);
-            } else if (opt.work and n != null) {
-                const st = s.stat(path, null) catch |err| switch (err) {
-                    error.BeyondLink => null,
-                    else => return err,
-                };
-                if (st != null and st.?.mode != 0o040000) {
-                    if (opt.porcelain) try unknown.append(a, path) else {
-                        try s.ctx.err.print("error: Untracked working tree file '{s}' would be overwritten by merge.\n", .{path});
-                        return error.Reported;
-                    }
-                }
-            }
+            } else if (opt.work and n != null and n.?.stat.mode != 0o160000) try blockers.check(s, path, false, opt.porcelain);
         }
         if (!opt.reset and (staged or modified)) {
             if (opt.porcelain) try dirty.append(a, path) else {
@@ -326,14 +406,10 @@ fn merge(s: *State, base: ?Index, target: Index, opt: Merge) !void {
                 return error.Reported;
             }
         }
+        if (opt.reset and !opt.work and i != null and n != null) n.?.flags |= i.?.flags & index.skip;
         try plan.set(s, path, n, opt.work and (i != null or n != null));
     }
-    if (dirty.items.len + unknown.items.len != 0) {
-        try conflicts(s, dirty, false);
-        try conflicts(s, unknown, true);
-        try s.ctx.err.writeAll("Aborting\n");
-        return error.Refused;
-    }
+    try blockers.reject(s, dirty);
     try plan.apply(s, true);
 }
 
@@ -343,6 +419,7 @@ const Options = struct {
     quiet: bool = false,
     force: bool = false,
     detach: bool = false,
+    orphan: bool = false,
     source: ?Str = null,
     create: ?Str = null,
     replace: bool = false,
@@ -377,8 +454,13 @@ fn parse(s: *State, cmd: Str, args: Args) !Options {
                 o.source = args[i];
             } else return s.usage(cmd);
         } else if (eq(cmd, "reset")) {
+            if (starts(arg, "--no-")) {
+                try s.ctx.err.print("error: unknown option `{s}'\n", .{arg[2..]});
+                return s.usage(cmd);
+            }
             if (eq(arg, "--soft")) o.reset = .soft else if (eq(arg, "--hard")) o.reset = .hard else if (eq(arg, "--mixed")) o.reset = .mixed else return s.usage(cmd);
-        } else if (eq(arg, "--detach") or eq(arg, "-d")) o.detach = true else if (eq(arg, "--force") or eq(arg, "-f") or eq(arg, "--discard-changes")) o.force = true else if (eq(arg, "-b") or eq(arg, "-B") or eq(arg, "-c") or eq(arg, "-C") or eq(arg, "--create") or eq(arg, "--force-create")) {
+        } else if (eq(arg, "--detach") or eq(arg, "-d")) o.detach = true else if (eq(arg, "--force") or eq(arg, "-f") or eq(arg, "--discard-changes")) o.force = true else if (eq(arg, "--orphan") or (eq(cmd, "checkout") and (eq(arg, "-b") or eq(arg, "-B"))) or (eq(cmd, "switch") and (eq(arg, "-c") or eq(arg, "-C") or eq(arg, "--create") or eq(arg, "--force-create")))) {
+            o.orphan = eq(arg, "--orphan");
             o.replace = eq(arg, "-B") or eq(arg, "-C") or eq(arg, "--force-create");
             i += 1;
             if (i >= args.len) return s.usage(cmd);
@@ -388,7 +470,7 @@ fn parse(s: *State, cmd: Str, args: Args) !Options {
     return o;
 }
 
-fn porcelain(s: *State, cmd: Str, args: Args) !?Action {
+fn runPorcelain(s: *State, cmd: Str, args: Args) !?Action {
     var o = try parse(s, cmd, args);
     const restore = eq(cmd, "restore");
     const reset = eq(cmd, "reset");
@@ -396,6 +478,9 @@ fn porcelain(s: *State, cmd: Str, args: Args) !?Action {
     var paths = o.paths.items;
     if (!restore) {
         const count = o.sep orelse if (paths.len > 0 and (reset or checkout) and o.create == null and !o.detach and !eq(paths[0], "-") and (refs.resolve(s.repo, paths[0], null) catch null) == null) @as(usize, 0) else @min(paths.len, 1);
+        if (reset and count == 0 and paths.len != 0 and o.sep == null) {
+            Dir.cwd().access(s.ctx.io, paths[0], .{}) catch return s.fatal("ambiguous argument '{s}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", .{paths[0]});
+        }
         if (count > 1) return s.usage(cmd);
         if (count == 1) {
             o.source = paths[0];
@@ -469,6 +554,7 @@ fn reportChanges(s: *State, base: Index, mixed: bool, quiet: bool) !void {
             if (!quiet) try s.ctx.out.print("D\t{s}\n", .{p});
             continue;
         }
+        if (i.?.flags & index.skip != 0 or i.?.stat.mode == 0o160000) continue;
         const st = try s.stat(p, i);
         const changed = try s.changed(i.?.*, st);
         if (!changed) i.?.stat = st.?;
@@ -483,6 +569,7 @@ fn reportChanges(s: *State, base: Index, mixed: bool, quiet: bool) !void {
 }
 
 fn resetHead(s: *State, o: Options) !?Action {
+    if (o.reset == .soft and merging(s)) return s.fatal("Cannot do a soft reset in the middle of a merge.", .{});
     const name = o.source orelse "HEAD";
     const before = branch.commit(s, "HEAD") catch null;
     const id = branch.commit(s, name) catch {
@@ -516,6 +603,9 @@ const Action = struct {
         if (x.reset) {
             if (x.before) |orig| try branch.update(s, "updating ORIG_HEAD", &.{.{ .name = "ORIG_HEAD", .new = orig }});
             try branch.update(s, branch.fmt(s, "reset: moving to {s}", .{x.name}), &.{.{ .name = "HEAD", .old = x.before, .new = id }});
+            if (o.reset != .soft) for ([_]Str{ "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "CHERRY_PICK_HEAD", "REVERT_HEAD" }) |file| {
+                s.repo.dir.deleteFile(s.ctx.io, file) catch |err| if (err != error.FileNotFound) return err;
+            };
             if (!o.quiet and o.reset == .hard) try s.ctx.out.print("HEAD is now at {s}\n", .{try branch.summary(s, id)});
             return;
         }
@@ -539,14 +629,26 @@ const Action = struct {
     }
 };
 
+fn merging(s: *State) bool {
+    s.repo.dir.access(s.ctx.io, "MERGE_HEAD", .{}) catch return false;
+    return true;
+}
 fn switchHead(s: *State, o: Options, checkout: bool) !?Action {
+    if (!checkout and merging(s)) return s.fatal("cannot switch branch while merging\nConsider \"git merge --quit\" or \"git worktree add\".", .{});
+    if (o.detach and o.create != null) return s.usage("switch");
     if (!checkout and o.source == null and o.create == null and !o.detach) return s.fatal("missing branch or commit argument", .{});
     const cur = try branch.current(s);
     const before = branch.commit(s, "HEAD") catch null;
     const raw = o.source orelse "HEAD";
     const name = if (eq(raw, "-")) try refs.previousBranch(s.repo, "@{-1}") else raw;
     const previous = if (o.create) |new| try branch.check(s, new, o.replace, true) else null;
-    if (before == null and eq(name, "HEAD") and o.create != null) {
+    if (o.orphan or (before == null and eq(name, "HEAD") and o.create != null)) {
+        if (o.orphan and !checkout) {
+            if (o.source != null) return s.fatal("invalid reference: {s}", .{name});
+            try merge(s, if (before == null) Index{} else try tree(s, "HEAD"), .{}, .{ .work = true, .reset = o.force, .porcelain = true });
+        } else if (o.orphan and o.source != null) {
+            try merge(s, try tree(s, "HEAD"), try tree(s, name), .{ .work = true, .reset = o.force, .porcelain = true });
+        }
         try branch.update(s, "", &.{.{ .name = "HEAD", .target = branch.full(s, o.create.?) }});
         if (!o.quiet) try s.ctx.err.print("Switched to a new branch '{s}'\n", .{o.create.?});
         return null;
