@@ -38,7 +38,13 @@ pub fn run(ctx: *Ctx, cmd: Bytes, args: Args) void {
     if (s.different and s.exit_code) ctx.exit(1);
 }
 
+pub fn tool(ctx: *Ctx, args: Args, config: *const @import("sign_tools.zig").Tool) !void {
+    var s = State{ .ctx = ctx, .cmd = "diff", .tool_config = config, .out = .{ .a = ctx.gpa, .w = ctx.out } };
+    try s.execute(args);
+}
+
 const State = struct {
+    tool_config: ?*const @import("sign_tools.zig").Tool = null,
     ctx: *Ctx,
     cmd: Bytes,
     out: output.Output,
@@ -363,6 +369,10 @@ const State = struct {
         s.different = true;
         if (s.quiet) return;
 
+        if (s.tool_config) |config| {
+            if (s.no_index) return error.Usage;
+            return @import("sign_tools.zig").diff(config, &s.work, changes);
+        }
         try s.out.show(changes);
     }
 

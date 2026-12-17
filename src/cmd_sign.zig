@@ -6,6 +6,11 @@ fn eq(a: Str, b: Str) bool {
     return std.mem.eql(u8, a, b);
 }
 pub fn run(c: *Ctx, cmd: Str, args: []const [:0]const u8) !void {
+    if (eq(cmd, "merge-index") or eq(cmd, "merge-one-file")) return @import("sign_tools.zig").mergeIndex(c, args, null, eq(cmd, "merge-one-file"));
+    if (eq(cmd, "difftool") or eq(cmd, "mergetool")) return @import("sign_tools.zig").tools(c, args, eq(cmd, "mergetool")) catch |e| {
+        if (e == error.ToolFailed) c.exit(128);
+        return e;
+    };
     if (eq(cmd, "column")) return @import("sign_front.zig").column(c, args);
     if (eq(cmd, "request-pull")) return @import("sign_front.zig").request(c, args);
     if (eq(cmd, "hook")) return @import("sign_hooks.zig").command(c, args);

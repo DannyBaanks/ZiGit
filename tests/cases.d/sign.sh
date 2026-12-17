@@ -128,3 +128,28 @@ git init -q && echo one >f && git add f && git commit -qm base &&
 echo two >>f && git commit -qam second && git tag -am note release &&
 $G request-pull HEAD~ . release
 '
+t sign-difftool exact '
+git init -q && echo old >f && git add f && git commit -qm base &&
+echo new >f && git config diff.tool custom &&
+git config difftool.custom.cmd "cat \"\$LOCAL\" \"\$REMOTE\"" &&
+$G difftool --no-prompt &&
+git config difftool.custom.cmd "cat \"\$LOCAL/f\" \"\$REMOTE/f\"" &&
+$G difftool --dir-diff
+'
+t sign-mergetool exact '
+git init -q && echo old >f && git add f && git commit -qm base &&
+git checkout -qb side && echo side >f && git commit -qam side &&
+git checkout -q master && echo main >f && git commit -qam main &&
+! git merge side >/dev/null &&
+git config merge.tool custom &&
+git config mergetool.custom.cmd "cat \"\$REMOTE\" >\"\$MERGED\"" &&
+git config mergetool.custom.trustExitCode true &&
+$G mergetool -y && cat f && git show :f
+'
+t sign-merge-index exact '
+git init -q && seq 10 >f && git add f && git commit -qm base &&
+git checkout -qb side && sed -i "s/^1$/one/" f && git commit -qam side &&
+git checkout -q master && sed -i "s/^9$/nine/" f && git commit -qam main &&
+git read-tree -i -m HEAD~ HEAD side &&
+$G merge-index git-merge-one-file -a && cat f && git show :f
+'
