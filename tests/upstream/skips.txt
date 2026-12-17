@@ -275,3 +275,369 @@ t1300.217  includeIf.hasconfig:remote.*.url is unsupported
 t1300.218  includeIf.hasconfig:remote.*.url is unsupported
 t1300.219  includeIf.hasconfig:remote.*.url is unsupported
 t1503.7  Relative date selectors such as 1.year.ago require approximate date parsing
+
+# F4 diff
+t4000.24  Directory statistics (--dirstat) are outside the file statistics implementation
+t4000.25  Directory statistics (--dirstat) are outside the file statistics implementation
+t4000.26  Directory statistics (--dirstat) are outside the file statistics implementation
+t4000.27  Cumulative directory statistics are unsupported
+t4000.28  Cumulative directory statistics are unsupported
+t4000.29  Cumulative directory statistics are unsupported
+t4000.30  Directory counts (--dirstat-by-file) are unsupported
+t4000.31  Directory counts (--dirstat-by-file) are unsupported
+t4000.32  Directory counts (--dirstat-by-file) are unsupported
+t4001.7  Leading git -c routes the assertion to built Git
+t4001.8  Leading git -c routes the assertion to built Git
+t4001.10  Tests git status rename policy, handled by built Git
+t4001.11  Tests git status rename policy, handled by built Git
+t4001.12  Tests git status rename policy, handled by built Git
+t4001.13  Tests git status rename policy, handled by built Git
+t4001.14  Tests git status rename policy, handled by built Git
+t4001.15  Copy candidate limit warnings and fallback policy are unsupported
+t4013.23  Requires --pretty commit formatting
+t4013.24  Requires --pretty commit formatting
+t4013.25  Requires --pretty commit formatting
+t4013.26  Requires --pretty commit formatting
+t4013.27  Requires --pretty commit formatting
+t4013.28  Requires --pretty commit formatting
+t4013.29  Requires --pretty commit formatting
+t4013.30  Requires --pretty commit formatting
+t4013.31  Requires --pretty commit formatting
+t4013.32  Requires --pretty commit formatting
+t4013.33  Requires --pretty commit formatting
+t4013.34  Requires --pretty commit formatting
+t4013.35  Requires --pretty commit formatting
+t4013.36  Requires --pretty commit formatting
+t4013.37  Requires --pretty commit formatting
+t4013.38  Requires --pretty commit formatting
+t4013.39  Requires --pretty commit formatting
+t4013.40  Requires --pretty commit formatting
+t4013.41  Requires --pretty commit formatting
+t4013.42  Requires --pretty commit formatting
+t4013.43  Requires --pretty commit formatting
+t4013.44  Requires --pretty commit formatting
+t4013.45  Requires --pretty commit formatting
+t4013.46  Requires --pretty commit formatting
+t4013.47  Requires --pretty commit formatting
+t4013.48  Requires --pretty commit formatting
+t4013.53  Requires -m separate merge parent output
+t4013.55  Requires -m separate merge parent patches
+t4013.56  Combined merge output (-c/--cc) is unsupported
+t4013.57  Combined merge output (-c/--cc) is unsupported
+t4013.58  Combined merge output (-c/--cc) is unsupported
+t4013.59  Combined merge output (-c/--cc) is unsupported
+t4013.60  Combined merge output (-c/--cc) is unsupported
+t4013.61  Combined merge output (-c/--cc) is unsupported
+t4013.62  Combined merge output (-c/--cc) is unsupported
+t4013.63  Combined merge output (-c/--cc) is unsupported
+t4013.64  Combined merge output (-c/--cc) is unsupported
+t4013.65  Combined merge output (-c/--cc) is unsupported
+t4013.66  Combined merge output (-c/--cc) is unsupported
+t4013.67  Combined merge output (-c/--cc) is unsupported
+t4013.68  Combined merge output (-c/--cc) is unsupported
+t4013.69  Combined merge output (-c/--cc) is unsupported
+t4013.70  Combined merge output (-c/--cc) is unsupported
+t4013.71  History display or format-patch suite handled by built Git
+t4013.72  History display or format-patch suite handled by built Git
+t4013.73  History display or format-patch suite handled by built Git
+t4013.74  History display or format-patch suite handled by built Git
+t4013.75  History display or format-patch suite handled by built Git
+t4013.76  History display or format-patch suite handled by built Git
+t4013.77  History display or format-patch suite handled by built Git
+t4013.78  History display or format-patch suite handled by built Git
+t4013.79  History display or format-patch suite handled by built Git
+t4013.80  History display or format-patch suite handled by built Git
+t4013.81  History display or format-patch suite handled by built Git
+t4013.82  History display or format-patch suite handled by built Git
+t4013.83  History display or format-patch suite handled by built Git
+t4013.84  History display or format-patch suite handled by built Git
+t4013.85  History display or format-patch suite handled by built Git
+t4013.86  History display or format-patch suite handled by built Git
+t4013.87  History display or format-patch suite handled by built Git
+t4013.88  History display or format-patch suite handled by built Git
+t4013.89  History display or format-patch suite handled by built Git
+t4013.90  History display or format-patch suite handled by built Git
+t4013.91  History display or format-patch suite handled by built Git
+t4013.92  History display or format-patch suite handled by built Git
+t4013.93  History display or format-patch suite handled by built Git
+t4013.94  History display or format-patch suite handled by built Git
+t4013.95  History display or format-patch suite handled by built Git
+t4013.96  History display or format-patch suite handled by built Git
+t4013.97  History display or format-patch suite handled by built Git
+t4013.98  History display or format-patch suite handled by built Git
+t4013.99  History display or format-patch suite handled by built Git
+t4013.100  History display or format-patch suite handled by built Git
+t4013.101  History display or format-patch suite handled by built Git
+t4013.102  History display or format-patch suite handled by built Git
+t4013.103  History display or format-patch suite handled by built Git
+t4013.104  History display or format-patch suite handled by built Git
+t4013.105  History display or format-patch suite handled by built Git
+t4013.106  History display or format-patch suite handled by built Git
+t4013.107  History display or format-patch suite handled by built Git
+t4013.108  History display or format-patch suite handled by built Git
+t4013.109  History display or format-patch suite handled by built Git
+t4013.110  History display or format-patch suite handled by built Git
+t4013.111  History display or format-patch suite handled by built Git
+t4013.112  History display or format-patch suite handled by built Git
+t4013.113  History display or format-patch suite handled by built Git
+t4013.114  History display or format-patch suite handled by built Git
+t4013.115  History display or format-patch suite handled by built Git
+t4013.116  History display or format-patch suite handled by built Git
+t4013.117  History display or format-patch suite handled by built Git
+t4013.118  History display or format-patch suite handled by built Git
+t4013.119  History display or format-patch suite handled by built Git
+t4013.120  History display or format-patch suite handled by built Git
+t4013.121  History display or format-patch suite handled by built Git
+t4013.122  History display or format-patch suite handled by built Git
+t4013.123  History display or format-patch suite handled by built Git
+t4013.124  History display or format-patch suite handled by built Git
+t4013.125  History display or format-patch suite handled by built Git
+t4013.126  History display or format-patch suite handled by built Git
+t4013.127  History display or format-patch suite handled by built Git
+t4013.128  History display or format-patch suite handled by built Git
+t4013.129  History display or format-patch suite handled by built Git
+t4013.130  History display or format-patch suite handled by built Git
+t4013.131  History display or format-patch suite handled by built Git
+t4013.132  History display or format-patch suite handled by built Git
+t4013.133  History display or format-patch suite handled by built Git
+t4013.134  History display or format-patch suite handled by built Git
+t4013.135  History display or format-patch suite handled by built Git
+t4013.136  History display or format-patch suite handled by built Git
+t4013.137  History display or format-patch suite handled by built Git
+t4013.138  History display or format-patch suite handled by built Git
+t4013.139  History display or format-patch suite handled by built Git
+t4013.140  History display or format-patch suite handled by built Git
+t4013.141  History display or format-patch suite handled by built Git
+t4013.142  History display or format-patch suite handled by built Git
+t4013.143  History display or format-patch suite handled by built Git
+t4013.144  History display or format-patch suite handled by built Git
+t4013.145  History display or format-patch suite handled by built Git
+t4013.146  History display or format-patch suite handled by built Git
+t4013.147  History display or format-patch suite handled by built Git
+t4013.148  History display or format-patch suite handled by built Git
+t4013.149  History display or format-patch suite handled by built Git
+t4013.150  History display or format-patch suite handled by built Git
+t4013.151  History display or format-patch suite handled by built Git
+t4013.152  History display or format-patch suite handled by built Git
+t4013.153  History display or format-patch suite handled by built Git
+t4013.154  History display or format-patch suite handled by built Git
+t4013.155  History display or format-patch suite handled by built Git
+t4013.170  Directory inputs to --no-index are unsupported
+t4013.171  Directory inputs to --no-index are unsupported
+t4013.172  Directory inputs to --no-index are unsupported
+t4013.173  Three revisions require a combined merge patch
+t4013.174  Three revisions require a combined merge patch
+t4013.175  Directory statistics are unsupported
+t4013.176  Directory statistics are unsupported
+t4013.177  Directory statistics are unsupported
+t4013.178  Directory statistics are unsupported
+t4013.184  Directory inputs to --no-index are unsupported
+t4013.185  Directory inputs to --no-index are unsupported
+t4013.186  Directory inputs to --no-index are unsupported
+t4013.187  Directory inputs to --no-index are unsupported
+t4013.188  Directory inputs to --no-index are unsupported
+t4013.189  Requires commit pretty printing or notes
+t4013.190  Requires commit pretty printing or notes
+t4013.191  Requires commit pretty printing or notes
+t4013.192  Requires commit pretty printing or notes
+t4013.193  Requires commit pretty printing or notes
+t4013.196  Tests git log merge formatting via built Git
+t4013.197  Tests git log merge formatting via built Git
+t4013.198  Tests git log merge formatting via built Git
+t4013.199  Tests git log merge formatting via built Git
+t4013.200  Tests git log merge formatting via built Git
+t4013.201  Tests git log merge formatting via built Git
+t4013.203  Tests git log option errors via built Git
+t4013.206  --line-prefix is unsupported
+t4013.207  --stdin with --format requires log formatting
+t4013.208  --stdin with --format requires log formatting
+t4013.209  Tests git show path handling via built Git
+t4013.211  Ignoring matching lines by regex (-I) is unsupported
+t4013.212  Ignoring matching lines by regex (-I) is unsupported
+t4013.213  Ignoring matching lines by regex (-I) is unsupported
+t4013.214  Leading git -c routes the assertion to built Git
+t4013.216  Leading git -c routes the assertion to built Git
+t4013.217  Leading git -c routes the assertion to built Git
+t4013.218  Leading git -c routes the assertion to built Git
+t4013.219  Leading git -c routes the assertion to built Git
+t4015.21  Line-based directory statistics are unsupported
+t4015.22  Line-based directory statistics are unsupported
+t4015.23  Line-based directory statistics are unsupported
+t4015.24  Line-based directory statistics are unsupported
+t4015.39  --ignore-blank-lines hunk suppression is unsupported
+t4015.40  --ignore-blank-lines hunk suppression is unsupported
+t4015.41  --ignore-blank-lines hunk suppression is unsupported
+t4015.42  --ignore-blank-lines hunk suppression is unsupported
+t4015.43  --ignore-blank-lines hunk suppression is unsupported
+t4015.44  --ignore-blank-lines hunk suppression is unsupported
+t4015.45  --ignore-blank-lines hunk suppression is unsupported
+t4015.46  --ignore-blank-lines hunk suppression is unsupported
+t4015.47  --ignore-blank-lines hunk suppression is unsupported
+t4015.48  Whitespace error checking (--check) is unsupported
+t4015.49  Whitespace error checking (--check) is unsupported
+t4015.50  Whitespace error checking (--check) is unsupported
+t4015.51  Whitespace error checking (--check) is unsupported
+t4015.52  Whitespace error checking (--check) is unsupported
+t4015.53  Whitespace error checking (--check) is unsupported
+t4015.54  Whitespace error checking (--check) is unsupported
+t4015.55  Needs the staged 16-line fixture from the skipped --check tests
+t4015.56  Ignoring matching lines by regex (-I) is unsupported
+t4015.57  Whitespace error checking (--check) is unsupported
+t4015.58  Whitespace error checking (--check) is unsupported
+t4015.59  Whitespace error checking (--check) is unsupported
+t4015.60  Whitespace error checking (--check) is unsupported
+t4015.61  Whitespace error checking (--check) is unsupported
+t4015.62  Whitespace error checking (--check) is unsupported
+t4015.63  Whitespace error checking (--check) is unsupported
+t4015.64  Whitespace error checking (--check) is unsupported
+t4015.65  Whitespace error checking (--check) is unsupported
+t4015.66  Whitespace error checking (--check) is unsupported
+t4015.67  Whitespace error checking (--check) is unsupported
+t4015.68  Whitespace error checking (--check) is unsupported
+t4015.69  Configurable whitespace error rules and attributes are unsupported
+t4015.70  Configurable whitespace error rules and attributes are unsupported
+t4015.71  Configurable whitespace error rules and attributes are unsupported
+t4015.72  Configurable whitespace error rules and attributes are unsupported
+t4015.73  Configurable whitespace error rules and attributes are unsupported
+t4015.74  Configurable whitespace error rules and attributes are unsupported
+t4015.75  Configurable whitespace error rules and attributes are unsupported
+t4015.76  Configurable whitespace error rules and attributes are unsupported
+t4015.77  Configurable whitespace error rules and attributes are unsupported
+t4015.78  Configurable whitespace error rules and attributes are unsupported
+t4015.79  Configurable whitespace error rules and attributes are unsupported
+t4015.80  Configurable whitespace error rules and attributes are unsupported
+t4015.81  Configurable whitespace error rules and attributes are unsupported
+t4015.82  Configurable whitespace error rules and attributes are unsupported
+t4015.83  Configurable whitespace error rules and attributes are unsupported
+t4015.84  Configurable whitespace error rules and attributes are unsupported
+t4015.85  Configurable whitespace error rules and attributes are unsupported
+t4015.86  Whitespace error diagnostics and trailing blank line checks are unsupported
+t4015.87  Whitespace error diagnostics and trailing blank line checks are unsupported
+t4015.88  Whitespace error diagnostics and trailing blank line checks are unsupported
+t4015.89  Whitespace error diagnostics and trailing blank line checks are unsupported
+t4015.96  Combined diff with autocrlf conversion is unsupported
+t4015.97  Whitespace error color highlighting and its fixtures are unsupported
+t4015.98  Whitespace error color highlighting and its fixtures are unsupported
+t4015.99  Whitespace error color highlighting and its fixtures are unsupported
+t4015.100  Whitespace error color highlighting and its fixtures are unsupported
+t4015.101  Whitespace error color highlighting and its fixtures are unsupported
+t4015.102  Whitespace error color highlighting and its fixtures are unsupported
+t4015.103  Whitespace error color highlighting and its fixtures are unsupported
+t4015.104  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.105  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.106  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.107  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.108  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.109  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.110  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.111  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.112  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.113  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.114  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.115  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.116  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.117  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.118  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.119  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.120  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.121  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.122  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.123  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.124  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.125  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.126  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.127  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.128  Moved-code coloring, its configuration and fixtures are unsupported
+t4015.129  Requires --ignore-blank-lines with -W function expansion
+t4015.130  Requires --ignore-blank-lines with -W function expansion
+t4017.14  Pickaxe string filtering (-S) is unsupported
+t4017.15  Pickaxe string filtering (-S) is unsupported
+t4017.18  --check diagnostics and exit bits are unsupported
+t4017.19  --check diagnostics and exit bits are unsupported
+t4017.20  --check diagnostics and exit bits are unsupported
+t4017.21  --check diagnostics and exit bits are unsupported
+t4017.22  --check diagnostics and exit bits are unsupported
+t4017.23  --check diagnostics and exit bits are unsupported
+t4017.24  --check diagnostics and exit bits are unsupported
+t4033.3  Leading -c or --attr-source routes attribute tests to built Git
+t4033.4  Leading -c or --attr-source routes attribute tests to built Git
+t4033.5  Leading -c or --attr-source routes attribute tests to built Git
+t4033.6  Selecting a driver algorithm via .gitattributes is unsupported
+t4033.9  Attribute precedence over diff.algorithm is unsupported
+t4050.2  Leading -c or --attr-source routes attribute tests to built Git
+t4050.3  Leading -c or --attr-source routes attribute tests to built Git
+t4050.4  Leading -c or --attr-source routes attribute tests to built Git
+t4050.5  Selecting a driver algorithm via .gitattributes is unsupported
+t4050.8  Attribute precedence over diff.algorithm is unsupported
+t4052.2  Width assertion targets format-patch, log, show or merge via built Git
+t4052.4  Width assertion targets format-patch, log, show or merge via built Git
+t4052.5  Width assertion targets format-patch, log, show or merge via built Git
+t4052.6  Width assertion targets format-patch, log, show or merge via built Git
+t4052.7  Width assertion targets format-patch, log, show or merge via built Git
+t4052.8  Leading git -c routes width override to built Git
+t4052.9  Leading git -c routes width override to built Git
+t4052.10  Width assertion targets format-patch, log, show or merge via built Git
+t4052.11  Width assertion targets format-patch, log, show or merge via built Git
+t4052.12  Width assertion targets format-patch, log, show or merge via built Git
+t4052.13  Width assertion targets format-patch, log, show or merge via built Git
+t4052.14  Width assertion targets format-patch, log, show or merge via built Git
+t4052.15  Width assertion targets format-patch, log, show or merge via built Git
+t4052.16  Width assertion targets format-patch, log, show or merge via built Git
+t4052.17  Width assertion targets format-patch, log, show or merge via built Git
+t4052.22  Width assertion targets format-patch, log, show or merge via built Git
+t4052.23  Width assertion targets format-patch, log, show or merge via built Git
+t4052.24  Width assertion targets format-patch, log, show or merge via built Git
+t4052.25  Width assertion targets format-patch, log, show or merge via built Git
+t4052.26  Width assertion targets format-patch, log, show or merge via built Git
+t4052.27  Width assertion targets format-patch, log, show or merge via built Git
+t4052.28  Width assertion targets format-patch, log, show or merge via built Git
+t4052.29  Width assertion targets format-patch, log, show or merge via built Git
+t4052.31  Width assertion targets format-patch, log, show or merge via built Git
+t4052.32  Width assertion targets format-patch, log, show or merge via built Git
+t4052.33  Width assertion targets format-patch, log, show or merge via built Git
+t4052.35  Width assertion targets format-patch, log, show or merge via built Git
+t4052.36  Width assertion targets format-patch, log, show or merge via built Git
+t4052.37  Width assertion targets format-patch, log, show or merge via built Git
+t4052.38  Width assertion targets format-patch, log, show or merge via built Git
+t4052.39  Width assertion targets format-patch, log, show or merge via built Git
+t4052.41  Width assertion targets format-patch, log, show or merge via built Git
+t4052.42  Width assertion targets format-patch, log, show or merge via built Git
+t4052.43  Width assertion targets format-patch, log, show or merge via built Git
+t4052.44  Width assertion targets format-patch, log, show or merge via built Git
+t4052.45  Width assertion targets format-patch, log, show or merge via built Git
+t4052.46  Leading git -c routes width override to built Git
+t4052.47  Width assertion targets format-patch, log, show or merge via built Git
+t4052.48  Width assertion targets format-patch, log, show or merge via built Git
+t4052.49  Width assertion targets format-patch, log, show or merge via built Git
+t4052.50  Width assertion targets format-patch, log, show or merge via built Git
+t4052.51  Width assertion targets format-patch, log, show or merge via built Git
+t4052.52  Width assertion targets format-patch, log, show or merge via built Git
+t4052.53  Width assertion targets format-patch, log, show or merge via built Git
+t4052.54  Width assertion targets format-patch, log, show or merge via built Git
+t4052.58  Width assertion targets format-patch, log, show or merge via built Git
+t4052.59  Width assertion targets format-patch, log, show or merge via built Git
+t4052.60  Width assertion targets format-patch, log, show or merge via built Git
+t4052.61  Width assertion targets format-patch, log, show or merge via built Git
+t4052.62  Width assertion targets format-patch, log, show or merge via built Git
+t4052.63  Width assertion targets format-patch, log, show or merge via built Git
+t4052.64  Width assertion targets format-patch, log, show or merge via built Git
+t4052.65  Width assertion targets format-patch, log, show or merge via built Git
+t4052.67  Width assertion targets format-patch, log, show or merge via built Git
+t4052.68  Width assertion targets format-patch, log, show or merge via built Git
+t4052.70  Width assertion targets format-patch, log, show or merge via built Git
+t4052.71  Width assertion targets format-patch, log, show or merge via built Git
+t4052.72  Width assertion targets format-patch, log, show or merge via built Git
+t4052.73  Width assertion targets format-patch, log, show or merge via built Git
+t4052.74  Width assertion targets format-patch, log, show or merge via built Git
+t4052.76  Width assertion targets format-patch, log, show or merge via built Git
+t4052.77  Width assertion targets format-patch, log, show or merge via built Git
+t4052.78  Width assertion targets format-patch, log, show or merge via built Git
+t4052.79  Width assertion targets format-patch, log, show or merge via built Git
+t4052.80  Width assertion targets format-patch, log, show or merge via built Git
+t4052.82  Width assertion targets format-patch, log, show or merge via built Git
+t4052.83  Width assertion targets format-patch, log, show or merge via built Git
+t4052.84  Width assertion targets format-patch, log, show or merge via built Git
+t4052.85  Width assertion targets format-patch, log, show or merge via built Git
+t4052.86  Width assertion targets format-patch, log, show or merge via built Git
+t4052.87  Width assertion targets format-patch, log, show or merge via built Git
+t4052.88  Width assertion targets format-patch, log, show or merge via built Git
