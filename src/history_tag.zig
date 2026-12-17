@@ -72,6 +72,8 @@ pub fn run(ctx: *Ctx, args: Args) !void {
     var file: ?Str = null;
     var list = false;
     var del = false;
+    var key: ?Str = null;
+    var no_sign = false;
     var annotate = false;
     var force = false;
     var reflog = false;
@@ -94,6 +96,26 @@ pub fn run(ctx: *Ctx, args: Args) !void {
         }
         if (eq(v, "-d") or eq(v, "--delete")) {
             del = true;
+            continue;
+        }
+        if (eq(v, "-s") or eq(v, "--sign") or eq(v, "-sm")) {
+            key = "";
+            no_sign = false;
+            annotate = true;
+            if (!eq(v, "-sm")) continue;
+        }
+        if (eq(v, "--no-sign")) {
+            no_sign = true;
+            continue;
+        }
+        if (starts(v, "-u") or eq(v, "--local-user") or starts(v, "--local-user=")) {
+            key = if (starts(v, "--local-user=")) v[13..] else if (starts(v, "-u") and v.len > 2) v[2..] else blk: {
+                i += 1;
+                if (i == args.len) ctx.usage("git tag");
+                break :blk args[i];
+            };
+            no_sign = false;
+            annotate = true;
             continue;
         }
         if (eq(v, "-a") or eq(v, "--annotate")) {
@@ -136,7 +158,7 @@ pub fn run(ctx: *Ctx, args: Args) !void {
             } else contains = try refs.peel(&r, id, .commit);
             continue;
         }
-        if (starts(v, "-m") or starts(v, "-F") or eq(v, "-am") or eq(v, "-fm") or eq(v, "-fa") or eq(v, "--message") or starts(v, "--message=") or eq(v, "--file") or starts(v, "--file=")) {
+        if (starts(v, "-m") or starts(v, "-F") or eq(v, "-sm") or eq(v, "-am") or eq(v, "-fm") or eq(v, "-fa") or eq(v, "--message") or starts(v, "--message=") or eq(v, "--file") or starts(v, "--file=")) {
             annotate = true;
             if (starts(v, "-f")) force = true;
             if (eq(v, "-fa")) continue;
@@ -255,7 +277,8 @@ pub fn run(ctx: *Ctx, args: Args) !void {
         const id = refs.resolve(&r, rev, null) catch ctx.die("Failed to resolve '{s}' as a valid ref.", .{rev});
         const obj = r.readObject(&id) catch ctx.die("bad object type.", .{});
         var target = id;
-        if (annotate) {
+        const cfg = try @import("cmd_config.zig").read(ctx, &r);
+        if (annotate or (!no_sign and refs.boolean(cfg.get("tag", "gpgSign"), false))) {
             if (file != null and msg.written().len > 0) ctx.die("options '-F' and '-m' cannot be used together", .{});
             if (file == null and msg.written().len == 0) ctx.die("no tag message supplied", .{});
             const raw = if (file) |path| try input(ctx, path) else msg.written();
@@ -277,10 +300,9 @@ pub fn run(ctx: *Ctx, args: Args) !void {
                     blank = false;
                 }
             }
-            const cfg = try refs.readConfig(&r);
             const who = (try @import("commit_ident.zig").resolve(ctx, &cfg, "COMMITTER", null, null)).ident;
             const data = s.fmt("object {s}\ntype {t}\ntag {s}\ntagger {s} <{s}> {s}\n\n{s}", .{ id.hex(&buf), obj.kind, name, who.name, who.email, who.date, text.written() });
-            target = try r.writeObject(.tag, data);
+            target = try r.writeObject(.tag, if (no_sign) data else try @import("sign.zig").sign(ctx, &r, &cfg, data, who, key, true));
         }
         var action = s.fmt("tag: tagging {s} ({t})", .{ refs.abbrev(&r, id, 7, &buf), obj.kind });
         if (obj.kind == .commit) {

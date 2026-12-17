@@ -220,10 +220,13 @@ fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right: Ind
 }
 
 pub fn make(s: *State, parents: []const Oid, author: ?commit.Ident, message: Str) !Oid {
+    return makeSigned(s, parents, author, message, null, true);
+}
+pub fn makeSigned(s: *State, parents: []const Oid, author: ?commit.Ident, message: Str, key: ?Str, disable: bool) !Oid {
     const who = author orelse (try ident.resolve(s.ctx, &s.cfg, "AUTHOR", null, null)).ident;
     const committer = (try ident.resolve(s.ctx, &s.cfg, "COMMITTER", null, null)).ident;
     const bytes = try commit.build(s.ctx.gpa, try ci.writeTree(s, &.{}), parents, who, committer, message);
-    return s.repo.writeObject(.commit, bytes);
+    return s.repo.writeObject(.commit, if (disable) bytes else try @import("sign.zig").sign(s.ctx, s.repo, &s.cfg, bytes, committer, key, false));
 }
 fn file(s: *State, idx: Index, path: Str) output.File {
     const e = idx.find(path) orelse return output.File.missing(path, s.repo.algo);

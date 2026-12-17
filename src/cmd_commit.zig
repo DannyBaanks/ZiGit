@@ -30,6 +30,8 @@ const Options = struct {
     all: bool = false,
     amend: bool = false,
     quiet: bool = false,
+    key: ?Str = null,
+    no_gpg: bool = false,
     sign: bool = false,
     allow_empty: bool = false,
     allow_empty_message: bool = false,
@@ -57,6 +59,11 @@ const Options = struct {
                 o.allow_empty_message = true;
             } else if (eq(arg, "--quiet")) {
                 o.quiet = true;
+            } else if (eq(arg, "--no-gpg-sign")) {
+                o.no_gpg = true;
+            } else if (eq(arg, "--gpg-sign") or starts(arg, "--gpg-sign=")) {
+                o.key = if (arg.len > 10) arg[11..] else "";
+                o.no_gpg = false;
             } else if (eq(arg, "--signoff")) {
                 o.sign = true;
             } else if (eq(arg, "--no-verify")) {
@@ -87,6 +94,11 @@ const Options = struct {
                     'a' => o.all = true,
                     'q' => o.quiet = true,
                     'n' => {},
+                    'S' => {
+                        o.key = arg[pos..];
+                        o.no_gpg = false;
+                        break;
+                    },
                     's' => o.sign = true,
                     'm', 'F' => {
                         const val = if (pos < arg.len) arg[pos..] else blk: {
@@ -343,7 +355,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     }
     const committer = signing orelse try ident.resolve(ctx, &cfg, "COMMITTER", null, null);
     const data = try commit.build(a, tree, parents, author.ident, committer.ident, message);
-    const id = try r.writeObject(.commit, data);
+    const id = try r.writeObject(.commit, if (o.no_gpg) data else try @import("sign.zig").sign(ctx, r, &cfg, data, committer.ident, o.key, false));
     const action: Str = if (o.amend) "commit (amend)" else if (old == null) "commit (initial)" else if (other != null) "commit (merge)" else "commit";
     const first = message[0 .. mem.indexOfScalar(u8, message, '\n') orelse message.len];
     var tx = refs.Transaction{ .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
