@@ -147,7 +147,9 @@ pub fn installDecoded(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const r
             }
         }
     }
+    if (eq(msg, "push")) try @import("sign_hooks.zig").receive(c, r, updates, true);
     try tx.prepare(updates);
     if (fetch_head) |bytes| try tx.stageFetchHead(bytes);
     try tx.commitAtomic();
+    if (eq(msg, "push")) @import("sign_hooks.zig").receive(c, r, updates, false) catch {};
 }

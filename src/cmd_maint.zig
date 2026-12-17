@@ -213,6 +213,9 @@ pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
             if (starts(path, "objects/17/")) sample += 1;
         };
         if (limit == 0 or (sample <= (limit +| 255) / 256 and (packs == 0 or g.packs.items.len <= packs))) return;
+        const hooks = @import("sign_hooks.zig");
+        var state = try hooks.state(g.c, g.r, cfg, false);
+        if (try hooks.run(&state, "pre-auto-gc", &.{}, .{}) != 0) return;
     }
     if (cmd == .gc) {
         var logs: Graph = .{ .r = g.r, .c = g.c };

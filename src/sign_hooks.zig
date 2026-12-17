@@ -43,6 +43,7 @@ pub fn run(s: *State, name: Str, args: []const Str, o: Options) !u8 {
         return 1;
     };
     var env = try c.env.clone(c.gpa);
+    if (eq(s.root, s.repo.path)) try env.put("GIT_DIR", ".");
     const here = try std.process.currentPathAlloc(c.io, c.gpa);
     try env.put("GIT_PREFIX", if (here.len > s.root.len and mem.startsWith(u8, here, s.root)) try fmt(c.gpa, "{s}/", .{here[s.root.len + 1 ..]}) else "");
     if (o.index) |idx| try env.put("GIT_INDEX_FILE", try relative(s, idx));
@@ -58,7 +59,7 @@ pub fn run(s: *State, name: Str, args: []const Str, o: Options) !u8 {
     defer if (temp) |t| t.close();
     const argv = try mem.concat(c.gpa, Str, &.{ &.{file}, args });
     try c.err.flush();
-    var child = std.process.spawn(c.io, .{ .argv = argv, .environ_map = &env, .cwd = .{ .path = s.root }, .stdin = if (input) |f| .{ .file = f } else if (temp) |t| .{ .file = t.file } else .ignore, .stdout = .{ .file = std.Io.File.stderr() } }) catch {
+    var child = std.process.spawn(c.io, .{ .argv = argv, .environ_map = &env, .cwd = .{ .path = s.root }, .stdin = if (input) |f| .{ .file = f } else if (temp) |t| .{ .file = t.file } else .ignore, .stdout = if (eq(name, "pre-push")) .inherit else .{ .file = std.Io.File.stderr() } }) catch {
         try c.err.print("error: cannot exec '{s}': No such file or directory\n", .{try relative(s, file)});
         return 1;
     };
@@ -120,3 +121,80 @@ pub fn mergeMessage(s: *State, msg: Str, verify: bool) !Str {
 pub fn exists(s: *State, name: Str) !bool {
     return try locate(s, name) != null;
 }
+
+const Repo = @import("repo.zig").Repo;
+const Config = @import("config.zig").Config;
+pub fn state(c: *Ctx, r: *Repo, cfg: Config, receiving: bool) !State {
+    const root = if (receiving or refs.boolean(cfg.get("core", "bare"), false)) r.path else c.env.get("GIT_WORK_TREE") orelse r.gitfile_root orelse std.fs.path.dirname(r.path) orelse ".";
+    return .{ .ctx = c, .repo = r, .cfg = cfg, .root = root, .prefix = "" };
+}
+const hex = @import("transport.zig").hex;
+pub fn push(c: *Ctx, r: *Repo, cfg: Config, name: Str, url: Str, changes: anytype) !bool {
+    var s = try state(c, r, cfg, false);
+    if (!try exists(&s, "pre-push")) return true;
+    var input: std.Io.Writer.Allocating = .init(c.gpa);
+    for (changes) |change| try input.writer.print("{s} {s} {s} {s}\n", .{ change.hook_src, hex(c, change.new), change.dst, hex(c, change.old) });
+    return try run(&s, "pre-push", &.{ name, url }, .{ .data = input.written() }) == 0;
+}
+pub fn receive(c: *Ctx, r: *const Repo, updates: []const refs.Update, before: bool) !void {
+    var repo = r.*;
+    var s = try state(c, &repo, try refs.readConfig(r), true);
+    var data: std.Io.Writer.Allocating = .init(c.gpa);
+    var names: std.ArrayList(Str) = .empty;
+    for (updates) |u| {
+        try data.writer.print("{s} {s} {s}\n", .{ hex(c, u.old.?), hex(c, u.new.?), u.name });
+        try names.append(c.gpa, u.name);
+    }
+    if (before) {
+        if (try run(&s, "pre-receive", &.{}, .{ .data = data.written() }) != 0) return error.PreReceive;
+        if (try exists(&s, "update")) for (updates) |u| {
+            if (try run(&s, "update", &.{ u.name, hex(c, u.old.?), hex(c, u.new.?) }, .{}) != 0) return error.UpdateHook;
+        };
+        const policy = s.cfg.get("receive", "denyCurrentBranch") orelse "";
+        if (std.ascii.eqlIgnoreCase(policy, "updateInstead") and !refs.boolean(s.cfg.get("core", "bare"), false)) {
+            var store = refs.Store{ .repo = r };
+            const head = try store.follow("HEAD");
+            for (updates) |u| if (eq(u.name, head.name)) {
+                if (try run(&s, "push-to-checkout", &.{hex(c, u.new.?)}, .{ .required = true }) != 0) return error.UpdateHook;
+            };
+        }
+    } else {
+        _ = try run(&s, "post-receive", &.{}, .{ .data = data.written() });
+        _ = try run(&s, "post-update", names.items, .{});
+    }
+}
+pub const Transaction = struct {
+    ctx: ?*Ctx = null,
+    input: ?Str = null,
+    pub fn prepare(t: *Transaction, tx: *refs.Transaction, updates: []const refs.Update) !void {
+        const c = t.ctx orelse return;
+        if (updates.len == 0) return;
+        var repo = tx.store.repo.*;
+        var s = try state(c, &repo, tx.cfg.*, false);
+        if (!try exists(&s, "reference-transaction")) return;
+        var data: std.Io.Writer.Allocating = .init(c.gpa);
+        const zero = @import("object.zig").Oid{ .algo = repo.algo };
+        for (updates) |u| {
+            if (u.target != null) continue;
+            const old = hex(c, u.old orelse zero);
+            const new = hex(c, u.new orelse zero);
+            try data.writer.print("{s} {s} {s}\n", .{ old, new, u.name });
+            if (!u.no_deref) {
+                const dest = try tx.store.follow(u.name);
+                if (!eq(dest.name, u.name)) try data.writer.print("{s} {s} {s}\n", .{ old, new, dest.name });
+            }
+        }
+        if (data.written().len == 0) return;
+        t.input = data.written();
+        if (try run(&s, "reference-transaction", &.{"prepared"}, .{ .data = t.input }) != 0) {
+            tx.detail = "ref updates aborted by hook";
+            return error.RefFailure;
+        }
+    }
+    pub fn finish(t: Transaction, tx: *refs.Transaction) void {
+        const data = t.input orelse return;
+        var repo = tx.store.repo.*;
+        var s = state(t.ctx.?, &repo, tx.cfg.*, false) catch return;
+        _ = run(&s, "reference-transaction", &.{if (tx.committed) "committed" else "aborted"}, .{ .data = data }) catch {};
+    }
+};

@@ -511,6 +511,7 @@ const busy =
 /// Each pathname is published atomically. As in Git, readers may see a partial
 /// transaction while a sequence of independent renames is being published.
 pub const Transaction = struct {
+    hook: @import("sign_hooks.zig").Transaction = .{},
     store: Store,
     cfg: *const config.Config,
     ident: Ident,
@@ -536,6 +537,7 @@ pub const Transaction = struct {
     }
 
     pub fn deinit(tx: *Transaction) void {
+        defer tx.hook.finish(tx);
         const r = tx.store.repo;
         for (tx.locks.items) |l| {
             if (l.file) |f| f.close(r.io);
@@ -775,6 +777,11 @@ pub const Transaction = struct {
     }
 
     pub fn prepare(tx: *Transaction, updates: []const Update) !void {
+        try tx.prepareLocks(updates);
+        try tx.hook.prepare(tx, updates);
+    }
+
+    fn prepareLocks(tx: *Transaction, updates: []const Update) !void {
         // Detect conflicting transaction names before publishing anything.
         // Otherwise a staged child could turn its parent's destination into
         // a directory and make the parent's later rename fail.

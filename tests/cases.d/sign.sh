@@ -101,3 +101,21 @@ git init -q && git commit --allow-empty -qm first && git branch side &&
 printf "#!/bin/sh\necho \"\$@\"\n" >.git/hooks/post-checkout &&
 chmod +x .git/hooks/post-checkout && $G checkout -q side
 '
+t sign-transaction exact '
+git init -q && git commit --allow-empty -qm one &&
+printf "#!/bin/sh\necho \"\$1\"\ncat\n" >.git/hooks/reference-transaction &&
+chmod +x .git/hooks/reference-transaction &&
+$G update-ref refs/heads/side HEAD
+'
+t sign-pre-push exact '
+git init -q && git commit --allow-empty -qm one && git init -q --bare dest &&
+printf "#!/bin/sh\necho \"\$@\"\ncat\nexit 1\n" >.git/hooks/pre-push &&
+chmod +x .git/hooks/pre-push && $G push dest HEAD
+'
+t sign-receive exact '
+git init -q && git commit --allow-empty -qm one && git init -q --bare dest &&
+for h in pre-receive update post-receive post-update; do
+printf "#!/bin/sh\necho $h \"\$@\" >>ran\ncat >>ran\n" >dest/hooks/$h && chmod +x dest/hooks/$h
+done &&
+$G push -q dest HEAD && cat dest/ran
+'

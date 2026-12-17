@@ -202,7 +202,7 @@ fn receive(c: *Ctx, in: *Input, s: *refs.Store) !void {
         if (!new.eql(zero)) needs_pack = true;
         if (!refs.boolean(cfg.get("core", "bare"), false) and eq(name, head.name)) {
             const mode = cfg.get("receive", if (new.eql(zero)) "denyDeleteCurrent" else "denyCurrentBranch") orelse "refuse";
-            if (!has("ignore warn false no off 0", mode) or mode.len == 0) reason = if (new.eql(zero)) "deletion of the current branch prohibited" else "branch is currently checked out";
+            if ((!has("ignore warn false no off 0", mode) or mode.len == 0) and (new.eql(zero) or !std.ascii.eqlIgnoreCase(mode, "updateInstead"))) reason = if (new.eql(zero)) "deletion of the current branch prohibited" else "branch is currently checked out";
         }
         if (new.eql(zero) and refs.boolean(cfg.get("receive", "denyDeletes"), false)) reason = "deletion prohibited";
         try list.append(c.gpa, .{ .name = name, .old = old, .new = new, .no_deref = true });
@@ -214,6 +214,8 @@ fn receive(c: *Ctx, in: *Input, s: *refs.Store) !void {
     var unpack: Str = "ok";
     if (reason == null) t.install(c, r, data, list.items, &.{}, refs.boolean(cfg.get("receive", "denyNonFastForwards"), false), "push", null) catch |e| {
         reason = switch (e) {
+            error.PreReceive => "pre-receive hook declined",
+            error.UpdateHook => "hook declined",
             error.NonFastForward => "non-fast-forward",
             error.RefFailure => "failed to update ref",
             else => blk: {
@@ -293,6 +295,7 @@ const object = @import("object.zig");
 const fs_path = std.fs.path;
 const Config = @import("config.zig").Config;
 const Options = struct {
+    verify: bool = true,
     verbose: bool = false,
     family: ?Str = null,
     program: ?Str = null,
@@ -334,6 +337,10 @@ const Options = struct {
             }
             if (!eq(cmd, "ls-remote") and (eq(arg, "-4") or eq(arg, "-6") or eq(arg, "--ipv4") or eq(arg, "--ipv6"))) {
                 opt.family = if (arg[arg.len - 1] == '4') "-4" else "-6";
+                continue;
+            }
+            if (eq(cmd, "push") and (eq(arg, "--verify") or eq(arg, "--no-verify"))) {
+                opt.verify = eq(arg, "--verify");
                 continue;
             }
             if (eq(cmd, "clone") and eq(arg, "--no-local")) continue;
@@ -892,7 +899,7 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
     if (!opt.quiet) try @import("sub_recurse.zig").tracking(c, r, updates.items);
     try @import("sub_recurse.zig").fetch(c, r, updates.items, opt.fetch_recurse, opt.quiet, opt.no_fetch_head);
 }
-const Change = struct { src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
+const Change = struct { hook_src: Str, src: Str, dst: Str, old: Oid, new: Oid, forced: bool = false };
 fn reject(c: *Ctx, url: Str, change: Change, reason: Str) !void {
     try c.err.print("To {s}\n ! [rejected]        {s} -> {s} ({s})\nerror: failed to push some refs to '{s}'\n", .{ url, short(change.src), short(change.dst), reason, url });
     if (eq(reason, "non-fast-forward")) try c.err.writeAll("hint: Updates were rejected because the tip of your current branch is behind\n" ++
@@ -941,9 +948,9 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         } else {
             if (!eq(mode, "current") and !(eq(mode, "simple") and triangular)) {
                 const upstream = cfg.get(branch, "merge");
-                if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+                if (upstream == null or (!eq(mode, "upstream") and !eq(upstream.?, head.name))) return error.NoUpstream;
             }
-            try specs.append(a, head.name);
+            try specs.append(a, if (eq(mode, "upstream")) fmt(c, "{s}:{s}", .{ head.name, cfg.get(branch, "merge").? }) else head.name);
         }
     }
     var changes: std.ArrayList(Change) = .empty;
@@ -970,7 +977,7 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         }
         if (deleting and !has(remote.caps, "delete-refs")) return error.DeleteUnsupported;
         if (old.eql(new)) continue;
-        var change: Change = .{ .src = if (eq(spec.src, "HEAD")) "HEAD" else src, .dst = dst, .old = old, .new = new };
+        var change: Change = .{ .hook_src = if (deleting) "(delete)" else if (eq(spec.src, "HEAD")) "HEAD" else if (found) |match| match.name else src, .src = if (eq(spec.src, "HEAD")) "HEAD" else src, .dst = dst, .old = old, .new = new };
         if (!deleting and !old.eql(zero)) {
             const reason: ?Str = if (starts(dst, "refs/tags/")) "already exists" else if (!r.hasObject(&old)) "fetch first" else if (!try graph.ancestor(old, new)) "non-fast-forward" else null;
             if (reason) |why| {
@@ -991,6 +998,12 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
     }
     for (remote.list.items) |ref| if (r.hasObject(&ref.id)) try haves.append(a, ref.id);
     const push_cfg = try @import("cmd_config.zig").read(c, r);
+    if (opt.verify and !try @import("sign_hooks.zig").push(c, r, push_cfg, remote_name, url, changes.items)) {
+        try flush(w);
+        try remote.finish();
+        try c.err.print("error: failed to push some refs to '{s}'\n", .{url});
+        return error.Rejected;
+    }
     if (opt.push_recurse orelse push_cfg.get("push", "recursesubmodules")) |mode| {
         const name = if (tracking != null and opt.positional.items.len > 0) opt.positional.items[0] else null;
         @import("sub_push.zig").check(c, r, mode, name, args, wants.items, haves.items) catch |err| switch (err) {

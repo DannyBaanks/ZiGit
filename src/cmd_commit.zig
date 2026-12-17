@@ -377,7 +377,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     const id = try r.writeObject(.commit, if (o.no_gpg) data else try @import("sign.zig").sign(ctx, r, &cfg, data, committer.ident, o.key, false));
     const action: Str = if (o.amend) "commit (amend)" else if (old == null) "commit (initial)" else if (other != null) "commit (merge)" else "commit";
     const first = message[0 .. mem.indexOfScalar(u8, message, '\n') orelse message.len];
-    var tx = refs.Transaction{ .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
+    var tx = refs.Transaction{ .hook = .{ .ctx = ctx }, .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
     defer tx.deinit();
     tx.prepare(&.{.{ .name = "HEAD", .old = old orelse Oid{ .algo = r.algo }, .new = id }}) catch |e| {
         if (tx.detail.len == 0) return e;

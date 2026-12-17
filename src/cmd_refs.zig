@@ -117,7 +117,7 @@ pub fn transaction(ctx: *Ctx, r: *const Repo, msg: Str, force: bool) !refs.Trans
             if (std.ascii.eqlIgnoreCase(v, mode)) break;
         } else _ = std.fmt.parseInt(i32, mode, 10) catch ctx.die("bad boolean config value '{s}' for 'core.logallrefupdates'", .{mode});
     }
-    return .{ .store = .{ .repo = r }, .cfg = cfg, .ident = try ident(ctx, cfg), .msg = msg, .force_log = force };
+    return .{ .hook = .{ .ctx = ctx }, .store = .{ .repo = r }, .cfg = cfg, .ident = try ident(ctx, cfg), .msg = msg, .force_log = force };
 }
 
 fn apply(tx: *refs.Transaction, updates: []const refs.Update) !void {
