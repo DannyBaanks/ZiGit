@@ -1376,55 +1376,7 @@ t5601.32 Reference repositories and alternates unsupported
 t5601.33 Reference repositories and alternates unsupported
 t5601.34 Reference repositories and alternates unsupported
 t5601.35 Requires some-tag created by skipped mirror test 15
-t5601.37 SSH transport and scp-style URL detection unsupported
-t5601.38 SSH transport and scp-style URL detection unsupported
-t5601.39 SSH transport and scp-style URL detection unsupported
-t5601.40 SSH transport and scp-style URL detection unsupported
-t5601.45 SSH transport and scp-style URL detection unsupported
-t5601.46 SSH transport and scp-style URL detection unsupported
-t5601.47 SSH transport and scp-style URL detection unsupported
-t5601.48 SSH transport and scp-style URL detection unsupported
-t5601.49 SSH transport and scp-style URL detection unsupported
-t5601.50 SSH transport and scp-style URL detection unsupported
-t5601.51 SSH transport and scp-style URL detection unsupported
-t5601.52 SSH transport and scp-style URL detection unsupported
-t5601.54 SSH transport and scp-style URL detection unsupported
-t5601.55 SSH transport and scp-style URL detection unsupported
-t5601.57 SSH transport and scp-style URL detection unsupported
 t5601.58 Platform prerequisite MINGW
-t5601.59 SSH transport and scp-style URL detection unsupported
-t5601.60 SSH transport and scp-style URL detection unsupported
-t5601.61 SSH transport and scp-style URL detection unsupported
-t5601.62 SSH transport and scp-style URL detection unsupported
-t5601.63 SSH transport and scp-style URL detection unsupported
-t5601.64 SSH transport and scp-style URL detection unsupported
-t5601.65 SSH transport and scp-style URL detection unsupported
-t5601.66 SSH transport and scp-style URL detection unsupported
-t5601.70 SSH transport and scp-style URL detection unsupported
-t5601.71 SSH transport and scp-style URL detection unsupported
-t5601.72 SSH transport and scp-style URL detection unsupported
-t5601.73 SSH transport and scp-style URL detection unsupported
-t5601.74 SSH transport and scp-style URL detection unsupported
-t5601.75 SSH transport and scp-style URL detection unsupported
-t5601.76 SSH transport and scp-style URL detection unsupported
-t5601.77 SSH transport and scp-style URL detection unsupported
-t5601.78 SSH transport and scp-style URL detection unsupported
-t5601.79 SSH transport and scp-style URL detection unsupported
-t5601.80 SSH transport and scp-style URL detection unsupported
-t5601.81 SSH transport and scp-style URL detection unsupported
-t5601.82 SSH transport and scp-style URL detection unsupported
-t5601.83 SSH transport and scp-style URL detection unsupported
-t5601.84 SSH transport and scp-style URL detection unsupported
-t5601.85 SSH transport and scp-style URL detection unsupported
-t5601.86 SSH transport and scp-style URL detection unsupported
-t5601.87 SSH transport and scp-style URL detection unsupported
-t5601.88 SSH transport and scp-style URL detection unsupported
-t5601.89 SSH transport and scp-style URL detection unsupported
-t5601.90 SSH transport and scp-style URL detection unsupported
-t5601.91 SSH transport and scp-style URL detection unsupported
-t5601.92 SSH transport and scp-style URL detection unsupported
-t5601.93 SSH transport and scp-style URL detection unsupported
-t5601.94 SSH transport and scp-style URL detection unsupported
 t5601.96 No shallow clone
 t5601.97 No GIT_TRACE_PACKFILE output
 t5601.99 Platform prerequisite CASE_INSENSITIVE_FS
@@ -2414,3 +2366,38 @@ t0007.17 MINGW shell paths are unavailable on Linux.
 t0007.3? AUTOIDENT: runs only where Git cannot derive an identity from the host (same answer as git var here).
 t5318.62 Split commit graphs and merging their generation overflow tables are not implemented.
 t5318.100 Writing changed-path Bloom filters is not implemented.
+
+# F12 network
+t5560.3 Dumb HTTP static files are outside the smart CGI service.
+t5560.5 Dumb HTTP static files with export marker are not served.
+t5560.6 http.getanyfile static object access is not implemented.
+t5560.7 http.getanyfile denial applies only to the unsupported static endpoints.
+t5570.22? Host prerequisite FAKENC requires Perl IO::Socket::INET.
+t5702.6 Raw hash fetch without ls-refs is not implemented.
+t5702.12 ls-remote server options are unsupported.
+t5702.13 No legacy protocol server-option warning.
+t5702.23 Fetch requests the whole advertisement without ref-prefix filtering.
+t5702.24 Fetch server options are unsupported.
+t5702.25 No legacy fetch server-option warning.
+t5702.26 Clone server options are unsupported.
+t5702.27 No legacy clone server-option warning.
+t5702.28 uploadpack.packObjectsHook is outside the carrier work.
+t5702.30 Partial clone filters are unsupported.
+t5702.31 Requires the promisor clone from 30.
+t5702.32 Requires the lazy fetch from 31.
+t5702.33 Partial fetch filters are unsupported.
+t5702.34 Filter capability tracing is unsupported.
+t5702.35 No partial clone filter warning.
+t5702.37 Fetch does not trace the default ref-prefix.
+t5702.38 Detailed have/ACK negotiation tracing is incomplete.
+t5702.39 include-tag negotiation and packet trace differ.
+t5702.40 Shallow client boundaries are unsupported.
+t5702.41 Multiple fetches from shallow repositories are unsupported.
+t5702.42 Relative deepening is unsupported.
+t5702.43 No negotiate-only argument diagnostics.
+t5702.44 No negotiate-only submodule diagnostics.
+t5702.45 negotiate-only is unsupported.
+t5702.46 No protocol v0 negotiate-only diagnostics.
+t5702.47 Local receive-pack override takes an executable, not shell syntax.
+t5702.48 Local upload-pack override takes an executable, not shell syntax.
+t5702.49 Requires the client repository created in 46 and remote archive.

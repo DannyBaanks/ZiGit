@@ -781,5 +781,6 @@ for image in preimage postimage; do
     done
     [[ $published == 2 ]] || exit 2
 done
+source "$(dirname "$REF_INJECTOR")/net_faults.sh"
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }
