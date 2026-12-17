@@ -55,7 +55,14 @@ pub fn execute(s: *State, cmd: Str, args: Args, cwd: Str) anyerror!void {
         if (s.idx.version == 0) s.idx.version = try s.initialVersion();
         try lock.?.commit(ctx.io, try s.idx.encode(a, s.repo.algo));
     }
-    if (action) |pending| try pending.finish(s);
+    if (action) |pending| {
+        try pending.finish(s);
+        if (!pending.reset) try @import("sign_hooks.zig").checkout(s, pending.before, pending.id, true);
+    } else if (eq(cmd, "checkout") and try @import("sign_hooks.zig").exists(s, "post-checkout")) {
+        var store = refs.Store{ .repo = s.repo };
+        const id = (try store.follow("HEAD")).value.oid orelse Oid{ .algo = s.repo.algo };
+        try @import("sign_hooks.zig").checkout(s, id, id, false);
+    }
 }
 
 fn checkoutIndex(s: *State, args: Args) !void {

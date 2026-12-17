@@ -17,7 +17,7 @@ skips=$(awk '
     # "tNNNN.M?" marks a skip that depends on the host (a test prerequisite
     # such as AUTOIDENT): accepted when it happens, not forced, not required.
     { key = $1; optional = sub(/\?$/, "", key) }
-    key !~ /^(t5400|t5319|t5323|t7900|t0068|t74(0[01367]|1[1234679])|t7506|t4027|t5526|t030[012]|t556[02]|t5570|t570[02]|t581[0-3]|t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t3206|t4200|t6010|t640[023]|t760[0235]|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
+    key !~ /^(t5400|t7610|t7800|t6060|t9002|t5150|t5571|t1800|t750[34]|t4203|t7510|t7030|t7031|t7528|t5319|t5323|t7900|t0068|t74(0[01367]|1[1234679])|t7506|t4027|t5526|t030[012]|t556[02]|t5570|t570[02]|t581[0-3]|t5318|t0007|t6050|t9300|t9350|t500[0-4]|t6020|t5607|t800[123489]|t801[13]|t6030|t330[1-6]|t3202|t4301|t7513|t415[012]|t0030|t5100|t4204|t4014|t41([0123][0-9]|4[01])|t1091|t781[02]|t7001|t7300|t240[0-7]|t0003|t002[017]|t001[24]|t0034|t1305|t150[14]|t5505|t552[01]|t1450|t1410|t6500|t7700|t390[345]|t6003|t6005|t6009|t6012|t6018|t6019|t6101|t6120|t7004|t1507|t4201|t55(00|10|12|16)|t5601|t3206|t4200|t6010|t640[023]|t760[0235]|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52)|t310[1-4]|t630[0-2]|t1500)\.[1-9][0-9]*$/ || NF < 2 || seen[key]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -42,6 +42,12 @@ cli_target () {
     done
     case "$SUITE:$2" in t0012*:-h|t0012*:--help) return 0 ;; esac
     case "$SUITE:$1" in
+        t7610*:mergetool|t7800*:difftool|t6060*:merge-index|t6060*:merge-one-file) return 0 ;;
+        t9002*:column|t5150*:request-pull) return 0 ;;
+        t5571*:push) return 0 ;;
+        t1800*:hook|t1800*:commit|t750[34]*:commit|t750[34]*:merge) return 0 ;;
+        t4203*:check-mailmap|t4203*:log|t4203*:shortlog|t4203*:blame|t4203*:commit|t4203*:cat-file) return 0 ;;
+        t7[05][123][018]*:commit|t7[05][123][018]*:merge|t70[13]*:tag|t703*:verify-tag|t75[12]*:verify-commit|t75[12]*:show|t75[12]*:log) return 0 ;;
         t1091*:sparse-checkout|t1091*:worktree|t781[02]*:grep|t7001*:mv|t7300*:clean|t240*:worktree|t2404*:config|t2407*:branch) return 0 ;;
         t030*:credential|t030*:credential-store|t030*:credential-cache|t556*:http-backend) return 0 ;;
         t5570*:daemon|t57*:daemon|t581*:daemon|t557*:clone|t557*:fetch|t557*:push|t557*:ls-remote|t57*:clone|t57*:fetch|t57*:push|t57*:ls-remote|t581*:clone|t581*:fetch|t581*:push|t581*:ls-remote) return 0 ;;
@@ -73,7 +79,7 @@ case "$SUITE" in
         }
         if hist_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
-    t5319-*|t7900-*|t0068-*|t5323-*|t74*-*|t7506-*|t4027-*|t5526-*|t030[012]-*|t556[02]-*|t5570-*|t570[02]-*|t581[0-3]-*|t5318-*|t0007-*|t6050-*|t9300-*|t9350-*|t500[0-4]-*|t5607-*|t6020-*|t1091-*|t781[02]-*|t7001-*|t7300-*|t240[0-7]-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
+    t7610-*|t7800-*|t6060-*|t9002-*|t5150-*|t5571-*|t1800-*|t750[34]-*|t4203-*|t7510-*|t703[01]-*|t7528-*|t5319-*|t7900-*|t0068-*|t5323-*|t74*-*|t7506-*|t4027-*|t5526-*|t030[012]-*|t556[02]-*|t5570-*|t570[02]-*|t581[0-3]-*|t5318-*|t0007-*|t6050-*|t9300-*|t9350-*|t500[0-4]-*|t5607-*|t6020-*|t1091-*|t781[02]-*|t7001-*|t7300-*|t240[0-7]-*|t0001-*|t001[24]-*|t0034-*|t1305-*|t150[14]-*|t5505-*|t552[01]-*)
         if cli_target "$@"; then exec "$ZIGIT" "$@"; fi
         exec "$BUILT_GIT" "$@" ;;
 esac
@@ -244,7 +250,8 @@ if [[ $bindir == *[[:space:]]* ]]; then
 fi
 
 status=0
-for script in t5319-multi-pack-index t7900-maintenance t0068-for-each-repo t5323-pack-redundant \
+for script in t7610-mergetool t7800-difftool t6060-merge-index t9002-column t5150-request-pull t5571-pre-push-hook t1800-hook t7503-pre-commit-and-pre-merge-commit-hooks t7504-commit-msg-hook t4203-mailmap t7510-signed-commit t7030-verify-tag t7031-verify-tag-signed-ssh t7528-signed-commit-ssh \
+              t5319-multi-pack-index t7900-maintenance t0068-for-each-repo t5323-pack-redundant \
               t0300-credentials t0301-credential-cache t0302-credential-store t5560-http-backend-noserver t5562-http-backend-content-length \
               t5570-git-daemon t5700-protocol-v1 t5702-protocol-v2 t5810-proto-disable-local t5811-proto-disable-git t5812-proto-disable-http t5813-proto-disable-ssh \
               t7400-submodule-basic t7401-submodule-summary t7403-submodule-sync t7406-submodule-update t7407-submodule-foreach t7411-submodule-config t7412-submodule-absorbgitdirs t7413-submodule-is-active t7414-submodule-mistakes t7416-submodule-dash-url t7417-submodule-path-url t7419-submodule-set-branch t7506-status-submodule t4027-diff-submodule t5526-fetch-submodules \

@@ -38,7 +38,13 @@ pub fn run(ctx: *Ctx, cmd: Bytes, args: Args) void {
     if (s.different and s.exit_code) ctx.exit(1);
 }
 
+pub fn tool(ctx: *Ctx, args: Args, config: *const @import("sign_tools.zig").Tool) !void {
+    var s = State{ .ctx = ctx, .cmd = "diff", .tool_config = config, .out = .{ .a = ctx.gpa, .w = ctx.out } };
+    try s.execute(args);
+}
+
 const State = struct {
+    tool_config: ?*const @import("sign_tools.zig").Tool = null,
     ctx: *Ctx,
     cmd: Bytes,
     out: output.Output,
@@ -363,6 +369,10 @@ const State = struct {
         s.different = true;
         if (s.quiet) return;
 
+        if (s.tool_config) |config| {
+            if (s.no_index) return error.Usage;
+            return @import("sign_tools.zig").diff(config, &s.work, changes);
+        }
         try s.out.show(changes);
     }
 
@@ -522,7 +532,13 @@ const State = struct {
             if (e.stage != 0) {
                 if (s.work.idx.find(e.path).? != e) continue;
                 s.different = true;
-                if (!s.quiet) try @import("merge_diff.zig").show(&s.work, s.out, e.path, s.cached);
+                if (s.tool_config != null and !s.cached) {
+                    if (try s.work.stat(e.path, e)) |st| {
+                        const f = File.disk(e.path, st.mode, r.algo, try s.work.content(e.path, st.mode));
+                        var change = Change{ .old = File.missing(e.path, r.algo), .new = f };
+                        try s.display((&change)[0..1]);
+                    }
+                } else if (!s.quiet and s.tool_config == null) try @import("merge_diff.zig").show(&s.work, s.out, e.path, s.cached);
                 if (base != null) for (old.items) |file| {
                     if (eq(file.path, e.path)) try new.append(r.gpa, file);
                 };

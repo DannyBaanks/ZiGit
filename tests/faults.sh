@@ -833,5 +833,74 @@ for operation in add absorbgitdirs; do
     done
     ((published>=3)) || exit 2
 done
+# Use a deterministic signer so every failing write has a repeatable object id.
+# The child checks both of its writes. Count each syscall separately per pid.
+base=$ROOT/sign-base
+git init -qb main "$base" && cd "$base" &&
+echo base >f && git add f && git commit -qm base &&
+git config gpg.program "$ROOT/sign-program" || exit 2
+cat >"$ROOT/sign-program" <<'SIGN'
+#!/bin/sh
+set -e
+echo '[GNUPG:] SIG_CREATED D 1 8 00 1 1234' >&2
+printf '%s\n' '-----BEGIN PGP SIGNATURE-----' '' 'AAAA' '-----END PGP SIGNATURE-----'
+SIGN
+chmod +x "$ROOT/sign-program"
+for op in commit tag; do
+    if [[ $op == commit ]]; then
+        args=(commit -q --allow-empty -S -m signed)
+    else
+        args=(tag -s -m signed signed)
+    fi
+    cp -a "$base" "$ROOT/sign-probe-$op" && cd "$ROOT/sign-probe-$op" || exit 2
+    trace_ref "$ref_calls:when=0" "$ZIGIT" "${args[@]}" || exit 2
+    mapfile -t calls < <(sed -nE 's/^ *(([0-9]+) +)?([a-z0-9]+) *\(.*/\2:\3/p' "$REF_TRACE")
+    declare -A sign_seen=()
+    n=0
+    for entry in "${calls[@]}"; do
+        call=${entry#*:}
+        sign_seen[$entry]=$(( ${sign_seen[$entry]:-0} + 1 ))
+        spec="$call:when=${sign_seen[$entry]}:error=EIO"
+        ((n+=1))
+        dir="$ROOT/sign-$op-$n"
+        cp -a "$base" "$dir" && cd "$dir" || exit 2
+        trace_ref "$spec" "$ZIGIT" "${args[@]}" >out 2>err
+        rc=$?
+        # Repo.writeWithHeader retries an anonymous object write with a
+        # named atomic file. A successful retry must publish exactly the probe.
+        expected=$base
+        if [[ $rc == 0 && $call == pwrite* ]]; then expected=$ROOT/sign-probe-$op; fi
+        if grep -q '(INJECTED)' "$REF_TRACE" &&
+           git show-ref >refs && git -C "$expected" show-ref | cmp refs - &&
+           [[ -z $(find .git -name '*.lock' -o -name 'tmp*') ]] &&
+           git fsck --strict >out 2>err &&
+           { [[ $rc == 0 ]] || "$ZIGIT" "${args[@]}"; } &&
+           git show-ref >refs && git -C "$ROOT/sign-probe-$op" show-ref | cmp refs -; then
+            echo "ok     sign-$op/$spec"
+            ((pass+=1))
+        else
+            echo "FAIL   sign-$op/$spec"
+            failed+=("sign-$op/$spec")
+            ((fail+=1))
+        fi
+    done
+    ((n>=2)) || exit 2
+done
+for hook in pre-commit prepare-commit-msg commit-msg; do
+    dir="$ROOT/sign-$hook"
+    cp -a "$base" "$dir" && cd "$dir" &&
+    printf '#!/bin/sh\nexit 1\n' >".git/hooks/$hook" &&
+    chmod +x ".git/hooks/$hook" && echo change >f || exit 2
+    if ! "$ZIGIT" commit -qam rejected && cmp .git/index "$base/.git/index" &&
+       git show-ref >refs && git -C "$base" show-ref | cmp refs - &&
+       [[ -z $(find .git -name '*.lock') ]]; then
+        echo "ok     sign-$hook"
+        ((pass+=1))
+    else
+        echo "FAIL   sign-$hook"
+        failed+=("sign-$hook")
+        ((fail+=1))
+    fi
+done
 echo "faults: pass=$pass fail=$fail"
 [ $fail -eq 0 ] || { printf '  %s\n' "${failed[@]}"; exit 1; }

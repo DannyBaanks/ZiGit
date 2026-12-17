@@ -30,6 +30,10 @@ const Options = struct {
     all: bool = false,
     amend: bool = false,
     quiet: bool = false,
+    key: ?Str = null,
+    verify: bool = true,
+    rewrite: bool = true,
+    no_gpg: bool = false,
     sign: bool = false,
     allow_empty: bool = false,
     allow_empty_message: bool = false,
@@ -57,10 +61,17 @@ const Options = struct {
                 o.allow_empty_message = true;
             } else if (eq(arg, "--quiet")) {
                 o.quiet = true;
+            } else if (eq(arg, "--no-gpg-sign")) {
+                o.no_gpg = true;
+            } else if (eq(arg, "--gpg-sign") or starts(arg, "--gpg-sign=")) {
+                o.key = if (arg.len > 10) arg[11..] else "";
+                o.no_gpg = false;
             } else if (eq(arg, "--signoff")) {
                 o.sign = true;
-            } else if (eq(arg, "--no-verify")) {
-                continue;
+            } else if (eq(arg, "--no-post-rewrite")) {
+                o.rewrite = false;
+            } else if (eq(arg, "--no-verify") or eq(arg, "--verify")) {
+                o.verify = eq(arg, "--verify");
             } else if (eq(arg, "--") and i + 1 == args.len) {
                 break;
             } else if (starts(arg, "--")) {
@@ -86,7 +97,12 @@ const Options = struct {
                 for (arg[1..], 2..) |ch, pos| switch (ch) {
                     'a' => o.all = true,
                     'q' => o.quiet = true,
-                    'n' => {},
+                    'n' => o.verify = false,
+                    'S' => {
+                        o.key = arg[pos..];
+                        o.no_gpg = false;
+                        break;
+                    },
                     's' => o.sign = true,
                     'm', 'F' => {
                         const val = if (pos < arg.len) arg[pos..] else blk: {
@@ -294,9 +310,14 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         }
         for (paths.items) |p| try staging.processPath(&s, .{ .remove = true }, p);
     }
-    const tree = try staging.writeTree(&s, &.{});
-    // For -a, stage the bytes now and defer the index rename until HEAD succeeds.
-    if (s.dirty or bytes == null) {
+    const hooks = @import("sign_hooks.zig");
+    const pre = o.verify and try hooks.exists(&s, "pre-commit");
+    const can_abort = pre or try hooks.exists(&s, "prepare-commit-msg") or (o.verify and try hooks.exists(&s, "commit-msg"));
+    var tree = try staging.writeTree(&s, &.{});
+    // An ordinary commit refreshes the real index before checking identity
+    // and message errors. Hooks and -a need a rollback-capable private index.
+    const pending = can_abort or (o.all and (s.dirty or bytes == null));
+    if (pending or s.dirty or bytes == null) {
         // A fresh index timestamp would make a formerly racy entry appear
         // clean to Git. Mark a same-size unstaged change for rechecking.
         if (!o.all and bytes != null) {
@@ -312,9 +333,16 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
             }
         }
         const encoded = try s.idx.encode(a, r.algo);
-        if (o.all) try lock.file.writeStreamingAll(ctx.io, encoded) else try lock.commit(ctx.io, encoded);
+        if (pending) try lock.file.writeStreamingAll(ctx.io, encoded) else try lock.commit(ctx.io, encoded);
     }
     const author = try ident.resolve(ctx, &cfg, "AUTHOR", author_override, o.date orelse if (o.amend) prev.?.author.date else null);
+    const interactive = o.messages.items.len == 0 and o.file == null and !o.no_edit;
+    const hook_opts = hooks.Options{ .index = if (pending) lp else path, .author = author.ident, .no_edit = !interactive };
+    if (pre) {
+        if (try hooks.run(&s, "pre-commit", &.{}, hook_opts) != 0) return 1;
+        s.idx = try index.Index.decode(a, r.algo, try cwd().readFileAlloc(ctx.io, lp, a, .unlimited), ctx.err);
+        tree = try staging.writeTree(&s, &.{});
+    }
     const signing = if (o.sign) try ident.resolve(ctx, &cfg, "COMMITTER", null, null) else null;
     const raw = try o.message(ctx, if (o.amend) prev.?.message else "");
     const prepared = try cleanup(a, raw, if (mode == .verbatim) .verbatim else .whitespace, cc);
@@ -328,11 +356,15 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         const base = if (parents.len == 0) object.hash(r.algo, .tree, "") else if (o.amend) (try log.Record.read(r, parents[0])).tree else prev.?.tree;
         if (base.eql(tree)) return nothing(&s, head, branch, parents.len == 0, o.amend);
     }
-    if (o.messages.items.len == 0 and o.file == null and !o.no_edit) {
+    const hook_file = if (eq(std.fs.path.basename(r.path), ".git")) @as(Str, ".git/COMMIT_EDITMSG") else file;
+    const source: []const Str = if (o.file != null or o.messages.items.len != 0) &.{ hook_file, "message" } else if (o.amend) &.{ hook_file, "commit", "HEAD" } else if (other != null) &.{ hook_file, "merge" } else &.{hook_file};
+    if (try hooks.run(&s, "prepare-commit-msg", source, hook_opts) != 0) return 1;
+    if (interactive and !try hooks.edit(&s, file)) {
         try ctx.err.writeAll("error: There was a problem with the editor 'false'.\nPlease supply the message using either -m or -F option.\n");
         return 1;
     }
-    const message = try cleanup(a, edited, mode, cc);
+    if (o.verify and try hooks.run(&s, "commit-msg", &.{hook_file}, hook_opts) != 0) return 1;
+    const message = try cleanup(a, try cwd().readFileAlloc(ctx.io, file, a, .unlimited), mode, cc);
     var lines = mem.tokenizeScalar(u8, message, '\n');
     const empty = if (mode == .verbatim) message.len == 0 else while (lines.next()) |line| {
         if (!starts(line, "Signed-off-by:")) break false;
@@ -343,10 +375,10 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     }
     const committer = signing orelse try ident.resolve(ctx, &cfg, "COMMITTER", null, null);
     const data = try commit.build(a, tree, parents, author.ident, committer.ident, message);
-    const id = try r.writeObject(.commit, data);
+    const id = try r.writeObject(.commit, if (o.no_gpg) data else try @import("sign.zig").sign(ctx, r, &cfg, data, committer.ident, o.key, false));
     const action: Str = if (o.amend) "commit (amend)" else if (old == null) "commit (initial)" else if (other != null) "commit (merge)" else "commit";
     const first = message[0 .. mem.indexOfScalar(u8, message, '\n') orelse message.len];
-    var tx = refs.Transaction{ .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
+    var tx = refs.Transaction{ .hook = .{ .ctx = ctx }, .store = store, .cfg = &cfg, .ident = committer.ident, .msg = try fmt(a, "{s}: {s}", .{ action, first }) };
     defer tx.deinit();
     tx.prepare(&.{.{ .name = "HEAD", .old = old orelse Oid{ .algo = r.algo }, .new = id }}) catch |e| {
         if (tx.detail.len == 0) return e;
@@ -354,8 +386,13 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
         return error.Reported;
     };
     try tx.commit();
-    if (o.all and (s.dirty or bytes == null)) try lock.commit(ctx.io, "");
+    if (pending) try lock.commit(ctx.io, "");
     try @import("merge2.zig").afterCommit(&s, other != null);
+    _ = try hooks.run(&s, "post-commit", &.{}, .{ .index = path, .author = author.ident, .no_edit = !interactive });
+    if (o.amend and o.rewrite) {
+        const hex = @import("merge.zig").hex;
+        _ = try hooks.run(&s, "post-rewrite", &.{"amend"}, .{ .data = try fmt(a, "{s} {s}\n", .{ hex(&s, old.?), hex(&s, id) }) });
+    }
     if (!o.quiet) {
         var buf: [64]u8 = undefined;
         const msg = try log.Message.parse(a, message);

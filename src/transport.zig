@@ -156,6 +156,7 @@ pub fn installDepth(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const ref
             }
         }
     }
+    if (eq(msg, "push")) try @import("sign_hooks.zig").receive(c, r, updates, true);
     try tx.prepare(updates);
     if (fetch_head) |bytes| try tx.stageFetchHead(bytes);
     if (cuts) |boundary| {
@@ -163,4 +164,5 @@ pub fn installDepth(c: *Ctx, r: *const Repo, p: ?pack.Pack, updates: []const ref
         try tx.stageShallow(boundary, &graph.seen);
     }
     try tx.commitAtomic();
+    if (eq(msg, "push")) @import("sign_hooks.zig").receive(c, r, updates, false) catch {};
 }

@@ -21,7 +21,7 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
     var r = ctx.openRepo();
     const cwd = std.process.currentPathAlloc(ctx.io, ctx.gpa) catch ctx.die("cannot get cwd", .{});
     var s = ci.initState(ctx, &r, cwd) catch |e| ctx.die("{t}", .{e});
-    s.cfg = refs.readConfig(&r) catch |e| ctx.die("{t}", .{e});
+    s.cfg = @import("cmd_config.zig").read(ctx, &r) catch |e| ctx.die("{t}", .{e});
     execute(&s, cmd, args) catch |e| switch (e) {
         error.Reported => ctx.exit(128),
         error.Refused => ctx.exit(1),
@@ -82,6 +82,9 @@ fn squashMessage(s: *State, head: Oid, side: Oid) !Str {
 fn merge(s: *State, args: Args) !void {
     var ff: enum { yes, no, only } = .yes;
     if (s.cfg.get("merge", "ff")) |v| ff = if (eq(v, "only")) .only else if (eq(v, "0") or eq(v, "false") or eq(v, "off") or eq(v, "no")) .no else .yes;
+    var key: ?Str = null;
+    var verify = true;
+    var no_sign = false;
     var commit = true;
     var explicit = false;
     var squash = false;
@@ -109,6 +112,19 @@ fn merge(s: *State, args: Args) !void {
         const arg = opts.items[i];
         if (@import("merge2.zig").option(arg, &rr_auto)) continue;
         if (try strategy.parse(s, opts.items, &i)) continue;
+        if (eq(arg, "--no-verify") or eq(arg, "--verify")) {
+            verify = eq(arg, "--verify");
+            continue;
+        }
+        if (eq(arg, "--no-gpg-sign")) {
+            no_sign = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "-S") or eq(arg, "--gpg-sign") or std.mem.startsWith(u8, arg, "--gpg-sign=")) {
+            no_sign = false;
+            key = if (arg[1] == 'S') arg[2..] else if (arg.len > 10) arg[11..] else "";
+            continue;
+        }
         if (eq(arg, "--ff-only")) {
             ff = .only;
             continue;
@@ -264,7 +280,8 @@ fn merge(s: *State, args: Args) !void {
             if (!quiet) try s.ctx.err.writeAll("Automatic merge went well; stopped before committing as requested\n");
             if (!squash) return b.finish("", &.{});
         } else {
-            id = try m.make(s, &.{ head, side }, null, message);
+            message = try @import("sign_hooks.zig").mergeMessage(s, message, verify);
+            id = try m.makeSigned(s, &.{ head, side }, null, message, key, no_sign);
             if (!quiet) try w.print("{s}\n", .{action});
         }
     }
@@ -273,6 +290,7 @@ fn merge(s: *State, args: Args) !void {
         try b.finish("", &.{});
         if (!quiet) try w.writeAll("Squash commit -- not updating HEAD\n");
     } else try b.finish(fmt(s, "{s}: {s}", .{ s.ctx.env.get("GIT_REFLOG_ACTION") orelse fmt(s, "merge {s}", .{target}), action }), &.{.{ .name = "HEAD", .old = head, .new = id }});
+    _ = try @import("sign_hooks.zig").run(s, "post-merge", &.{if (squash) "1" else "0"}, .{});
     if (stats and !quiet and (fast or !squash)) try m.display(s, ours, if (fast) theirs else s.idx, w, .{ .stat = true, .summary = true });
 }
 
