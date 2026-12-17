@@ -101,3 +101,10 @@ t f3.log.end-options exact "$f3_history"'git update-ref refs/heads/--source HEAD
 t f3.log.alias exact "$f3_history"'git config pretty.one "format:%s" && git config pretty.two one && $G log -z --pretty=two && $G log -z --format="%al %cl %e"'
 t f3.log.encoding exact 'git init -q && git config i18n.commitEncoding ISO8859-1 && printf "caf\351\n\nma\361ana\n" | git commit -q --allow-empty -F - && $G log --format="%e %B" && git config --unset i18n.commitEncoding && $G log --format="%e %s %b"'
 t f3.rev-list.format exact "$f3_history"'$G rev-list --pretty=format:%P%n%p HEAD && $G rev-list --no-commit-header --format=%B HEAD && $G rev-list --header HEAD'
+t f3.init.symlink exact 'git init -q w && mv w/.git w/here && ln -s here w/.git && $G init --separate-git-dir=store w && cat w/here w/.git store/config && git -C w rev-parse --absolute-git-dir'
+t f3.init.reuse exact 'git init -q --separate-git-dir=store.git w && $G init --separate-git-dir=store.git -b ignored second && cat second/.git && git -C second symbolic-ref HEAD'
+t f3.commit.detached-clean exact "$f3_base"'git checkout -q --detach && { $G commit -m unchanged; echo $?; git commit --allow-empty -qm extra && $G commit -m unchanged; }'
+t f3.commit.staged-summary exact 'git init -qbtopic && echo a >a && git add a && { $G commit -m first | sed -n "1,2p"; test "${PIPESTATUS[0]}" = 0 && git log -1 --format="%h %T"; }'
+# Simulate a coarse filesystem clock. Replacing the index must not hide
+# a same-size change with mtime equal to that of the old index.
+t f3.commit.racy exact 'git init -q && git config core.trustctime false && git config core.checkStat minimal && echo one >a && touch -t 202012121212 a && git add a && touch -r a .git/index && echo two >a && touch -r .git/index a && $G commit -qm racy && git show HEAD:a && git status --short'

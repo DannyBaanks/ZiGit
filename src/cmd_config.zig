@@ -53,6 +53,12 @@ pub fn read(ctx: *Ctx, local: ?*const repo.Repo) !cfg.Config {
     return result;
 }
 
+/// Reuse the config editor when relocating a symlinked repository.
+pub fn setFile(ctx: *Ctx, file: Str, key: [:0]const u8, value: Str) !void {
+    var c: Command = .{ .ctx = ctx, .a = ctx.gpa, .action = .set, .key = key, .result = .init(ctx.gpa) };
+    if (try c.edit(file, &.{ key, try ctx.gpa.dupeZ(u8, value) }) != 0) return error.Reported;
+}
+
 const Command = struct {
     collect: ?*cfg.Config = null,
     ctx: *Ctx,

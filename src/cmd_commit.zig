@@ -45,7 +45,25 @@ const Options = struct {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
             const arg = args[i];
-            if (eq(arg, "--all")) o.all = true else if (eq(arg, "--amend")) o.amend = true else if (eq(arg, "--no-edit")) o.no_edit = true else if (eq(arg, "--allow-empty")) o.allow_empty = true else if (eq(arg, "--allow-empty-message")) o.allow_empty_message = true else if (eq(arg, "--quiet")) o.quiet = true else if (eq(arg, "--signoff")) o.sign = true else if (eq(arg, "--no-verify")) continue else if (eq(arg, "--") and i + 1 == args.len) break else if (starts(arg, "--")) {
+            if (eq(arg, "--all")) {
+                o.all = true;
+            } else if (eq(arg, "--amend")) {
+                o.amend = true;
+            } else if (eq(arg, "--no-edit")) {
+                o.no_edit = true;
+            } else if (eq(arg, "--allow-empty")) {
+                o.allow_empty = true;
+            } else if (eq(arg, "--allow-empty-message")) {
+                o.allow_empty_message = true;
+            } else if (eq(arg, "--quiet")) {
+                o.quiet = true;
+            } else if (eq(arg, "--signoff")) {
+                o.sign = true;
+            } else if (eq(arg, "--no-verify")) {
+                continue;
+            } else if (eq(arg, "--") and i + 1 == args.len) {
+                break;
+            } else if (starts(arg, "--")) {
                 const n = mem.indexOfScalar(u8, arg, '=') orelse arg.len;
                 const opt = arg[0..n];
                 const val = if (n < arg.len) arg[n + 1 ..] else blk: {
@@ -53,7 +71,17 @@ const Options = struct {
                     if (i >= args.len) ctx.usage(usage);
                     break :blk args[i];
                 };
-                if (eq(opt, "--author")) o.author = val else if (eq(opt, "--date")) o.date = val else if (eq(opt, "--file")) o.file = val else if (eq(opt, "--cleanup")) o.cleanup = val else if (eq(opt, "--message")) try o.messages.append(ctx.gpa, val) else ctx.usage(usage);
+                if (eq(opt, "--author")) {
+                    o.author = val;
+                } else if (eq(opt, "--date")) {
+                    o.date = val;
+                } else if (eq(opt, "--file")) {
+                    o.file = val;
+                } else if (eq(opt, "--cleanup")) {
+                    o.cleanup = val;
+                } else if (eq(opt, "--message")) {
+                    try o.messages.append(ctx.gpa, val);
+                } else ctx.usage(usage);
             } else if (arg.len >= 2 and arg[0] == '-') {
                 for (arg[1..], 2..) |ch, pos| switch (ch) {
                     'a' => o.all = true,
@@ -139,9 +167,29 @@ fn signoff(a: mem.Allocator, raw: Str, id: commit.Ident) !Str {
     return mem.concat(a, u8, &.{ raw, if (mem.endsWith(u8, raw, "\n")) "" else "\n", if (trailers) "" else "\n", trailer });
 }
 
-fn nothing(s: *staging.State, branch: Str, initial: bool, amend: bool) !u8 {
+fn detached(s: *staging.State, head: Oid) !void {
+    const r = s.repo;
+    const data = r.dir.readFileAlloc(r.io, "logs/HEAD", r.gpa, .unlimited) catch "";
+    var store = refs.Store{ .repo = r };
+    var lines = mem.splitBackwardsScalar(u8, data, '\n');
+    const width = r.algo.hexLen();
+    while (lines.next()) |line| {
+        if (line.len < width * 2 + 2 or mem.indexOf(u8, line, "\tcheckout: moving from ") == null) continue;
+        const to = mem.lastIndexOf(u8, line, " to ") orelse continue;
+        const start = Oid.parseHex(r.algo, line[width + 1 ..][0..width]) catch continue;
+        var buf: [64]u8 = undefined;
+        var label = refs.abbrev(r, start, 7, &buf);
+        if (store.lookup(line[to + 4 ..])) |match| {
+            if (match.oid.eql(start) and starts(match.name, "refs/")) label = if (starts(match.name, "refs/tags/")) match.name[10..] else match.name;
+        }
+        return s.ctx.out.print("HEAD detached {s} {s}\n", .{ if (start.eql(head)) @as(Str, "at") else "from", label });
+    }
+    try s.ctx.out.writeAll("Not currently on any branch.\n");
+}
+
+fn nothing(s: *staging.State, head: refs.Ref, branch: Str, initial: bool, amend: bool) !u8 {
     const w = s.ctx.out;
-    try w.print("On branch {s}\n", .{branch});
+    if (eq(head.name, "HEAD") and head.value.oid != null) try detached(s, head.value.oid.?) else try w.print("On branch {s}\n", .{branch});
     if (initial) try w.writeAll("\nInitial commit\n\n");
     var changed: std.ArrayList(Str) = .empty;
     var deleted = false;
@@ -172,7 +220,13 @@ fn nothing(s: *staging.State, branch: Str, initial: bool, amend: bool) !u8 {
     if (amend) {
         try w.writeAll("No changes\n");
         try s.ctx.err.writeAll("You asked to amend the most recent commit, but doing so would make\nit empty. You can repeat your command with --allow-empty, or you can\nremove the commit entirely with \"git reset HEAD^\".\n");
-    } else if (changed.items.len != 0) try w.writeAll("no changes added to commit (use \"git add\" and/or \"git commit -a\")\n") else if (names.items.len != 0) try w.writeAll("nothing added to commit but untracked files present (use \"git add\" to track)\n") else if (initial) try w.writeAll("nothing to commit (create/copy files and use \"git add\" to track)\n") else try w.writeAll("nothing to commit, working tree clean\n");
+    } else if (changed.items.len != 0) {
+        try w.writeAll("no changes added to commit (use \"git add\" and/or \"git commit -a\")\n");
+    } else if (names.items.len != 0) {
+        try w.writeAll("nothing added to commit but untracked files present (use \"git add\" to track)\n");
+    } else if (initial) {
+        try w.writeAll("nothing to commit (create/copy files and use \"git add\" to track)\n");
+    } else try w.writeAll("nothing to commit, working tree clean\n");
     return 1;
 }
 
@@ -242,6 +296,20 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     const tree = try staging.writeTree(&s, &.{});
     // For -a, stage the bytes now and defer the index rename until HEAD succeeds.
     if (s.dirty or bytes == null) {
+        // A fresh index timestamp would make a formerly racy entry appear
+        // clean to Git. Mark a same-size unstaged change for rechecking.
+        if (!o.all and bytes != null) {
+            const old_stat = try cwd.statFile(ctx.io, path, .{});
+            const seconds = @divFloor(old_stat.mtime.nanoseconds, std.time.ns_per_s);
+            for (s.idx.entries.items) |*entry| {
+                if (entry.stat.mtime < seconds or entry.stat.size == 0 or
+                    entry.flags & (index.assume | index.skip) != 0) continue;
+                const st = s.stat(entry.path, entry) catch continue;
+                const current = st orelse continue;
+                if (current.size == entry.stat.size and current.mtime == entry.stat.mtime and
+                    (s.changed(entry.*, current) catch false)) entry.stat.size = 0;
+            }
+        }
         const encoded = try s.idx.encode(a, r.algo);
         if (o.all) try lock.file.writeStreamingAll(ctx.io, encoded) else try lock.commit(ctx.io, encoded);
     }
@@ -257,7 +325,7 @@ fn execute(ctx: *Ctx, r: *Repo, args: Args) !u8 {
     const parents: []const Oid = if (o.amend) prev.?.parents else if (old) |oid| &.{oid} else &.{};
     if (!o.allow_empty and parents.len <= 1) {
         const base = if (parents.len == 0) object.hash(r.algo, .tree, "") else if (o.amend) (try log.Record.read(r, parents[0])).tree else prev.?.tree;
-        if (base.eql(tree)) return nothing(&s, branch, parents.len == 0, o.amend);
+        if (base.eql(tree)) return nothing(&s, head, branch, parents.len == 0, o.amend);
     }
     if (o.messages.items.len == 0 and o.file == null and !o.no_edit) {
         try ctx.err.writeAll("error: There was a problem with the editor 'false'.\nPlease supply the message using either -m or -F option.\n");

@@ -67,7 +67,13 @@ fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
             if (i >= args.len) ctx.usage(usage);
             break :blk args[i];
         };
-        if (short or eq(name, "--initial-branch")) branch = val else if (eq(name, "--separate-git-dir")) separate = val else if (eq(name, "--object-format")) format = std.meta.stringToEnum(Algo, val) orelse ctx.die("unknown hash algorithm '{s}'", .{val}) else ctx.usage(usage);
+        if (short or eq(name, "--initial-branch")) {
+            branch = val;
+        } else if (eq(name, "--separate-git-dir")) {
+            separate = val;
+        } else if (eq(name, "--object-format")) {
+            format = std.meta.stringToEnum(Algo, val) orelse ctx.die("unknown hash algorithm '{s}'", .{val});
+        } else ctx.usage(usage);
     }
     if (bare and separate != null) ctx.die("options '--separate-git-dir' and '--bare' cannot be used together", .{});
     const git_dir = ctx.env.get("GIT_DIR");
@@ -76,36 +82,50 @@ fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const here = try std.process.currentPathAlloc(io, a);
     if (target) |t| try cwd.createDirPath(io, t);
     const base = try cwd.realPathFileAlloc(io, target orelse ".", a);
-    const entry = try path.resolve(a, &.{ base, git_dir orelse if (bare) @as(Str, ".") else ".git" });
-    if (work_tree == null and !eq(path.basename(entry), ".git") and git_dir != null) bare = true;
+    const requested = try path.resolve(a, &.{ base, git_dir orelse if (bare) @as(Str, ".") else ".git" });
+    const entry: Str = cwd.realPathFileAlloc(io, requested, a) catch |e| switch (e) {
+        error.FileNotFound => requested,
+        else => return e,
+    };
+    if (work_tree == null and !eq(path.basename(requested), ".git") and git_dir != null) bare = true;
     if (bare and separate != null) ctx.die("--separate-git-dir incompatible with bare repository", .{});
     const original = try repo.readGitfile(io, a, path.dirname(entry) orelse "/", entry) orelse entry;
     const dest = if (separate) |d| try path.resolve(a, &.{ here, d }) else original;
     const cfg = try @import("cmd_config.zig").read(ctx, null);
-    const head_path = try path.join(a, &.{ original, "HEAD" });
+    const source = if (exists(ctx, original)) original else dest;
+    const head_path = try path.join(a, &.{ source, "HEAD" });
     const reinit = exists(ctx, head_path);
     const algo = format orelse if (ctx.env.get("GIT_DEFAULT_HASH")) |name| std.meta.stringToEnum(Algo, name) orelse ctx.die("unknown hash algorithm '{s}'", .{name}) else .sha1;
     if (reinit) {
         if (format) |want| {
             var env = std.process.Environ.Map.init(a);
-            try env.put("GIT_DIR", original);
+            try env.put("GIT_DIR", source);
             var failure: repo.OpenFailure = .{};
             var existing = try repo.open(io, a, &env, &failure);
             defer existing.deinit();
             if (existing.algo != want) ctx.die("attempt to reinitialize repository with different hash", .{});
         }
-        if (branch) |b| try ctx.err.print("warning: re-init: ignored --initial-branch={s}\n", .{b});
+        if (branch) |ignored| try ctx.err.print("warning: re-init: ignored --initial-branch={s}\n", .{ignored});
     }
+    const override = ctx.env.get("GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME") orelse "";
+    const default = if (override.len > 0) override else cfg.get("init", "defaultBranch");
+    const b = branch orelse default orelse "master";
+    const ref = try std.mem.concat(a, u8, &.{ "refs/heads/", b });
+    if (!reinit and !refs.valid(ref, false, false)) {
+        if (branch == null) ctx.die("invalid branch name: init.defaultBranch = {s}", .{b});
+        ctx.die("invalid initial branch name: '{s}'", .{b});
+    }
+    var link: ?Lock = null;
+    defer if (link) |*l| l.deinit(io);
+    var moved = false;
+    errdefer if (moved) cwd.rename(dest, cwd, original, io) catch {};
     if (separate != null and !eq(original, dest)) {
-        var lock = try Lock.acquire(io, try std.mem.concat(a, u8, &.{ entry, ".lock" }), entry);
-        defer lock.deinit(io);
-        const moved = exists(ctx, original);
-        if (moved) {
+        link = try Lock.acquire(io, try std.mem.concat(a, u8, &.{ entry, ".lock" }), entry);
+        if (exists(ctx, original)) {
             if (!reinit) return error.InvalidRepository;
             try cwd.rename(original, cwd, dest, io);
-        } else try cwd.createDirPath(io, dest);
-        errdefer if (moved) cwd.rename(dest, cwd, original, io) catch {};
-        try lock.commit(io, try std.fmt.allocPrint(a, "gitdir: {s}\n", .{dest}));
+            moved = true;
+        }
     }
     try cwd.createDirPath(io, dest);
     var gd = try cwd.openDir(io, dest, .{});
@@ -114,14 +134,6 @@ fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
     const desc = try path.join(a, &.{ dest, "description" });
     if (!exists(ctx, desc)) try publish(ctx, desc, "Unnamed repository; edit this file 'description' to name the repository.\n");
     if (!reinit) {
-        const override = ctx.env.get("GIT_TEST_DEFAULT_INITIAL_BRANCH_NAME") orelse "";
-        const default = if (override.len > 0) override else cfg.get("init", "defaultBranch");
-        const b = branch orelse default orelse "master";
-        const ref = try std.mem.concat(a, u8, &.{ "refs/heads/", b });
-        if (!refs.valid(ref, false, false)) {
-            if (branch == null) ctx.die("invalid branch name: init.defaultBranch = {s}", .{b});
-            ctx.die("invalid initial branch name: '{s}'", .{b});
-        }
         if (!quiet and branch == null and default == null and refs.boolean(cfg.get("advice", "defaultBranchName"), true)) try ctx.err.writeAll(hint);
         var out: std.Io.Writer.Allocating = .init(a);
         const w = &out.writer;
@@ -129,12 +141,16 @@ fn execute(ctx: *Ctx, args: []const [:0]const u8) !void {
         if (!bare) try w.writeAll("\tlogallrefupdates = true\n");
         if (work_tree) |t| {
             const tree = try path.resolve(a, &.{ base, t });
-            if (!eq(path.basename(entry), ".git") or !eq(path.dirname(entry) orelse "", tree)) try w.print("\tworktree = {s}\n", .{tree});
+            if (!eq(path.basename(entry), ".git") or !eq(path.dirname(entry) orelse "", tree)) try @import("config_edit.zig").assignment(w, "worktree", tree);
         }
         if (algo == .sha256) try w.writeAll("[extensions]\n\tobjectformat = sha256\n");
         try publish(ctx, try path.join(a, &.{ dest, "config" }), out.written());
         try publish(ctx, try path.join(a, &.{ dest, "HEAD" }), try std.fmt.allocPrint(a, "ref: {s}\n", .{ref}));
     }
+    if (moved and !eq(requested, entry)) {
+        try @import("cmd_config.zig").setFile(ctx, try path.join(a, &.{ dest, "config" }), "core.worktree", base);
+    }
+    if (link) |*l| try l.commit(io, try std.fmt.allocPrint(a, "gitdir: {s}\n", .{dest}));
     if (!quiet) try ctx.out.print("{s} Git repository in {s}/\n", .{ if (reinit) @as(Str, "Reinitialized existing") else "Initialized empty", dest });
 }
 

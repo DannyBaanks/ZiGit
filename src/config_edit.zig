@@ -21,7 +21,7 @@ fn header(out: *Writer, section: Str) !void {
     try out.writeAll("]\n");
 }
 
-fn assignment(out: *Writer, key: Str, v: Str) !void {
+pub fn assignment(out: *Writer, key: Str, v: Str) !void {
     try out.print("\t{s} = ", .{key});
     const quote = (v.len != 0 and (v[0] == ' ' or v[v.len - 1] == ' ')) or std.mem.indexOfAny(u8, v, ";#\r") != null;
     if (quote) try out.writeByte('"');
