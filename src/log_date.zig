@@ -50,7 +50,7 @@ pub fn format(ctx: *Ctx, raw: Str, mode: Mode) !Str {
 fn unit(a: std.mem.Allocator, n: u64, label: Str) !Str {
     return fmt(a, "{d} {s}{s}", .{ n, label, if (n == 1) @as(Str, "") else "s" });
 }
-fn relative(a: std.mem.Allocator, secs: u64, current: u64) !Str {
+pub fn relative(a: std.mem.Allocator, secs: u64, current: u64) !Str {
     if (secs > current) return "in the future";
     var n = current - secs;
     const text = blk: {

@@ -139,3 +139,16 @@ echo resolved >.git/NOTES_MERGE_WORKTREE/$(git rev-parse HEAD) &&
 $G notes merge --commit && $G notes show && git cat-file -p refs/notes/commits'
 t hist2.notes.abort exact "$hist2_notes_conflict"' &&
 $G notes merge branch; echo $?; $G notes merge --abort && $G notes show'
+
+hist2_sides="$hist2_fixture"' &&
+git checkout -qb topic HEAD~ && echo side >g && git add g &&
+GIT_COMMITTER_DATE="1112912100 -0700" git commit -qm side &&
+git checkout -q master'
+t hist2.show-branch.default exact "$hist2_sides"' &&
+$G show-branch && $G show-branch --list && $G show-branch --color=always master topic'
+t hist2.show-branch.base exact "$hist2_sides"' &&
+$G show-branch --merge-base master topic && $G show-branch --independent topic master'
+t hist2.show-branch.sparse exact "$hist2_sides"' &&
+git merge -q --no-edit topic && $G show-branch --sparse master topic && $G show-branch --more=1 master'
+t hist2.show-branch.reflog exact "$hist2_sides"' &&
+GIT_TEST_DATE_NOW=1251660000 $G show-branch --reflog=2'
