@@ -39,6 +39,15 @@ pub fn build(b: *std.Build) void {
     diff.stdio = .inherit;
     b.step("diff", "Differential suite against system git").dependOn(&diff.step);
 
+    for ([_][]const u8{ "selfhost", "bench" }) |name| {
+        const script = b.addSystemCommand(&.{ "bash", b.fmt("tests/{s}.sh", .{name}) });
+        script.addArtifactArg(exe);
+        if (b.args) |args| script.addArgs(args);
+        script.has_side_effects = true;
+        script.stdio = .inherit;
+        b.step(name, if (std.mem.eql(u8, name, "bench")) "Benchmark against Git" else "Exercise local repository histories").dependOn(&script.step);
+    }
+
     const faults = b.addSystemCommand(&.{ "bash", "tests/faults.sh" });
     faults.addArtifactArg(exe);
     faults.has_side_effects = true;

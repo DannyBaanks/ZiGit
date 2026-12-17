@@ -8,7 +8,7 @@ const checkout = @import("cmd_checkout.zig");
 const refs = @import("refs.zig");
 const State = ci.State;
 const Str = []const u8;
-const cwd = std.Io.Dir.cwd();
+const cwd = std.Io.Dir.cwd;
 const fmt = @import("checkout_branch.zig").fmt;
 const Change = struct {
     dest: Str,
@@ -34,7 +34,7 @@ pub const Batch = struct {
         const name = fmt(s, "{s}.lock", .{path});
         var lock = index.Lock.acquire(c.io, name, path) catch return ci.lockFailed(s, name);
         errdefer lock.deinit(c.io);
-        const data = cwd.readFileAlloc(c.io, path, c.gpa, .unlimited) catch |e| if (e == error.FileNotFound) null else return e;
+        const data = cwd().readFileAlloc(c.io, path, c.gpa, .unlimited) catch |e| if (e == error.FileNotFound) null else return e;
         s.idx = if (data) |bytes| try index.Index.decode(c.gpa, s.repo.algo, bytes, c.err) else .{ .version = try s.initialVersion() };
         return .{ .s = s, .lock = lock };
     }
@@ -42,12 +42,12 @@ pub const Batch = struct {
         const io = b.s.ctx.io;
         while (b.files.pop()) |f| {
             if (!b.done and f.published) {
-                if (f.saved) cwd.rename(f.backup, cwd, f.dest, io) catch continue else cwd.deleteFile(io, f.dest) catch {};
-            } else if (f.saved) cwd.deleteFile(io, f.backup) catch {};
-            if (!f.published or f.remove) cwd.deleteFile(io, f.temp) catch {};
+                if (f.saved) cwd().rename(f.backup, cwd(), f.dest, io) catch continue else cwd().deleteFile(io, f.dest) catch {};
+            } else if (f.saved) cwd().deleteFile(io, f.backup) catch {};
+            if (!f.published or f.remove) cwd().deleteFile(io, f.temp) catch {};
         }
         b.lock.deinit(io);
-        if (!b.done) while (b.dirs.pop()) |d| cwd.deleteDir(io, d) catch {};
+        if (!b.done) while (b.dirs.pop()) |d| cwd().deleteDir(io, d) catch {};
     }
     fn change(b: *Batch, dest: Str) Change {
         const temp = fmt(b.s, "{s}.lock", .{dest});
@@ -58,10 +58,10 @@ pub const Batch = struct {
         for (dest, 0..) |ch, i| {
             if (ch != '/' or i <= root.len) continue;
             const dir = dest[0..i];
-            const st = cwd.statFile(s.ctx.io, dir, .{ .follow_symlinks = false }) catch |e| {
+            const st = cwd().statFile(s.ctx.io, dir, .{ .follow_symlinks = false }) catch |e| {
                 if (e != error.FileNotFound) return e;
                 try b.dirs.append(s.ctx.gpa, dir);
-                try cwd.createDir(s.ctx.io, dir, .default_dir);
+                try cwd().createDir(s.ctx.io, dir, .default_dir);
                 continue;
             };
             if (st.kind != .directory) return error.NotDir;
@@ -103,7 +103,7 @@ pub const Batch = struct {
         if (next) |e| {
             if (e.stat.mode == 0o160000) return error.UnsupportedGitlink;
             try checkout.materialize(s, e.*, f.temp, false, false);
-            errdefer cwd.deleteFile(s.ctx.io, f.temp) catch {};
+            errdefer cwd().deleteFile(s.ctx.io, f.temp) catch {};
             f.refresh = path;
             try b.files.append(s.ctx.gpa, f);
         } else {
@@ -113,8 +113,8 @@ pub const Batch = struct {
     }
     fn publish(b: *Batch, f: *Change) !void {
         const io = b.s.ctx.io;
-        if (cwd.hardLink(f.dest, cwd, f.backup, io, .{})) f.saved = true else |e| if (e != error.FileNotFound) return e;
-        if (f.remove) try cwd.deleteFile(io, f.dest) else try cwd.rename(f.temp, cwd, f.dest, io);
+        if (cwd().hardLink(f.dest, cwd(), f.backup, io, .{})) f.saved = true else |e| if (e != error.FileNotFound) return e;
+        if (f.remove) try cwd().deleteFile(io, f.dest) else try cwd().rename(f.temp, cwd(), f.dest, io);
         f.published = true;
         if (f.refresh) |path| if (b.s.idx.find(path)) |entry| {
             if (entry.stage == 0) try checkout.refresh(b.s, entry);

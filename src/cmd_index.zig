@@ -92,11 +92,30 @@ pub const State = struct {
             const parent = Dir.cwd().statFile(s.ctx.io, abs[0 .. s.root.len + 1 + i], .{ .follow_symlinks = false }) catch return null;
             if (parent.kind == .sym_link) return error.BeyondLink;
         }
-        const rc = linux.statx(linux.AT.FDCWD, abs, linux.AT.SYMLINK_NOFOLLOW, .BASIC_STATS, &st);
-        switch (linux.errno(rc)) {
-            .SUCCESS => {},
-            .NOENT, .NOTDIR => return null,
-            else => return error.StatFailed,
+        if (@import("builtin").os.tag != .linux) {
+            const info = Dir.cwd().statFile(s.ctx.io, abs, .{ .follow_symlinks = false }) catch |err| switch (err) {
+                error.FileNotFound, error.NotDir => return null,
+                else => return error.StatFailed,
+            };
+            // File.Stat has no device or ownership information.
+            st = std.mem.zeroes(linux.Statx);
+            st.mode = switch (info.kind) {
+                .directory => 0o040000,
+                .sym_link => 0o120000,
+                .file => if (std.Io.File.Permissions.has_executable_bit and info.permissions.toMode() & 0o100 != 0) 0o100755 else 0o100644,
+                else => return error.UnsupportedFile,
+            };
+            st.ino = @bitCast(info.inode);
+            st.size = info.size;
+            st.mtime.sec = @intCast(@divFloor(info.mtime.nanoseconds, std.time.ns_per_s));
+            st.mtime.nsec = @intCast(@mod(info.mtime.nanoseconds, std.time.ns_per_s));
+        } else {
+            const rc = linux.statx(linux.AT.FDCWD, abs, linux.AT.SYMLINK_NOFOLLOW, .BASIC_STATS, &st);
+            switch (linux.errno(rc)) {
+                .SUCCESS => {},
+                .NOENT, .NOTDIR => return null,
+                else => return error.StatFailed,
+            }
         }
         var mode: u32 = switch (st.mode & 0o170000) {
             0o040000 => 0o040000,

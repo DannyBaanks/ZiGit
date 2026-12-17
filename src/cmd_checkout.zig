@@ -195,7 +195,7 @@ pub fn materialize(s: *State, e: Entry, dest: Str, force: bool, clear: bool) !vo
         if (std.mem.indexOfScalar(u8, blob.data, 0) != null) return error.InvalidLink;
         if (force) try dir.symLinkAtomic(io, blob.data, dest, .{}) else try dir.symLink(io, blob.data, dest, .{});
     } else {
-        var tmp = try dir.createFileAtomic(io, dest, .{ .replace = force, .permissions = .fromMode(if (e.stat.mode == 0o100755) 0o777 else 0o666) });
+        var tmp = try dir.createFileAtomic(io, dest, .{ .replace = force, .permissions = if (e.stat.mode == 0o100755) .executable_file else .default_file });
         defer tmp.deinit(io);
         try tmp.file.writeStreamingAll(io, blob.data);
         if (force) try tmp.replace(io) else try tmp.link(io);

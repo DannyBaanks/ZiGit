@@ -288,6 +288,10 @@ fn count(c: *Ctx, r: *const repo_mod.Repo, mode: Mode, human: bool) !void {
             const id = o.Oid.parseHex(r.algo, try std.fmt.bufPrint(&buf, "{s}{s}", .{ sub.name, file.name })) catch continue;
             loose += 1;
             if (ids.contains(id)) redundant += 1;
+            if (@import("builtin").os.tag != .linux) {
+                size += (try d.statFile(c.io, file.name, .{ .follow_symlinks = false })).size;
+                continue;
+            }
             const linux = std.os.linux;
             var st: linux.Statx = undefined;
             if (linux.errno(linux.statx(d.handle, try c.gpa.dupeZ(u8, file.name), linux.AT.SYMLINK_NOFOLLOW, .BASIC_STATS, &st)) != .SUCCESS) return error.StatFailed;

@@ -1,6 +1,6 @@
 const std = @import("std");
 const pack = @import("pack.zig");
-const index = @import("pack_index.zig");
+const search = @import("selfhost_index.zig");
 const Repo = @import("repo.zig").Repo;
 const o = @import("object.zig");
 const Str = []const u8;
@@ -9,6 +9,7 @@ const Str = []const u8;
 /// last verified pack, evicting it before decoding another.
 pub const Cache = struct {
     arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator),
+    idx: search.Cache = .{},
     current: ?pack.Pack = null,
 
     fn get(cache: *Cache, repo: *const Repo, id: o.Oid) !?o.Object {
@@ -26,16 +27,14 @@ pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Ob
     var it = dir.iterate();
     while (try it.next(repo.io)) |file| {
         if (!std.mem.endsWith(u8, file.name, ".idx")) continue;
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const bytes = dir.readFileAlloc(repo.io, file.name, a, .limited(pack.limit)) catch continue;
-        const idx = index.parse(a, repo.algo, bytes) catch continue;
+        const idx = cache.idx.load(dir, repo.io, file.name, repo.algo) catch continue;
         var buf: [64]u8 = undefined;
-        for (idx.rows) |row| {
+        const start = search.lowerBound(idx.rows, if (id) |wanted| wanted.hex(&buf) else prefix);
+        for (idx.rows[start..]) |row| {
             if (id) |wanted| {
-                if (!row.id.eql(wanted)) continue;
-                const name = try std.fmt.allocPrint(a, "{s}.pack", .{file.name[0 .. file.name.len - 4]});
+                if (!row.id.eql(wanted)) break;
+                var path: [std.fs.max_name_bytes]u8 = undefined;
+                const name = try std.fmt.bufPrint(&path, "{s}.pack", .{file.name[0 .. file.name.len - 4]});
                 cache.current = null;
                 _ = cache.arena.reset(.free_all);
                 const data = dir.readFileAlloc(repo.io, name, cache.arena.allocator(), .limited(pack.limit)) catch break;
@@ -47,7 +46,7 @@ pub fn lookup(repo: *const Repo, id: ?o.Oid, prefix: Str, found: *?o.Oid) !?o.Ob
             if (std.mem.startsWith(u8, row.id.hex(&buf), prefix)) {
                 if (found.*) |old| if (!old.eql(row.id)) return error.Ambiguous;
                 found.* = row.id;
-            }
+            } else break;
         }
     }
     return null;
