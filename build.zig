@@ -38,4 +38,10 @@ pub fn build(b: *std.Build) void {
     diff.has_side_effects = true;
     diff.stdio = .inherit;
     b.step("diff", "Differential suite against system git").dependOn(&diff.step);
+
+    const faults = b.addSystemCommand(&.{ "bash", "tests/faults.sh" });
+    faults.addArtifactArg(exe);
+    faults.has_side_effects = true;
+    faults.stdio = .inherit;
+    b.step("faults", "Object writes under injected system call failures (strace)").dependOn(&faults.step);
 }
