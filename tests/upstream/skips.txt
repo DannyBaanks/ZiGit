@@ -2067,3 +2067,6 @@ t3905.3 Empty nested untracked directory remains after cleanup
 t3905.16 No --all capture of ignored files
 t3905.24 No --all capture of ignored files
 t3905.25 No --all capture of ignored files
+t0003.8  Requires a case-insensitive filesystem
+t0003.42  EXPENSIVE 101 MiB worktree fixture
+t0003.45  EXPENSIVE 101 MiB index fixture

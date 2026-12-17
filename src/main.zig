@@ -83,6 +83,8 @@ pub fn main(init: std.process.Init) !void {
         @import("cmd_history.zig").run(&ctx, cmd, args);
     } else if (std.mem.eql(u8, cmd, "log") or std.mem.eql(u8, cmd, "rev-list")) {
         @import("cmd_log.zig").run(&ctx, args, std.mem.eql(u8, cmd, "rev-list"));
+    } else if (std.mem.eql(u8, cmd, "check-attr")) {
+        @import("cmd_attr.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "config")) {
         @import("cmd_config.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "hash-object")) {

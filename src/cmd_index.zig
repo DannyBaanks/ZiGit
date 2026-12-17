@@ -46,6 +46,7 @@ pub const State = struct {
     root: Bytes,
     prefix: Bytes,
     idx: index.Index = .{},
+    attrs: ?*@import("attr.zig").Store = null,
     dirty: bool = false,
     code: u8 = 0,
 
