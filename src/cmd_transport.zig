@@ -933,11 +933,18 @@ fn send(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, url
         const mode = cfg.get("push", "default") orelse "simple";
         const triangular = !eq(remote_name, cfg.get(branch, "remote") orelse "origin");
         if (eq(mode, "nothing")) return error.NoRefspec;
-        if (!eq(mode, "current") and !(eq(mode, "simple") and triangular)) {
-            const upstream = cfg.get(branch, "merge");
-            if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+        if (eq(mode, "matching")) {
+            // Every local branch that already exists by the same name on the remote.
+            for (try store.list()) |ref| {
+                if (starts(ref.name, "refs/heads/") and remote.find(ref.name) != null) try specs.append(a, ref.name);
+            }
+        } else {
+            if (!eq(mode, "current") and !(eq(mode, "simple") and triangular)) {
+                const upstream = cfg.get(branch, "merge");
+                if (upstream == null or !eq(upstream.?, head.name)) return error.NoUpstream;
+            }
+            try specs.append(a, head.name);
         }
-        try specs.append(a, head.name);
     }
     var changes: std.ArrayList(Change) = .empty;
     var wants: Ids = .empty;

@@ -89,7 +89,10 @@ git remote add public ../sink && git remote add origin ../other &&
 $G push public && git -C ../sink show-ref &&
 { $G push origin 2>/dev/null; echo $?; } &&
 { $G -c push.default=nothing push public 2>/dev/null; echo $?; } &&
-$G -c push.default=current push origin && git -C ../other show-ref'
+$G -c push.default=current push origin && git -C ../other show-ref &&
+git branch side && git branch extra && git push -q public side &&
+git commit -qm more --allow-empty && git checkout -q side && git commit -qm side --allow-empty &&
+$G -c push.default=matching push public && git -C ../sink show-ref'
 t transport.hide exact "$transport_setup"' &&
 git -C source config transfer.hideRefs refs/tags &&
 git -C source config uploadpack.hideRefs refs/heads/topic &&
