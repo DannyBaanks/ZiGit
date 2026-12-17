@@ -14,7 +14,7 @@ fi
 
 skips=$(awk '
     /^[[:space:]]*(#|$)/ { next }
-    $1 !~ /^(t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
+    $1 !~ /^(t4200|t6010|t640[023]|t7600|t1000|t350[158]|t340[03]|t100[367]|t1300|t140[0-3]|t1503|t1600|t210[2467]|t3006|t0001|t750[12]|t420[25]|t600[06]|t0008|t3600|t3700|t706[014]|t7508|t200[06789]|t2014|t2060|t2070|t7102|t3200|t530[0234]|t531[346]|t1050|t40(00|01|02|03|13|15|17|33|50|52))\.[1-9][0-9]*$/ || NF < 2 || seen[$1]++ {
         print FILENAME ":" FNR ": invalid or duplicate skip: " $0 > "/dev/stderr"
         exit 1
     }
@@ -33,6 +33,20 @@ while test "$1" = -C; do
     cd "$2" || exit 1
     shift 2
 done
+# F5 suites exercise their command with built Git for fixture setup.
+case "$SUITE" in
+    t6010*|t640[023]*|t7600*|t1000*|t350[158]*|t340[03]*)
+        if test "$1" = -c; then
+            case "$3" in merge|cherry-pick|revert|rebase|merge-file|merge-base|read-tree)
+                export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="${2%%=*}" GIT_CONFIG_VALUE_0="${2#*=}"
+                shift 2 ;;
+            esac
+        fi
+        case "$SUITE:$1" in
+            t6010*:merge-base|t6403*:merge-file|t1000*:read-tree|t640[02]*:merge|t7600*:merge|t350*:cherry-pick|t350*:revert|t340*:rebase) exec "$ZIGIT" "$@" ;;
+            *) exec "$BUILT_GIT" "$@" ;;
+        esac ;;
+esac
 # Diff suites build their histories with Git, including unsupported
 # setup operations such as read-tree --reset.
 if test "${SUITE#t40}" != "$SUITE"; then
@@ -98,7 +112,8 @@ for script in t1006-cat-file t1007-hash-object t1300-config t1400-update-ref t14
               t4015-diff-whitespace t4017-diff-retval t4033-diff-patience t4050-diff-histogram t4052-stat-output \
               t2000-conflict-when-checking-files-out t2006-checkout-index-basic t2007-checkout-symlink t2008-checkout-subdir t2009-checkout-statinfo \
               t2014-checkout-switch t2060-switch t2070-restore t7102-reset t3200-branch \
-              t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune; do
+              t5300-pack-object t5302-pack-index t5303-pack-corruption-resilience t5313-pack-bounds-checks t5314-pack-cycle-detection t5316-pack-delta-depth t1050-large t5304-prune \
+              t4200-rerere t6010-merge-base t6403-merge-file t1000-read-tree-m-3way t6400-merge-df t7600-merge t6402-merge-rename t3501-revert-cherry-pick t3505-cherry-pick-empty t3508-cherry-pick-many-commits t3400-rebase t3403-rebase-skip; do
     (
         cd "$src/t" || exit 1
         env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \
