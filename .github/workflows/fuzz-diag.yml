@@ -22,6 +22,7 @@ jobs:
       matrix:
         n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: zigit }
       - name: real fuzz with system stats (150 s cap)
