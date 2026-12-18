@@ -89,7 +89,10 @@ pub fn clone(s: *State, m: Module, url: Str, o: Options) !void {
     }
     var args: wt.Names = .empty;
     try args.appendSlice(s.ctx.gpa, &.{ "clone", "-q" });
-
+    const eff_depth: ?u31 = o.depth orelse if (eq(o.op, "update") and m.shallow and (o.recommend_shallow orelse true)) 1 else null;
+    if (eff_depth) |d| {
+        try args.appendSlice(s.ctx.gpa, &.{ "--depth", fmt(s, "{d}", .{d}) });
+    }
     try args.appendSlice(s.ctx.gpa, &.{ "--", url, work });
     const r = try sub.child(s, s.root, args.items);
     try s.ctx.err.writeAll(r.stderr);

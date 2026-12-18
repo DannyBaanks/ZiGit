@@ -107,3 +107,8 @@ test "chain limit is enforced even for tiny OFS deltas" {
     try bytes.appendSlice(a, sum.bytes());
     try std.testing.expectError(error.TooDeep, decode(a, .sha1, bytes.items));
 }
+
+test {
+    _ = @import("pack_bitmap.zig");
+    _ = @import("pack_cruft.zig");
+}

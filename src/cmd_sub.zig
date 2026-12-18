@@ -46,6 +46,8 @@ pub const Options = struct {
     by_name: bool = false,
     files: bool = false,
     limit: usize = std.math.maxInt(usize),
+    depth: ?u31 = null,
+    recommend_shallow: ?bool = null,
     method: ?Str = null,
     name: ?Str = null,
     tracking: ?Str = null,
@@ -65,7 +67,17 @@ pub const Options = struct {
                 break;
             } else if (eq(o.op, "config-lookup") and eq(v, "--name")) {
                 o.by_name = true;
-            } else if (!starts(v, "-")) break else if (eq(v, "-f") or eq(v, "--force")) o.force = true else if (eq(v, "--recursive")) o.recursive = true else if (eq(v, "--init")) o.init = true else if (eq(v, "--remote")) o.remote = true else if (eq(v, "--no-fetch") or eq(v, "-N")) o.no_fetch = true else if (eq(v, "--all")) o.all = true else if (eq(v, "--for-status")) continue else if (eq(v, "--files")) o.files = true else if (eq(v, "--default") or eq(v, "-d")) o.reset = true else if (eq(v, "--checkout") or eq(v, "--rebase") or eq(v, "--merge")) o.method = v[2..] else if (starts(v, "--branch=")) o.tracking = v[9..] else if (starts(v, "--name=")) o.name = v[7..] else if (eq(v, "--branch") or eq(v, "-b") or eq(v, "--name") or eq(v, "-n") or eq(v, "--summary-limit")) {
+            } else if (!starts(v, "-")) break else if (eq(v, "-f") or eq(v, "--force")) o.force = true else if (eq(v, "--recursive")) o.recursive = true else if (eq(v, "--init")) o.init = true else if (eq(v, "--remote")) o.remote = true else if (eq(v, "--no-fetch") or eq(v, "-N")) o.no_fetch = true else if (eq(v, "--all")) o.all = true else if (eq(v, "--for-status")) continue else if (eq(v, "--files")) o.files = true else if (eq(v, "--default") or eq(v, "-d")) o.reset = true else if (eq(v, "--recommend-shallow")) o.recommend_shallow = true else if (eq(v, "--no-recommend-shallow")) o.recommend_shallow = false else if (starts(v, "--depth=")) {
+                const d = std.fmt.parseInt(u31, v[8..], 10) catch return error.Usage;
+                if (d == 0) return error.Usage;
+                o.depth = d;
+            } else if (eq(v, "--depth")) {
+                i += 1;
+                if (i == args.len) return error.Usage;
+                const d = std.fmt.parseInt(u31, args[i], 10) catch return error.Usage;
+                if (d == 0) return error.Usage;
+                o.depth = d;
+            } else if (eq(v, "--checkout") or eq(v, "--rebase") or eq(v, "--merge")) o.method = v[2..] else if (starts(v, "--branch=")) o.tracking = v[9..] else if (starts(v, "--name=")) o.name = v[7..] else if (eq(v, "--branch") or eq(v, "-b") or eq(v, "--name") or eq(v, "-n") or eq(v, "--summary-limit")) {
                 i += 1;
                 if (i == args.len) return error.Usage;
                 if (eq(v, "--name")) o.name = args[i] else if (eq(v, "--branch") or eq(v, "-b")) o.tracking = args[i] else o.limit = std.fmt.parseInt(usize, args[i], 10) catch return error.Usage;
@@ -345,7 +357,7 @@ fn update(s: *State, m: Module, e: index.Entry, display: Str, o: Options) !bool 
 
 // Called only after a successful superproject checkout. Persist every active
 // pathspec so later updates also apply it to newly added gitlinks.
-pub fn afterClone(c: *Ctx, r: *@import("repo.zig").Repo, root: Str, patterns: []const Str, quiet: bool) !void {
+pub fn afterClone(c: *Ctx, r: *@import("repo.zig").Repo, root: Str, patterns: []const Str, quiet: bool, shallow_submodules: ?bool) !void {
     var s = try ci.initState(c, r, root);
     var batch = sub.Batch{ .s = &s };
     defer batch.deinit();
@@ -359,6 +371,13 @@ pub fn afterClone(c: *Ctx, r: *@import("repo.zig").Repo, root: Str, patterns: []
     try batch.commit();
     s.cfg = try @import("cmd_config.zig").read(c, r);
     try sub.loadIndex(&s);
-    try visit(&s, try sub.Modules.load(&s), .{ .op = "update", .init = true, .recursive = true, .quiet = quiet }, "", 0);
+    try visit(&s, try sub.Modules.load(&s), .{
+        .op = "update",
+        .init = true,
+        .recursive = true,
+        .quiet = quiet,
+        .depth = if (shallow_submodules == true) 1 else null,
+        .recommend_shallow = if (shallow_submodules == false) false else null,
+    }, "", 0);
     if (s.code != 0) return error.Refused;
 }

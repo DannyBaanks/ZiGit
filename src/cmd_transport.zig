@@ -325,6 +325,9 @@ pub const Options = struct {
     url_only: bool = false,
     atomic: bool = false,
     single: bool = false,
+    no_single: bool = false,
+    depth: u31 = 0,
+    shallow_submodules: ?bool = null,
     all: bool = false,
     fetch_recurse: ?Str = null,
     push_recurse: ?Str = null,
@@ -354,6 +357,26 @@ pub const Options = struct {
                 continue;
             }
             if (eq(cmd, "clone") and eq(arg, "--no-local")) continue;
+            if (eq(cmd, "clone") and eq(arg, "--no-single-branch")) {
+                opt.no_single = true;
+                opt.single = false;
+                continue;
+            }
+            if (eq(cmd, "clone") and (eq(arg, "--shallow-submodules") or eq(arg, "--no-shallow-submodules"))) {
+                opt.shallow_submodules = eq(arg, "--shallow-submodules");
+                continue;
+            }
+            if ((eq(cmd, "clone") or eq(cmd, "fetch")) and (eq(arg, "--depth") or starts(arg, "--depth="))) {
+                const raw = if (starts(arg, "--depth=")) arg[8..] else blk: {
+                    i += 1;
+                    if (i >= args.len) return error.MissingArgument;
+                    break :blk args[i];
+                };
+                const d = std.fmt.parseInt(u31, raw, 10) catch return error.InvalidDepth;
+                if (d == 0) return error.InvalidDepth;
+                opt.depth = d;
+                continue;
+            }
             if (eq(arg, "-v") or eq(arg, "--verbose")) {
                 opt.verbose = true;
                 continue;
@@ -405,6 +428,7 @@ pub const Options = struct {
                 if (branch) opt.branch = value else opt.program = value;
             }
         }
+        if (eq(cmd, "clone") and opt.depth != 0 and !opt.no_single) opt.single = true;
         return opt;
     }
 };
@@ -788,9 +812,11 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
         if (starts(name, "refs/heads/") and (!opt.single or (chosen != null and eq(chosen.?.name, name))) and remote.find(name) != null)
             try updates.append(a, .{ .name = "refs/remotes/origin/HEAD", .target = fmt(c, "refs/remotes/origin/{s}", .{short(name)}) });
     };
+    remote.depth = opt.depth;
     const bytes = try remote.download(&repo, wants.items);
     defer if (bytes) |src| src.close();
-    try t.install(c, &repo, bytes, updates.items, wants.items, false, fmt(c, "clone: from {s}", .{source}), null);
+    const p = if (bytes) |src| try src.scan(a, repo.pack_cache.bases.limit) else null;
+    try t.installDepth(c, &repo, p, updates.items, wants.items, false, fmt(c, "clone: from {s}", .{source}), null, if (remote.depth == 0) null else &remote.cuts);
     if (remote.list.items.len == 0) try c.err.writeAll("warning: You appear to have cloned an empty repository.\n");
     if (!opt.bare and !opt.no_checkout and chosen != null) {
         var state = try @import("cmd_index.zig").initState(c, &repo, root);
@@ -803,7 +829,7 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
     if (local and !opt.quiet and remote.bundle == null and !starts(url, "file://")) try c.err.writeAll("done.\n");
     if (!opt.bare and !opt.no_checkout and opt.recurse.items.len > 0) {
         made = false;
-        @import("cmd_sub.zig").afterClone(c, &repo, root, opt.recurse.items, opt.quiet) catch |e| switch (e) {
+        @import("cmd_sub.zig").afterClone(c, &repo, root, opt.recurse.items, opt.quiet, opt.shallow_submodules) catch |e| switch (e) {
             error.Reported, error.Refused => return error.Rejected,
             else => return e,
         };
@@ -888,10 +914,11 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
         try selected.append(a, .{ .ref = ref, .dest = ref.name, .merge = false, .force = opt.force, .auto = !opt.tags });
         if (opt.tags or ref.peeled != null) try wants.append(a, ref.id);
     };
+    remote.depth = opt.depth;
     const data = try remote.download(r, wants.items);
     defer if (data) |src| src.close();
     const p = if (data) |src| try src.scan(a, r.pack_cache.bases.limit) else null;
-    var graph: t.Graph = .{ .repo = r, .incoming = if (p) |*value| value else null };
+    var graph: t.Graph = .{ .repo = r, .cuts = if (remote.depth == 0) null else &remote.cuts, .incoming = if (p) |*value| value else null };
     try graph.walk(wants.items[0..primary], false, null);
     var output: std.Io.Writer.Allocating = .init(a);
     var clean = std.mem.trimEnd(u8, url, "/");
@@ -918,7 +945,7 @@ fn fetch(c: *Ctx, remote: *Remote, r: *Repo, opt: Options, args: []const Str, ur
             changed = true;
         }
     }
-    try t.installDecoded(c, r, p, updates.items, wants.items[0..primary], false, "fetch", if (opt.no_fetch_head) null else output.written());
+    try t.installDepth(c, r, p, updates.items, wants.items[0..primary], false, "fetch", if (opt.no_fetch_head) null else output.written(), if (remote.depth == 0) null else &remote.cuts);
     if (!opt.quiet and (changed or args.len > 0 or configured == null)) try c.err.print("From {s}\n", .{clean});
     if (!opt.quiet) try @import("sub_recurse.zig").tracking(c, r, updates.items);
     try @import("sub_recurse.zig").fetch(c, r, updates.items, opt.fetch_recurse, opt.quiet, opt.no_fetch_head);
