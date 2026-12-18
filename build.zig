@@ -48,6 +48,12 @@ pub fn build(b: *std.Build) void {
         b.step(name, if (std.mem.eql(u8, name, "bench")) "Benchmark against Git" else "Exercise local repository histories").dependOn(&script.step);
     }
 
+    const tls = b.addSystemCommand(&.{ "bash", "tests/tls.sh" });
+    tls.addArtifactArg(exe);
+    tls.has_side_effects = true;
+    tls.stdio = .inherit;
+    b.step("tls", "HTTPS against a local TLS server, with git as the oracle").dependOn(&tls.step);
+
     const faults = b.addSystemCommand(&.{ "bash", "tests/faults.sh" });
     faults.addArtifactArg(exe);
     faults.has_side_effects = true;

@@ -171,3 +171,10 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
   - El hang de `clone` HTTP v2 con redirección (1 de 6 en F12) ya no aparece: 5 vueltas x 24 combinaciones TCP reales = 120/120.
 - Resultado verificado en `b3aafb90` (F13 completa): `zig build test` ok; diff pass=1655 fail=0 known=4; faults pass=506 fail=0; selfhost PASS (stress repack + fsck); upstream 258 scripts, 11417 passed, 0 failed, 2488 skipped; compila para x86_64-windows, aarch64-macos y aarch64-linux. `tests/fuzz_git.py` semillas 1-3 x 10000 (30000 comprobaciones cada una), 0 bugs (stricter 2756/2866/2768).
 - Sin verificar: TLS real, cliente HTTP contra servidores externos, protocolo completo de helpers remotos (`stateless-connect`, import/export y marks siguen abiertos), firma OpenPGP con clave privada y X.509, ejecución en Windows y macOS (solo compilan). Sigue siendo más lento que git.
+
+## 2026-12-17 · sesión 9 (cont.) · TLS real
+
+- Un servidor HTTPS local con CA propia (`tests/tls.sh`, git como oráculo) destapó que ZiGit no confiaba en ningún certificado fuera del almacén del sistema (`TlsInitializationFailed` en todos los casos); contra GitHub funcionaba por usar la CA del sistema.
+- Arreglo: `GIT_SSL_CAINFO`/`http.sslCAInfo` y `GIT_SSL_CAPATH`/`http.sslCAPath` en `src/net_http.zig`; `sslVerify=false` se rechaza con error explícito.
+- Verificado: `zig build tls` 10 casos como se esperaba (9 iguales a git y 1 diferencia documentada: conectar por IP, porque Zig solo compara `dNSName`); `zig build test` ok; diff pass=1655 fail=0 known=4; compila para x86_64-windows, aarch64-macos y aarch64-linux; `ls-remote` contra github.com sigue funcionando.
+- Sin verificar: certificados ECDSA contra el servidor local, certificados de cliente, almacén de certificados de Windows y macOS, upstream completo tras este cambio.

@@ -81,6 +81,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - Wire: `credential-cache`, `send-pack` y `fetch-pack` sueltos con profundidad, `upload-archive`, `git-shell`, helpers remotos `ext::` y `fd::` (`fd::` se rechaza en Windows) (`docs/f13/wire.md`). Abierto: `stateless-connect`, import/export y marks de helpers; HTTP tonto, proxy, cookies y TLS configurable.
 - Firma y revisión: firmar y verificar commits y tags (OpenPGP, SSH, X.509 según `gpg.format`), mailmap, hooks, `mergetool`/`difftool`, `request-pull` (`docs/f13/sign.md`). Abierto: firma OpenPGP con clave privada y X.509 sin probar; el hook `pre-push` no corre con `send-pack`.
 - Herramientas: `filter-branch`, `quiltimport`, `bugreport` con ZIP de diagnóstico, `imap-send` por túnel local (`docs/f13/tools.md`). Abierto: codificaciones raras, injertos y recorridos complejos limitados por ruta.
+- TLS real: `zig build tls` clona por HTTPS contra un servidor local con CA propia y compara con git; `GIT_SSL_CAINFO`/`http.sslCAInfo`, `GIT_SSL_CAPATH`/`http.sslCAPath`, TLS 1.2 y 1.3, rechazo de CA ajena, nombre incorrecto y certificado caducado (`docs/f13/tls.md`). Abierto: conectar por IP (Zig solo compara `dNSName`), `sslVerify=false` (se rechaza), certificados de cliente, almacén de certificados de Windows y macOS.
 - Totales de la última corrida en `LEDGER.md`.
 
 ## Gates F12 (integrados 2026-12-17)

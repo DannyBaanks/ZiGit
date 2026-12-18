@@ -40,6 +40,7 @@ pub const Session = struct {
             .redirect = eq(follow, "initial") or @import("refs.zig").boolean(follow, false),
         };
         errdefer self.client.deinit();
+        try Session.trustFromConfig(c, cfg, &self.client);
         for (cfg.entries.items) |entry| {
             if (!std.ascii.eqlIgnoreCase(entry.section, "http") or !std.ascii.eqlIgnoreCase(entry.key, "extraheader")) continue;
             if (entry.value.len == 0) {
@@ -58,6 +59,29 @@ pub const Session = struct {
             if (header != .data or !eq(header.data, fmt(c, "# service={s}\n", .{service})) or try pkt.read(&self.response, &buf) != .flush) return error.BadAdvertisement;
         }
         return self;
+    }
+
+    /// Like git, `GIT_SSL_CAINFO`/`http.sslCAInfo` (a PEM file) and
+    /// `GIT_SSL_CAPATH`/`http.sslCAPath` (a directory) replace the system
+    /// roots; the environment wins over the configuration. Setting
+    /// `client.now` makes std skip its own system rescan. Turning
+    /// verification off is not supported: it fails instead of silently
+    /// verifying against other roots.
+    fn trustFromConfig(c: *Ctx, cfg: *const Config, client: *Client) !void {
+        const verify = c.env.get("GIT_SSL_NO_VERIFY") == null and @import("refs.zig").boolean(cfg.get("http", "sslVerify"), true);
+        if (!verify) return error.SslVerifyDisabledUnsupported;
+        const info = c.env.get("GIT_SSL_CAINFO") orelse cfg.get("http", "sslCAInfo");
+        const path = c.env.get("GIT_SSL_CAPATH") orelse cfg.get("http", "sslCAPath");
+        if (info == null and path == null) return;
+        const now = std.Io.Clock.real.now(c.io);
+        const gpa = client.allocator;
+        if (info) |file| try client.ca_bundle.addCertsFromFilePath(gpa, c.io, now, cwd(), file);
+        if (path) |dir| try client.ca_bundle.addCertsFromDirPath(gpa, c.io, cwd(), dir);
+        client.now = now;
+    }
+
+    fn cwd() std.Io.Dir {
+        return std.Io.Dir.cwd();
     }
 
     pub fn post(self: *Session) !void {
