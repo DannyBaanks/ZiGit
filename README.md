@@ -93,11 +93,12 @@ zig build -Doptimize=ReleaseSafe       # zig-out/bin/zigit
 |---|---|
 | Binario de desarrollo | `zig build` |
 | Binario pequeño | `zig build -Doptimize=ReleaseSmall` |
+| Binario que se copiará a otra máquina | `zig build -Doptimize=ReleaseSafe -Dcpu=baseline` |
 | Windows x86_64 | `zig build -Dtarget=x86_64-windows` |
 | macOS Apple Silicon | `zig build -Dtarget=aarch64-macos` |
 | Linux ARM64 | `zig build -Dtarget=aarch64-linux` |
 
-Los binarios de Windows y macOS se compilan en cada fase, pero las suites solo se corren en Linux.
+Los binarios de Windows y macOS se compilan en cada fase, pero las suites solo se corren en Linux. Por defecto Zig compila para la CPU de la máquina que compila: un binario copiado a otra CPU puede ejecutar instrucciones que no tiene (en CI pasó con runners AMD EPYC, y las pruebas iban ~100 veces más lentas). Usa `-Dcpu=baseline` para binarios que vayas a mover.
 
 ## Cómo se verifica
 

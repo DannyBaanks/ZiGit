@@ -5,7 +5,8 @@ name: fuzz-10m
 # Oracle = the runner's own git (ubuntu-24.04). Every shard prints one summary
 # line; the final job re-derives the totals from those lines.
 on:
-  # push trigger paused while the shard hang seen on runners is diagnosed (fuzz-diag.yml)
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -24,7 +25,9 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
-      - run: zig build -Doptimize=ReleaseSafe
+      # -Dcpu=baseline: the binary is built on one runner and run on others. Zig's default
+      # (native) emitted instructions that AMD EPYC runners lack, which made shards ~100x slower.
+      - run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
       - uses: actions/upload-artifact@v4
         with:
           name: zigit
