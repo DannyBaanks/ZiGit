@@ -36,8 +36,15 @@ const Socket = struct {
         const parent = std.fs.path.dirname(path) orelse return error.BadPath;
         const name = std.fs.path.basename(path);
         if (name.len == 0 or eq(name, ".") or eq(name, "..")) return error.BadPath;
-        if (create) _ = try Dir.cwd().createDirPathStatus(c.io, parent, .fromMode(0o700));
-        const dir = try Dir.cwd().openDir(c.io, parent, .{});
+        // An existing directory may be reached through a symlink (t0301.43);
+        // createDirPath reports NotDir for that, so only create a missing one.
+        const dir = Dir.cwd().openDir(c.io, parent, .{}) catch |e| switch (e) {
+            error.FileNotFound => if (create) blk: {
+                _ = try Dir.cwd().createDirPathStatus(c.io, parent, .fromMode(0o700));
+                break :blk try Dir.cwd().openDir(c.io, parent, .{});
+            } else return e,
+            else => return e,
+        };
         errdefer dir.close(c.io);
         var info: linux.Statx = undefined;
         if (linux.statx(dir.handle, "", linux.AT.EMPTY_PATH, .{ .UID = true, .MODE = true }, &info) != 0 or !info.mask.UID or !info.mask.MODE or info.uid != linux.geteuid() or info.mode & 0o077 != 0) return error.InsecureSocketDirectory;
