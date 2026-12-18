@@ -246,6 +246,8 @@ pub fn parseClientProxy(a: Allocator, raw: Str) !*std.http.Client.Proxy {
         try std.fmt.allocPrint(a, "http://{s}", .{raw});
     const uri = try std.Uri.parse(with_scheme);
     const protocol = std.http.Client.Protocol.fromUri(uri) orelse return error.UnsupportedProxyScheme;
+    // TLS to the proxy itself is not implemented; refuse instead of sending CONNECT and credentials in clear text.
+    if (protocol == .tls) return error.UnsupportedProxyScheme;
     const raw_host = try uri.getHostAlloc(a);
     const authorization: ?Str = if (uri.user != null or uri.password != null) blk: {
         const buf = try a.alloc(u8, std.http.Client.basic_authorization.valueLengthFromUri(uri));

@@ -438,6 +438,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                         const pv = &p.version.tls_1_2;
                         const P = @TypeOf(p.*).A;
                         if (record_len < P.record_iv_length + P.mac_length) return error.TlsRecordOverflow;
+                        if (record_len < P.record_iv_length + P.mac_length) return error.TlsDecodeError;
                         const message_len: u16 = record_len - P.record_iv_length - P.mac_length;
                         const cleartext_fragment_buf = cleartext_buf[cleartext_fragment_end..];
                         if (message_len > cleartext_fragment_buf.len) return error.TlsRecordOverflow;
@@ -1244,6 +1245,7 @@ fn readIndirect(c: *Client) Reader.Error!usize {
                 const pv = &p.tls_1_3;
                 const P = @TypeOf(p.*);
                 const ad = input.take(tls.record_header_len) catch unreachable; // already peeked
+                if (record_len < P.AEAD.tag_length) return failRead(c, error.TlsBadLength);
                 const ciphertext_len = record_len - P.AEAD.tag_length;
                 const ciphertext = input.take(ciphertext_len) catch unreachable; // already peeked
                 const auth_tag = (input.takeArray(P.AEAD.tag_length) catch unreachable).*; // already peeked
@@ -1259,11 +1261,13 @@ fn readIndirect(c: *Client) Reader.Error!usize {
                     return failRead(c, error.TlsBadRecordMac);
                 // TODO use scalar, non-slice version
                 const msg = mem.trimEnd(u8, cleartext, "\x00");
+                if (msg.len == 0) return failRead(c, error.TlsDecodeError);
                 break :cleartext .{ msg.len - 1, @enumFromInt(msg[msg.len - 1]) };
             },
             .tls_1_2 => {
                 const pv = &p.tls_1_2;
                 const P = @TypeOf(p.*);
+                if (record_len < P.record_iv_length + P.mac_length) return failRead(c, error.TlsBadLength);
                 const message_len: u16 = record_len - P.record_iv_length - P.mac_length;
                 const ad_header = input.take(tls.record_header_len) catch unreachable; // already peeked
                 const ad = mem.toBytes(big(c.read_seq)) ++
@@ -1316,6 +1320,7 @@ fn readIndirect(c: *Client) Reader.Error!usize {
         .handshake => {
             var ct_i: usize = 0;
             while (true) {
+                if (cleartext.len - ct_i < 4) return failRead(c, error.TlsBadLength);
                 const handshake_type: tls.HandshakeType = @enumFromInt(cleartext[ct_i]);
                 ct_i += 1;
                 const handshake_len = mem.readInt(u24, cleartext[ct_i..][0..3], .big);
@@ -1346,6 +1351,7 @@ fn readIndirect(c: *Client) Reader.Error!usize {
                         }
                         c.read_seq = 0;
 
+                        if (handshake.len != 1) return failRead(c, error.TlsDecodeError);
                         switch (@as(tls.KeyUpdateRequest, @enumFromInt(handshake[0]))) {
                             .update_requested => {
                                 switch (c.application_cipher) {

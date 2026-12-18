@@ -138,7 +138,8 @@ pub const Jar = struct {
                 const v = std.mem.trim(u8, attr[i + 1 ..], " \t");
                 if (std.ascii.eqlIgnoreCase(k, "domain") and v.len > 0) {
                     const clean = std.mem.trimStart(u8, v, ".");
-                    if (clean.len > 0) {
+                    const host_is_ip = std.mem.indexOfScalar(u8, req_host, ':') != null or (req_host.len > 0 and std.ascii.isDigit(req_host[req_host.len - 1]));
+                    if (clean.len > 0 and std.mem.indexOfScalar(u8, clean, '.') != null and !host_is_ip) {
                         domain = try std.ascii.allocLowerString(a, clean);
                         include_subdomains = true;
                     }

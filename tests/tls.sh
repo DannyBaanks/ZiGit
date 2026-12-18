@@ -55,5 +55,5 @@ check "untrusted (no CA given)"  good any localhost none   fail fail
 check "wrong CA"                 good any localhost other  fail fail
 check "hostname mismatch"        wrongname any localhost ca fail fail
 check "expired certificate"      expired any localhost ca fail fail
-check "connect by IP (SAN IP:)"  good any 127.0.0.1 ca     ok fail
+check "connect by IP (SAN IP:)"  good any 127.0.0.1 ca     ok ok
 [ $fail = 0 ] && echo "tls: all cases as expected" || { echo "tls: $fail case(s) differ"; exit 1; }
