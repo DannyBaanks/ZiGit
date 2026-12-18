@@ -14,6 +14,8 @@ pub fn endpoint(scheme: Str, url: Str, path: Str) !net.Endpoint {
 
 pub fn open(c: *Ctx, ep: net.Endpoint, service: Str, env: *std.process.Environ.Map) !net.Connection {
     if (t.eq(ep.scheme, "fd")) {
+        // remote-fd hands over POSIX file descriptors; Windows has handles instead.
+        if (@import("builtin").os.tag == .windows) return error.Unsupported;
         var nums = std.mem.splitScalar(u8, std.mem.sliceTo(ep.path, '/'), ',');
         const input = try std.fmt.parseInt(u31, nums.next().?, 10);
         const output = if (nums.next()) |num| try std.fmt.parseInt(u31, num, 10) else input;
