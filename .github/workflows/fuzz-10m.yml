@@ -5,8 +5,7 @@ name: fuzz-10m
 # Oracle = the runner's own git (ubuntu-24.04). Every shard prints one summary
 # line; the final job re-derives the totals from those lines.
 on:
-  push:
-    branches: [main]
+  # push trigger paused while the shard hang seen on runners is diagnosed (fuzz-diag.yml)
   workflow_dispatch:
 
 concurrency:
@@ -35,7 +34,7 @@ jobs:
   fuzz:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       max-parallel: 20

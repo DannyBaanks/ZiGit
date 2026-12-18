@@ -70,6 +70,7 @@ def run(cmd, cwd, stdin=None):
             p = subprocess.run(cmd, cwd=cwd, env=ENV, input=stdin, capture_output=True, timeout=30)
             return p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired:
+            print(f"TIMEOUT attempt={attempt} cmd={' '.join(cmd[:4])}", file=sys.stderr, flush=True)
             if attempt:
                 raise CheckTimeout(cmd[0])
             _tl.retries = getattr(_tl, "retries", 0) + 1
@@ -281,11 +282,34 @@ def executor(n):
     return ThreadPoolExecutor(max_workers=n) if EXECUTOR == "thread" else ProcessPoolExecutor(max_workers=n)
 
 
+def watchdog(agg, every):
+    """Diagnostics only (FUZZ_WATCHDOG=<seconds>): progress + process table, so a hang is visible."""
+    import time
+    t0 = time.time()
+    while True:
+        time.sleep(every)
+        done = len(agg.seen) - agg.seen.count(0)
+        rows = subprocess.run(["ps", "-eo", "pid,ppid,stat,etimes,args"], capture_output=True, text=True).stdout.splitlines()[1:]
+        kids, mine = {}, {os.getpid()}
+        for r in rows:
+            f = r.split(None, 4)
+            kids.setdefault(int(f[1]), []).append(r)
+        todo = [os.getpid()]
+        while todo:
+            for r in kids.get(todo.pop(), []):
+                mine.add(int(r.split(None, 1)[0]))
+                todo.append(int(r.split(None, 1)[0]))
+        own = [r for r in rows if int(r.split(None, 1)[0]) in mine]
+        print(f"WATCHDOG t={int(time.time() - t0)}s reported={done}/{agg.n} descendants={len(own)}\n" + "\n".join(r[:150] for r in own[:20]), file=sys.stderr, flush=True)
+
+
 def main():
     root = tempfile.mkdtemp(prefix="zigit-fuzzfast.")
     os.makedirs(KEEP, exist_ok=True)
     n = max(1, WORKERS)
     agg = Aggregator(ITERS)
+    if os.environ.get("FUZZ_WATCHDOG"):
+        threading.Thread(target=watchdog, args=(agg, int(os.environ["FUZZ_WATCHDOG"])), daemon=True).start()
     try:
         if MODE == "slices":
             items, _ = gen_inputs(root, ITERS, SEED)

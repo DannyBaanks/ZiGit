@@ -1,0 +1,33 @@
+name: fuzz-diag
+# Diagnostic only: a few shards with a watchdog, to find why some fuzz-10m shards hang.
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - run: zig build -Doptimize=ReleaseSafe
+      - uses: actions/upload-artifact@v4
+        with: { name: zigit, path: zig-out/bin/zigit, retention-days: 1 }
+  fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: zigit }
+      - name: shard (seed = shard+1)
+        env:
+          FUZZ_WATCHDOG: "60"
+        run: |
+          chmod +x zigit
+          git --version; nproc; free -m | head -2; df -h /tmp | tail -1
+          timeout 600 python3 -u tests/fuzz_git_fast.py ./zigit 100000 $(( ${{ matrix.shard }} + 1 )) 4 process stream 2>&1 | tee result.txt
