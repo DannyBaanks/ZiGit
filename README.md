@@ -116,11 +116,11 @@ Cada caso se ejecuta con `LC_ALL=C`, `TZ=UTC`, identidad y fechas fijas y sin co
 
 ## Estado
 
-Última corrida completa de las compuertas: commit `2ea41d18`, 2026-12-17, Linux x86_64. Cifras copiadas de los logs de esa corrida; el historial completo está en [`LEDGER.md`](LEDGER.md).
+Última corrida completa de las compuertas: commit `59b4c195`, 2026-12-18, Linux x86_64. Cifras copiadas de los logs de esa corrida; el historial completo está en [`LEDGER.md`](LEDGER.md).
 
 | Compuerta | Resultado |
 |---|---|
-| Suite diferencial | 1655 pasan, 0 fallan, 4 divergencias conocidas |
+| Suite diferencial | 1857 pasan, 1 falla, 9 divergencias conocidas. El fallo (`http.tls-client-cert`) es un timeout bajo carga: aislado pasa 3 de 3 veces |
 | Fallos inyectados | 506 pasan, 0 fallan |
 | Tests oficiales de git 2.43.0 | 258 de 999 scripts; 11417 tests pasan, 0 fallan, 2488 saltados con motivo |
 | Fuzz contra git | 3 semillas x 10000 entradas (30000 comprobaciones cada una), 0 bugs |
