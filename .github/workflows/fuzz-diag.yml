@@ -1,5 +1,6 @@
 name: fuzz-diag
-# Diagnostic only: a few shards with a watchdog, to find why some fuzz-10m shards hang.
+# Diagnostic only: per-spawn latency of git and zigit on identical runners
+# (some fuzz-10m shards ran ~200x slower with no timeouts and no hung process).
 on: workflow_dispatch
 jobs:
   build:
@@ -12,22 +13,27 @@ jobs:
       - run: zig build -Doptimize=ReleaseSafe
       - uses: actions/upload-artifact@v4
         with: { name: zigit, path: zig-out/bin/zigit, retention-days: 1 }
-  fuzz:
+  spawn:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 6]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: zigit }
-      - name: shard (seed = shard+1)
-        env:
-          FUZZ_WATCHDOG: "60"
+      - name: spawn latency
         run: |
           chmod +x zigit
-          git --version; nproc; free -m | head -2; df -h /tmp | tail -1
-          timeout 600 python3 -u tests/fuzz_git_fast.py ./zigit 100000 $(( ${{ matrix.shard }} + 1 )) 4 process stream 2>&1 | tee result.txt
+          grep -m1 'model name' /proc/cpuinfo; nproc; uptime; hostname
+          git --version
+          d=$(mktemp -d); cd $d; git init -q .
+          oid=$(printf 'hello\n' | git hash-object -w --stdin)
+          t() { local s=$(date +%s%N); for i in $(seq 1 50); do "$@" >/dev/null 2>&1; done; echo "$(( ($(date +%s%N) - s) / 50000000 ))ms avg x50: $*" ; }
+          t git cat-file -t $oid
+          t "$GITHUB_WORKSPACE/zigit" cat-file -t $oid
+          env -i PATH=$PATH "$GITHUB_WORKSPACE/zigit" --version >/dev/null; s=$(date +%s%N); for i in $(seq 1 50); do env -i PATH=$PATH "$GITHUB_WORKSPACE/zigit" cat-file -t $oid >/dev/null 2>&1; done; echo "$(( ($(date +%s%N) - s) / 50000000 ))ms avg x50 minimal env zigit"
+          sudo apt-get install -y -qq strace >/dev/null 2>&1 || true
+          which strace && strace -f -tt -T -o /tmp/st.txt "$GITHUB_WORKSPACE/zigit" cat-file -t $oid; sort -t'<' -k2 -rn /tmp/st.txt 2>/dev/null | awk -F'<' '{print $NF" "$0}' | sort -rn | head -8 | cut -c1-200
