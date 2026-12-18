@@ -71,7 +71,18 @@ fn packRefs(g: *Graph, all: bool, prune: bool) !void {
         if (id.eql(ref.value.oid.?)) try g.r.commonDir().deleteFile(io, ref.name);
     }
 }
-pub fn writePack(g: *Graph, ids: Str, aggressive: bool, prefix: Str) !struct { base: Str, pack: @import("pack.zig").Pack } {
+const WrittenPack = struct { base: Str, pack: @import("pack.zig").Pack };
+pub fn writePack(g: *Graph, ids: Str, aggressive: bool, prefix: Str) !WrittenPack {
+    return writePackWith(g, ids, aggressive, prefix, false, null);
+}
+fn writePackWith(
+    g: *Graph,
+    ids: Str,
+    aggressive: bool,
+    prefix: Str,
+    write_bitmap: bool,
+    cruft_mtimes: ?*const std.AutoHashMapUnmanaged(@import("object.zig").Oid, u32),
+) !WrittenPack {
     const a = g.c.gpa;
     const io = g.c.io;
     const dir = g.r.commonDir();
@@ -80,36 +91,88 @@ pub fn writePack(g: *Graph, ids: Str, aggressive: bool, prefix: Str) !struct { b
     const p = try data.scan(a, g.r.pack_cache.bases.limit);
     const pi = @import("pack_index.zig");
     const files = try pi.build(a, p, .{});
-    try (try pi.parse(a, g.r.algo, files.idx)).verify(p);
+    const parsed_idx = try pi.parse(a, g.r.algo, files.idx);
+    try parsed_idx.verify(p);
     const base = g.fmt("objects/pack/{s}-{x}", .{ prefix, p.sum.bytes() });
     try dir.createDirPath(io, "objects/pack");
-    try write.publish(a, io, &.{
-        .{ .dir = dir, .path = g.fmt("{s}.pack", .{base}), .source = data },
-        .{ .dir = dir, .path = g.fmt("{s}.rev", .{base}), .data = files.rev },
-        .{ .dir = dir, .path = g.fmt("{s}.idx", .{base}), .data = files.idx },
-    });
+    var out_files: [4]write.Output = undefined;
+    var count: usize = 0;
+    out_files[count] = .{ .dir = dir, .path = g.fmt("{s}.pack", .{base}), .source = data };
+    count += 1;
+    out_files[count] = .{ .dir = dir, .path = g.fmt("{s}.rev", .{base}), .data = files.rev };
+    count += 1;
+    if (cruft_mtimes) |mtimes| {
+        const now_ts: u32 = @intCast(@min(@import("log_date.zig").now(g.c), std.math.maxInt(u32)));
+        const mbytes = try @import("pack_cruft.zig").buildMtimes(a, g.r.algo, p, parsed_idx, mtimes, now_ts);
+        out_files[count] = .{ .dir = dir, .path = g.fmt("{s}.mtimes", .{base}), .data = mbytes };
+        count += 1;
+    } else if (write_bitmap) {
+        if (@import("pack_bitmap.zig").build(a, g.r, p, parsed_idx)) |bm_bytes| {
+            out_files[count] = .{ .dir = dir, .path = g.fmt("{s}.bitmap", .{base}), .data = bm_bytes };
+            count += 1;
+        } else |err| switch (err) {
+            error.IncompletePack => {},
+            else => return err,
+        }
+    }
+    out_files[count] = .{ .dir = dir, .path = g.fmt("{s}.idx", .{base}), .data = files.idx };
+    count += 1;
+    try write.publish(a, io, out_files[0..count]);
     return .{ .base = base, .pack = p };
 }
-fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loosen: bool) !void {
-    var out: std.Io.Writer.Allocating = .init(g.c.gpa);
-    for (g.nodes.keys(), g.nodes.values()) |id, n| {
-        if (if (all) n.live and !n.kept else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
-    }
-    if (out.written().len == 0) {
-        if (!quiet) try g.c.out.writeAll("Nothing new to pack.\n");
-        return;
-    }
-    const result = try writePack(g, out.written(), aggressive, "pack");
-    const p = result.pack;
-    const base = result.base;
+fn repack(
+    g: *Graph,
+    all: bool,
+    remove: bool,
+    quiet: bool,
+    aggressive: bool,
+    loosen: bool,
+    write_bitmap: bool,
+    cruft: bool,
+    cruft_cutoff: ?u64,
+) !void {
     const a = g.c.gpa;
     const io = g.c.io;
     const dir = g.r.commonDir();
+    var out: std.Io.Writer.Allocating = .init(a);
+    for (g.nodes.keys(), g.nodes.values()) |id, n| {
+        if (if (all) n.live and !n.kept else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
+    }
+    var main_base: ?Str = null;
+    var main_pack: ?@import("pack.zig").Pack = null;
+    if (out.written().len > 0) {
+        const result = try writePackWith(g, out.written(), aggressive, "pack", write_bitmap and all, null);
+        main_pack = result.pack;
+        main_base = result.base;
+        for (result.pack.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
+    }
+
+    var cruft_base: ?Str = null;
+    var cruft_pack: ?@import("pack.zig").Pack = null;
+    if (cruft) {
+        const cruft_mod = @import("pack_cruft.zig");
+        const mtimes = try cruft_mod.collectMtimes(g);
+        const cruft_ids = try cruft_mod.selectCruft(g, &mtimes, cruft_cutoff);
+        if (cruft_ids.items.len > 0) {
+            var cout: std.Io.Writer.Allocating = .init(a);
+            for (cruft_ids.items) |id| try cout.writer.print("{x}\n", .{id.bytes()});
+            const cresult = try writePackWith(g, cout.written(), aggressive, "pack", false, &mtimes);
+            cruft_pack = cresult.pack;
+            cruft_base = cresult.base;
+            for (cresult.pack.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
+        }
+    }
+
+    if (main_base == null and cruft_base == null) {
+        if (!cruft) {
+            if (!quiet) try g.c.out.writeAll("Nothing new to pack.\n");
+            return;
+        }
+    }
     if (!remove) return;
-    for (p.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
     // -Ad preserves excluded objects as loose copies. All copies must
     // exist before retiring any pack, even if several packs overlap.
-    if (loosen) for (g.nodes.keys(), g.nodes.values()) |id, *n| {
+    if (loosen and !cruft) for (g.nodes.keys(), g.nodes.values()) |id, *n| {
         if (!n.in_pack or n.kept or n.live) continue;
         const obj = try g.r.readObject(&id);
         if (n.loose == null) {
@@ -123,15 +186,29 @@ fn repack(g: *Graph, all: bool, remove: bool, quiet: bool, aggressive: bool, loo
         }
         n.in_pack = false;
     };
-    // Never retire an archive unless every entry has another copy.
+    // Never retire an archive unless every entry has another copy (or was expired under --cruft).
     outer: for (g.packs.items) |old| {
-        if (eq(old.base, base)) continue;
-        for (old.rows) |row| {
-            const n = g.nodes.get(row.id).?;
-            if (!p.by_id.contains(row.id) and !n.kept and !(loosen and n.loose != null)) continue :outer;
+        if (main_base != null and eq(old.base, main_base.?)) continue;
+        if (cruft_base != null and eq(old.base, cruft_base.?)) continue;
+        if (!cruft) {
+            for (old.rows) |row| {
+                const n = g.nodes.get(row.id).?;
+                const in_main = if (main_pack) |mp| mp.by_id.contains(row.id) else false;
+                if (!in_main and !n.kept and !(loosen and n.loose != null)) continue :outer;
+            }
+            for ([_]Str{ ".keep", ".promisor", ".mtimes" }) |ext| if (try g.read(g.fmt("{s}{s}", .{ old.base, ext })) != null) continue :outer;
+            for ([_]Str{ ".idx", ".rev", ".bitmap", ".pack" }) |ext| dir.deleteFile(io, g.fmt("{s}{s}", .{ old.base, ext })) catch |e| if (e != error.FileNotFound) return e;
+        } else {
+            for ([_]Str{ ".keep", ".promisor" }) |ext| if (try g.read(g.fmt("{s}{s}", .{ old.base, ext })) != null) continue :outer;
+            for (old.rows) |row| {
+                const n = g.nodes.get(row.id).?;
+                const in_main = if (main_pack) |mp| mp.by_id.contains(row.id) else false;
+                const in_cruft = if (cruft_pack) |cp| cp.by_id.contains(row.id) else false;
+                if (n.live and !in_main and !n.kept) continue :outer;
+                if (!n.live and cruft_cutoff == null and !in_cruft and !n.kept) continue :outer;
+            }
+            for ([_]Str{ ".idx", ".rev", ".bitmap", ".mtimes", ".pack" }) |ext| dir.deleteFile(io, g.fmt("{s}{s}", .{ old.base, ext })) catch |e| if (e != error.FileNotFound) return e;
         }
-        for ([_]Str{ ".keep", ".promisor", ".mtimes" }) |ext| if (try g.read(g.fmt("{s}{s}", .{ old.base, ext })) != null) continue :outer;
-        for ([_]Str{ ".idx", ".rev", ".bitmap", ".pack" }) |ext| dir.deleteFile(io, g.fmt("{s}{s}", .{ old.base, ext })) catch |e| if (e != error.FileNotFound) return e;
     }
 }
 pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
@@ -148,6 +225,9 @@ pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
     var quiet = cmd == .gc;
     var aggressive = false;
     var auto = false;
+    var write_bitmap = refs.boolean(cfg.get("repack", "writebitmaps") orelse cfg.get("pack", "writebitmaps"), false);
+    var cruft = if (cmd == .gc) refs.boolean(cfg.get("gc", "cruftpacks"), false) else false;
+    var cruft_expire: ?Str = null;
     var date: Str = if (cmd == .gc) cfg.get("gc", "pruneexpire") orelse "2.weeks.ago" else "now";
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
@@ -162,6 +242,24 @@ pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
                 if (eq(arg, "--quiet")) {
                     quiet = true;
                     continue;
+                } else if (eq(arg, "--write-bitmap-index")) {
+                    write_bitmap = true;
+                    continue;
+                } else if (eq(arg, "--no-write-bitmap-index")) {
+                    write_bitmap = false;
+                    continue;
+                } else if (eq(arg, "--cruft")) {
+                    cruft = true;
+                    all = true;
+                    continue;
+                } else if (starts(arg, "--cruft-expiration=")) {
+                    cruft_expire = arg[19..];
+                    continue;
+                } else if (eq(arg, "--cruft-expiration")) {
+                    if (i + 1 >= args.len) return error.BadOption;
+                    i += 1;
+                    cruft_expire = args[i];
+                    continue;
                 }
                 if (!starts(arg, "-")) return error.BadOption;
                 for (arg[1..]) |ch| switch (ch) {
@@ -169,6 +267,7 @@ pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
                         all = true;
                         loosen = ch == 'A';
                     },
+                    'b' => write_bitmap = true,
                     'd' => remove = true,
                     'q' => quiet = true,
                     'n' => server = false,
@@ -184,7 +283,17 @@ pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
                 date = "never";
             } else if (starts(arg, "--prune=")) {
                 date = arg[8..];
-            } else if (!eq(arg, "--prune") and !eq(arg, "--no-cruft") and !eq(arg, "--quiet") and !eq(arg, "-q")) return error.BadOption,
+            } else if (eq(arg, "--cruft")) {
+                cruft = true;
+            } else if (eq(arg, "--no-cruft")) {
+                cruft = false;
+            } else if (starts(arg, "--cruft-expiration=")) {
+                cruft_expire = arg[19..];
+            } else if (eq(arg, "--cruft-expiration")) {
+                if (i + 1 >= args.len) return error.BadOption;
+                i += 1;
+                cruft_expire = args[i];
+            } else if (!eq(arg, "--prune") and !eq(arg, "--quiet") and !eq(arg, "-q")) return error.BadOption,
             else => if (eq(arg, "-n") or eq(arg, "--dry-run")) {
                 dry = true;
             } else if (eq(arg, "-v") or eq(arg, "--verbose")) {
@@ -226,15 +335,21 @@ pub fn execute(g: *Graph, cmd: Command, args: Args) !void {
         try g.walk();
     }
     if (cmd == .gc and refs.boolean(cfg.get("gc", "packrefs"), true)) try packRefs(g, true, true);
+    const cruft_cutoff: ?u64 = if (cruft_expire) |ce|
+        (expire(g.c, ce) catch g.c.die("malformed expiration date '{s}'", .{ce}))
+    else if (cmd == .gc and cruft)
+        cutoff
+    else
+        null;
     if (cmd == .gc or cmd == .repack) {
-        try repack(g, all, remove, quiet, aggressive, loosen or (cmd == .gc and cutoff == std.math.maxInt(u64)));
+        try repack(g, all, remove, quiet, aggressive, loosen or (cmd == .gc and cutoff == std.math.maxInt(u64)), write_bitmap, cruft, cruft_cutoff);
         if (server) try serverInfo(g, true);
         if (!remove) return;
     }
     const sweep = cmd == .prune or cmd == .gc;
     const d = g.r.commonDir();
     const io = g.c.io;
-    if (sweep and cutoff != std.math.maxInt(u64)) {
+    if (sweep and !cruft and cutoff != std.math.maxInt(u64)) {
         for (g.nodes.keys(), g.nodes.values()) |id, n| if (n.loose) |path| {
             if (@divFloor((try d.statFile(io, path, .{})).mtime.nanoseconds, std.time.ns_per_s) > cutoff) try g.mark(id);
         };

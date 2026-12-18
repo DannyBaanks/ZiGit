@@ -53,6 +53,8 @@ pub const Command = struct {
     template: Str = "",
     terminator: bool = true,
     count: bool = false,
+    use_bitmap: bool = false,
+    list_objects: bool = false,
     abbrev: bool = false,
     width: usize = 7,
     header: bool = false,
@@ -172,6 +174,10 @@ pub const Command = struct {
                 c.opts.reverse = true;
             } else if (eq(v, "--count") and c.list) {
                 c.count = true;
+            } else if (eq(v, "--use-bitmap-index") and c.list) {
+                c.use_bitmap = true;
+            } else if (eq(v, "--objects") and c.list) {
+                c.list_objects = true;
             } else if (eq(v, "--first-parent")) {
                 c.opts.first_parent = true;
             } else if (eq(v, "--topo-order")) {
@@ -234,6 +240,31 @@ pub const Command = struct {
             if (tip.negative) try c.walker.exclude(oid) else try c.walker.include(oid);
         }
         if (!explicit and !c.list and c.filter.ancestry and c.head.value.oid != null) try c.revision(&set, "HEAD");
+        if (c.list and (c.use_bitmap or c.list_objects) and explicit and !c.filter.sides and c.filter.paths.len == 0 and c.opts.limit == std.math.maxInt(usize) and c.opts.skip == 0 and !c.opts.first_parent and !c.opts.no_walk) {
+            var inc: std.ArrayList(Oid) = .empty;
+            var exc: std.ArrayList(Oid) = .empty;
+            var extra_tags: std.ArrayList(Oid) = .empty;
+            for (set.tips.items) |tip| {
+                const oid = refs.peel(r, tip.id, .commit) catch continue;
+                if (tip.negative) {
+                    try exc.append(ctx.gpa, oid);
+                } else {
+                    try inc.append(ctx.gpa, oid);
+                    if (c.list_objects and !tip.id.eql(oid)) try extra_tags.append(ctx.gpa, tip.id);
+                }
+            }
+            const bm = @import("pack_bitmap.zig");
+            if (c.use_bitmap and c.count) {
+                if (try bm.countQuery(ctx.gpa, r, inc.items, exc.items, extra_tags.items, c.list_objects)) |n| {
+                    return ctx.out.print("{d}\n", .{n});
+                }
+            } else if (c.use_bitmap and c.list_objects) {
+                if (try bm.listObjects(ctx.gpa, r, inc.items, exc.items, extra_tags.items, ctx.out)) return;
+            }
+            if (c.list_objects) {
+                return bm.fallbackObjects(ctx.gpa, r, inc.items, exc.items, extra_tags.items, c.count, ctx.out);
+            }
+        }
         if (c.list and c.count and args.len == 2 and (eq(args[0], "--all") or eq(args[1], "--all")) and
             refs.boolean(c.cfg.get("core", "commitgraph"), true))
         {
