@@ -123,3 +123,40 @@ pub fn run(ctx: *Ctx, args: []const [:0]const u8) !void {
         if (!all and mode != .independent) break;
     }
 }
+
+const merge = @import("merge.zig");
+const State = @import("cmd_index.zig").State;
+pub const Ancestor = struct {
+    tree: @import("index.zig").Index,
+    label: Str,
+};
+
+/// Fold best common ancestors from oldest to newest. The parents of the
+/// accumulated virtual commit are represented by the suffix of ids already
+/// folded, so no synthetic commit or ref needs to be written. Inner conflicts
+/// become ordinary blobs in the next ancestor, with wider conflict markers.
+pub fn virtualBase(s: *State, ids: []const Oid) !Ancestor {
+    var scratch = s.*;
+    return fold(&scratch, ids, 0);
+}
+
+fn fold(s: *State, ids: []const Oid, depth: usize) anyerror!Ancestor {
+    if (ids.len == 0) return .{ .tree = .{}, .label = "empty tree" };
+    var i = ids.len - 1;
+    var acc = try merge.tree(s, ids[i]);
+    if (i == 0) return .{ .tree = acc, .label = @import("checkout_branch.zig").short(s, ids[i]) };
+    if (depth >= 64) return error.TooDeep;
+    while (i != 0) {
+        i -= 1;
+        // With two real commits, preserve left/right discovery order on date ties.
+        // A virtual left side is the union of the histories in the suffix.
+        const common = if (i + 2 == ids.len) try bases(s.repo, &.{ ids[i + 1], ids[i] }, .normal) else try bases(s.repo, ids[i..], .normal);
+        const orig = try fold(s, common, depth + 1);
+        var silent: merge.Notices = .empty;
+        _ = try merge.applyFull(s, null, orig.tree, acc, try merge.tree(s, ids[i]), .{
+            "Temporary merge branch 1", orig.label, "Temporary merge branch 2",
+        }, .{ .notices = &silent, .depth = depth + 1 });
+        acc = s.idx;
+    }
+    return .{ .tree = acc, .label = "merged common ancestors" };
+}

@@ -196,8 +196,18 @@ fn process(s: *State, b: *Batch, map: *Map, forget: ?Args, auto: bool) !bool {
     var staged = false;
     for (map.keys()) |path| try paths.put(a, path, {});
     for (s.idx.entries.items) |e| if (e.stage == 2) try paths.put(a, e.path, {});
+    // After add, forget reconstructs the conflict from REUC without
+    // publishing unmerged entries or replacing the staged resolution.
+    if (forget != null) for (s.idx.undo.items) |u| {
+        if (u.modes[1] != 0 and u.modes[2] != 0) try paths.put(a, u.path, {});
+    };
     outer: for (paths.keys()) |path| {
-        const st = Stages.get(s, path);
+        var st = Stages.get(s, path);
+        if (forget != null and !st.usable()) {
+            if (s.idx.resolveUndo(path)) |u| {
+                for (&st.entries, 0..) |*slot, i| slot.* = u.entry(i);
+            }
+        }
         const prev = map.get(path);
         const bytes = try work(s, path) orelse continue;
         var img: ?Image = null;

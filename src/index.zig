@@ -164,10 +164,63 @@ pub const Cache = struct {
     }
 };
 
+/// REUC stores three NUL-terminated octal modes, then only the nonzero
+/// stages' raw object names. An empty slot reserves space for a conflict
+/// still in the index, so removing a path remains allocation-free.
+pub const ResolveUndo = struct {
+    path: Bytes,
+    modes: [3]u32 = @splat(0),
+    ids: [3]Oid = undefined,
+
+    pub fn entry(u: ResolveUndo, i: usize) ?Entry {
+        if (u.modes[i] == 0) return null;
+        return .{ .path = u.path, .stat = .{ .mode = u.modes[i] }, .oid = u.ids[i], .stage = @intCast(i + 1) };
+    }
+
+    fn read(c: *Cursor, algo: Algo) !ResolveUndo {
+        var u = ResolveUndo{ .path = try c.until(0) };
+        if (!validPath(u.path, 0)) return error.Corrupt;
+        for (&u.modes) |*mode| {
+            const digits = try c.until(0);
+            for (digits) |ch| if (ch < '0' or ch > '7') return error.Corrupt;
+            mode.* = std.fmt.parseInt(u32, digits, 8) catch return error.Corrupt;
+            if (!validPath(u.path, mode.*)) return error.Corrupt;
+        }
+        for (u.modes, &u.ids) |mode, *id| {
+            if (mode != 0) id.* = Oid.fromBytes(algo, try c.take(algo.len()));
+        }
+        return u;
+    }
+};
+
 pub const Index = struct {
     version: u32 = 0,
     entries: std.ArrayList(Entry) = .empty,
     cache: ?Cache = null,
+    undo: std.ArrayList(ResolveUndo) = .empty,
+
+    fn undoPos(idx: *const Index, path: Bytes) usize {
+        return std.sort.lowerBound(ResolveUndo, idx.undo.items, path, struct {
+            fn compare(key: Bytes, u: ResolveUndo) std.math.Order {
+                return std.mem.order(u8, key, u.path);
+            }
+        }.compare);
+    }
+
+    pub fn resolveUndo(idx: *const Index, path: Bytes) ?ResolveUndo {
+        const pos = idx.undoPos(path);
+        if (pos == idx.undo.items.len) return null;
+        const u = idx.undo.items[pos];
+        if (!std.mem.eql(u8, u.path, path) or std.mem.allEqual(u32, &u.modes, 0)) return null;
+        return u;
+    }
+
+    fn reserveUndo(idx: *Index, gpa: Allocator, path: Bytes) !*ResolveUndo {
+        const i = idx.undoPos(path);
+        if (i == idx.undo.items.len or !std.mem.eql(u8, idx.undo.items[i].path, path))
+            try idx.undo.insert(gpa, i, .{ .path = path });
+        return &idx.undo.items[i];
+    }
 
     pub fn lower(idx: *const Index, path: Bytes) usize {
         return std.sort.lowerBound(Entry, idx.entries.items, path, struct {
@@ -193,13 +246,27 @@ pub const Index = struct {
         const list = idx.entries.items;
         while (end < list.len and std.mem.eql(u8, list[end].path, path)) end += 1;
         if (end == i) return false;
+        if (list[end - 1].stage != 0) {
+            const pos = idx.undoPos(path);
+            if (pos < idx.undo.items.len and std.mem.eql(u8, idx.undo.items[pos].path, path)) {
+                const u = &idx.undo.items[pos];
+                u.modes = @splat(0);
+                for (list[i..end]) |e| {
+                    if (e.stage == 0) continue;
+                    u.modes[e.stage - 1] = e.stat.mode;
+                    u.ids[e.stage - 1] = e.oid;
+                }
+            }
+        }
         idx.entries.replaceRangeAssumeCapacity(i, end - i, &.{});
         idx.invalidate(path);
         return true;
     }
 
     pub fn put(idx: *Index, gpa: Allocator, entry: Entry) !void {
-        if (entry.stage == 0) _ = idx.remove(entry.path);
+        if (entry.stage == 0) {
+            _ = idx.remove(entry.path);
+        } else _ = try idx.reserveUndo(gpa, entry.path);
         var i = idx.lower(entry.path);
         while (i < idx.entries.items.len) : (i += 1) {
             const old = idx.entries.items[i];
@@ -254,6 +321,7 @@ pub const Index = struct {
             }
             if (@min(e.path.len, max_name) != flags & max_name or !validPath(e.path, e.stat.mode)) return error.Corrupt;
             if (i != 0 and !idx.entries.items[i - 1].before(e)) return error.Corrupt;
+            if (e.stage != 0) _ = try idx.reserveUndo(gpa, e.path);
             try idx.entries.append(gpa, e);
             previous = e.path;
         }
@@ -263,10 +331,15 @@ pub const Index = struct {
             if (std.mem.eql(u8, sig, "TREE")) {
                 idx.cache = try Cache.read(gpa, algo, &payload, 0);
                 if (payload.rest.len != 0) return error.Corrupt;
+            } else if (std.mem.eql(u8, sig, "REUC")) {
+                while (payload.rest.len > 0) {
+                    const u = try ResolveUndo.read(&payload, algo);
+                    (try idx.reserveUndo(gpa, u.path)).* = u;
+                }
             } else if (!std.ascii.isUpper(sig[0])) {
                 try err.print("error: index uses {s} extension, which we do not understand\n", .{sig});
                 return error.Corrupt;
-            } else if (!std.mem.eql(u8, sig, "REUC") and !std.mem.eql(u8, sig, "UNTR") and !std.mem.eql(u8, sig, "FSMN") and !std.mem.eql(u8, sig, "EOIE") and !std.mem.eql(u8, sig, "IEOT")) {
+            } else if (!std.mem.eql(u8, sig, "UNTR") and !std.mem.eql(u8, sig, "FSMN") and !std.mem.eql(u8, sig, "EOIE") and !std.mem.eql(u8, sig, "IEOT")) {
                 try err.print("ignoring {s} extension\n", .{sig});
             }
         }
@@ -312,6 +385,21 @@ pub const Index = struct {
             try cache.write(w);
             std.mem.writeInt(u32, out.written()[offset..][0..4], @intCast(w.end - offset - 4), .big);
         }
+        var offset_undo: ?usize = null;
+        for (idx.undo.items) |u| {
+            if (std.mem.allEqual(u32, &u.modes, 0)) continue;
+            if (offset_undo == null) {
+                try w.writeAll("REUC");
+                offset_undo = w.end;
+                try w.writeInt(u32, 0, .big);
+            }
+            try w.print("{s}\x00", .{u.path});
+            for (u.modes) |mode| try w.print("{o}\x00", .{mode});
+            for (u.modes, 0..) |mode, i| {
+                if (mode != 0) try w.writeAll(u.ids[i].bytes());
+            }
+        }
+        if (offset_undo) |offset| std.mem.writeInt(u32, out.written()[offset..][0..4], @intCast(w.end - offset - 4), .big);
         const digest = object.hashWithHeader(algo, "", out.written());
         try w.writeAll(digest.bytes());
         return out.written();

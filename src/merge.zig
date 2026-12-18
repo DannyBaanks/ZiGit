@@ -135,25 +135,35 @@ fn notice(s: *State, list: ?*Notices, path: Str, kind: Str, comptime format: Str
 }
 
 pub fn apply(b: *Batch, original: Index, left: Index, right: Index, labels: [3]Str) !Result {
-    return applyFull(b.s, b, original, left, right, labels, .normal, null, true);
+    return applyFull(b.s, b, original, left, right, labels, .{});
 }
 // Mail replay stores the two reconstructed trees, without an AUTO_MERGE tree.
 pub fn applyWithAutoTree(b: *Batch, original: Index, left: Index, right: Index, labels: [3]Str, write_auto: bool) !Result {
-    return applyFull(b.s, b, original, left, right, labels, .normal, null, write_auto);
+    return applyFull(b.s, b, original, left, right, labels, .{ .write_auto = write_auto });
 }
 
 // With no batch the caller owns a private index. Only objects are published.
 pub fn applyTo(s: *State, batch: ?*Batch, original: Index, left: Index, right: Index, labels: [3]Str, favor: Favor, notices: ?*Notices) !Result {
-    return applyFull(s, batch, original, left, right, labels, favor, notices, true);
+    return applyFull(s, batch, original, left, right, labels, .{ .favor = favor, .notices = notices });
 }
 
-fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right: Index, labels: [3]Str, favor: Favor, notices: ?*Notices, write_auto: bool) !Result {
+pub const ApplyOptions = struct {
+    favor: Favor = .normal,
+    notices: ?*Notices = null,
+    write_auto: bool = true,
+    depth: usize = 0,
+    renames: ?bool = null,
+};
+
+pub fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right: Index, labels: [3]Str, options: ApplyOptions) !Result {
+    const notices = options.notices;
+    const favor = options.favor;
     const a = s.ctx.gpa;
     const w = s.ctx.out;
     var base = try duplicate(s, original);
     var ours = try duplicate(s, left);
     var theirs = try duplicate(s, right);
-    if (refs.boolean(s.cfg.get("merge", "renames"), true)) {
+    if (options.renames orelse refs.boolean(s.cfg.get("merge", "renames"), true)) {
         const out = output.Output{ .a = a, .repo = s.repo, .w = w };
         for ([2]*Index{ &ours, &theirs }, 0..) |side, k| {
             const other = if (k == 0) &theirs else &ours;
@@ -191,10 +201,11 @@ fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right: Ind
                     const orig = if (ancestor) |e| (try s.repo.readObject(&e.oid)).data else "";
                     const driver = (try @import("attr.zig").lookup(s, path)).get("merge");
                     if (driver == .unset or driver.is("binary") or diff.binary(l) or diff.binary(r) or diff.binary(orig)) {
-                        conflict = true;
-                        try notice(s, notices, path, "CONFLICT (binary)", "warning: Cannot merge binary files: {s} ({s} vs. {s})\n", .{ path, labels[0], labels[2] });
+                        conflict = favor == .normal;
+                        if (favor == .theirs) merged.oid = y.?.oid;
+                        if (conflict) try notice(s, notices, path, "CONFLICT (binary)", "warning: Cannot merge binary files: {s} ({s} vs. {s})\n", .{ path, labels[0], labels[2] });
                     } else {
-                        const m = try merge_file.merge(a, l, orig, r, .{ .labels = labels, .favor = if (driver.is("union")) .both else favor, .style = merge_file.style(s.cfg.get("merge", "conflictstyle")), .algorithm = .{ .algorithm = .histogram } });
+                        const m = try merge_file.merge(a, l, orig, r, .{ .labels = labels, .size = 7 + 2 * options.depth, .favor = if (driver.is("union")) .both else favor, .style = merge_file.style(s.cfg.get("merge", "conflictstyle")), .algorithm = .{ .algorithm = .histogram } });
                         merged.oid = try s.repo.writeObject(.blob, m.data);
                         conflict = m.conflicts != 0;
                     }
@@ -214,8 +225,8 @@ fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right: Ind
         } else if (chosen) |e| try result.put(a, e.*);
     }
     if (batch) |b| try replace(b, work, false) else s.idx = work;
-    const auto = if (write_auto) try ci.writeTree(s, &.{}) else Oid{ .algo = s.repo.algo };
-    if (conflicts.items.len > 0) s.idx = result;
+    const auto = if (options.write_auto) try ci.writeTree(s, &.{}) else Oid{ .algo = s.repo.algo };
+    if (conflicts.items.len > 0 and options.depth == 0) s.idx = result;
     return .{ .auto = auto, .paths = conflicts.items };
 }
 

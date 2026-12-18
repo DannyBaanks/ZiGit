@@ -65,20 +65,24 @@ fn shift(s: *State, tree: Index, prefix: Str, strip: bool) !Index {
     }
     return result;
 }
+pub fn alignTrees(s: *State, ancestor: Index, ours: Index, theirs: Index, path: Str) ![2]Index {
+    const unchanged = [2]Index{ ancestor, theirs };
+    const dir = if (path.len != 0) path else directory(ours) orelse directory(theirs) orelse return unchanged;
+    if (!@import("index.zig").validPath(dir, 0)) return error.InvalidPath;
+    const prefix = fmt(s, "{s}/", .{dir});
+    const strip = under(theirs, prefix);
+    if (strip == under(ours, prefix)) return unchanged;
+    const shifted = try shift(s, theirs, prefix, strip);
+    const orig = if (under(ancestor, prefix) == strip) try shift(s, ancestor, prefix, strip) else ancestor;
+    return .{ orig, shifted };
+}
 pub fn apply(b: *Batch, options: Options, ancestor: Index, ours: Index, theirs: Index, labels: [3]Str, action: *Str) !m.Result {
     const s = b.s;
     const kind = options.strategy orelse .ort;
     if (kind == .subtree or options.subtree != null) {
         if (kind == .subtree) action.* = "Merge made by the 'subtree' strategy.";
-        var dir = options.subtree orelse "";
-        if (dir.len == 0) dir = directory(ours) orelse directory(theirs) orelse return m.apply(b, ancestor, ours, theirs, labels);
-        if (!@import("index.zig").validPath(dir, 0)) return error.InvalidPath;
-        const prefix = fmt(s, "{s}/", .{dir});
-        const strip = under(theirs, prefix);
-        if (strip == under(ours, prefix)) return m.apply(b, ancestor, ours, theirs, labels);
-        const shifted = try shift(s, theirs, prefix, strip);
-        const orig = if (under(ancestor, prefix) == strip) try shift(s, ancestor, prefix, strip) else ancestor;
-        return m.apply(b, orig, ours, shifted, labels);
+        const aligned = try alignTrees(s, ancestor, ours, theirs, options.subtree orelse "");
+        return m.apply(b, aligned[0], ours, aligned[1], labels);
     }
     if (kind == .ort) return m.apply(b, ancestor, ours, theirs, labels);
     if (kind == .ours) {
