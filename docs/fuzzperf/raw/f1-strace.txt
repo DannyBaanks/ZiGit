@@ -1,0 +1,24 @@
+oid=ce013625030ba8dba906f756967f9e9ca394464a
+=== strace -c <repos>/ZiGit-fuzzperf/zig-out/bin/zigit ===
+blob
+--- top syscalls ---
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+  0,00    0,000000           0         5           close
+  0,00    0,000000           0        22           mmap
+  0,00    0,000000           0        22           munmap
+  0,00    0,000000           0         6           rt_sigaction
+  0,00    0,000000           0         1           writev
+  0,00    0,000000           0         1           execve
+  0,00    0,000000           0         2           getcwd
+  0,00    0,000000           0         2           geteuid
+  0,00    0,000000           0         1           sigaltstack
+  0,00    0,000000           0         1           arch_prctl
+  0,00    0,000000           0         1           sched_getaffinity
+  0,00    0,000000           0         6         1 openat
+  0,00    0,000000           0        13         4 faccessat
+  0,00    0,000000           0         4           preadv
+  0,00    0,000000           0         2           prlimit64
+  0,00    0,000000           0         4           statx
+--- network syscalls (socket/connect/sendto/recvfrom/getaddrinfo) ---
+  NONE

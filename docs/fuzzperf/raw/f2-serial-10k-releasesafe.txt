@@ -1,0 +1,27 @@
+fuzz_git seed=20261217 inputs=10000 checks=30000 same=27213 stricter=2787 bugs=0
+  stricter (bytes after the zlib stream): 276
+  stricter (content does not match its name): 972
+  stricter (payload length differs from header): 1539
+	Command being timed: "python3 tests/fuzz_git.py zig-out/bin/zigit 10000 20261217"
+	User time (seconds): 30.76
+	System time (seconds): 52.32
+	Percent of CPU this job got: 102%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:20.71
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 15580
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 6
+	Minor (reclaiming a frame) page faults: 10402387
+	Voluntary context switches: 242209
+	Involuntary context switches: 29036
+	Swaps: 0
+	File system inputs: 472
+	File system outputs: 160432
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

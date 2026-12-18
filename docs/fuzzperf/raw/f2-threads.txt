@@ -1,0 +1,22 @@
+=== bin : zigit version ===
+  total syscall lines: 68
+  clone/clone3/fork/vfork: 0
+  mmap/mprotect: 20
+  brk: 0
+  --- distinct syscalls ---
+     22 munmap(
+     20 mmap(
+      6 rt_sigaction(
+      4 faccessat(
+      2 statx(
+      2 prlimit64(
+      2 geteuid(
+      1 writev(
+      1 sigaltstack(
+      1 sched_getaffinity(
+      1 openat(
+      1 getcwd(
+      1 exit_group(
+      1 execve(
+      1 close(
+      1 arch_prctl(

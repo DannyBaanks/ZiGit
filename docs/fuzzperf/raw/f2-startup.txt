@@ -1,0 +1,8 @@
+=== bin ===
+  version, full env : 16676 us/run (wall, n=100)
+  version, env -i   : 1592 us/run (wall, n=100)
+  cat-file -t       : 15974 us/run (wall, n=100)
+  --- faults for 'version' with full env ---
+    minflt=785 majflt=0 maxrss=10268kB user=0.01s sys=0.00s
+  --- faults for 'version' with env -i ---
+    minflt=233 majflt=0 maxrss=6112kB user=0.00s sys=0.00s

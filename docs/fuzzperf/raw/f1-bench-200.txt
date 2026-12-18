@@ -1,0 +1,8 @@
+fixture build: wall=2.258s cpu=0.044s (one-time, amortised over all checks)
+
+spawn-true     n= 200 wall p50=   0.818ms p95=   1.072ms mean=   2.669ms | cpu mean=   0.654ms | faults/iter=   57.1
+spawn-git      n= 200 wall p50=   1.361ms p95=   1.937ms mean=   1.430ms | cpu mean=   1.195ms | faults/iter=  157.1
+spawn-zigit    n= 200 wall p50=  15.960ms p95=  17.540ms mean=  16.072ms | cpu mean=  15.851ms | faults/iter=  812.3
+mutate         n= 200 wall p50=   0.033ms p95=   0.044ms mean=   0.033ms | cpu mean=   0.000ms | faults/iter=    0.0
+write          n= 200 wall p50=  20.445ms p95=1313.225ms mean= 375.827ms | cpu mean=   0.000ms | faults/iter=    0.0
+compare        n= 200 wall p50=  18.179ms p95=  21.816ms mean=  18.793ms | cpu mean=  17.984ms | faults/iter=  969.5

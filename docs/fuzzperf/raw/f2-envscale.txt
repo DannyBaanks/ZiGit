@@ -1,0 +1,8 @@
+harness ENV size: 114 vars, 7270 bytes
+=== bin ===
+    0 vars:   1420 us/run
+   10 vars:  15228 us/run
+   25 vars:  15823 us/run
+   50 vars:  15638 us/run
+  100 vars:  16423 us/run
+  200 vars:  17726 us/run
