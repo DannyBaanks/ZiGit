@@ -10,9 +10,12 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
-      - run: zig build -Doptimize=ReleaseSafe
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo
+          zig build -Doptimize=ReleaseSafe && cp zig-out/bin/zigit zigit-native
+          zig build -Doptimize=ReleaseSafe -Dcpu=x86_64 && cp zig-out/bin/zigit zigit-base
       - uses: actions/upload-artifact@v4
-        with: { name: zigit, path: zig-out/bin/zigit, retention-days: 1 }
+        with: { name: zigit, path: "zigit-*", retention-days: 1 }
   spawn:
     needs: build
     runs-on: ubuntu-24.04
@@ -25,14 +28,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: zigit }
-      - name: real fuzz with system stats (150 s cap)
+      - name: native vs baseline-cpu binary (40 s each)
         env:
-          FUZZ_WATCHDOG: "30"
+          FUZZ_WATCHDOG: "20"
         run: |
-          chmod +x zigit
-          grep -m1 'model name' /proc/cpuinfo; nproc; git --version; df -h /tmp | tail -1; mount | grep -E ' / | /tmp ' | head -2
-          (vmstat 10 14 | sed 's/^/VMSTAT /' ) &
-          t0=$(date +%s)
-          timeout 150 python3 -u tests/fuzz_git_fast.py ./zigit 100000 2 4 process stream 2>&1 | grep -E 'WATCHDOG t=|fuzz_git_fast|TIMEOUT' ; echo "rc=${PIPESTATUS[0]} wall=$(( $(date +%s) - t0 ))s"
-          for f in cpu io memory; do echo "PSI $f: $(cat /proc/pressure/$f 2>/dev/null | tr '\n' ' ')"; done
-          wait
+          chmod +x zigit-*
+          grep -m1 'model name' /proc/cpuinfo
+          for b in zigit-native zigit-base; do
+            echo "BIN $b"
+            ( sleep 25; top -b -n 1 -w 150 | head -16 | sed "s/^/TOP $b /" ) &
+            timeout 40 python3 -u tests/fuzz_git_fast.py ./$b 100000 2 4 process stream 2>&1 | grep -E 'WATCHDOG t=' | sed "s/^/RES $b /"
+            wait
+          done
