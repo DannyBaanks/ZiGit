@@ -16,11 +16,13 @@ fn cwd() std.Io.Dir {
 }
 
 pub fn handles(cmd: Str) bool {
-    return eq(cmd, "credential") or eq(cmd, "credential-store") or eq(cmd, "daemon") or eq(cmd, "http-backend");
+    return eq(cmd, "credential") or eq(cmd, "credential-store") or eq(cmd, "daemon") or eq(cmd, "http-backend") or eq(cmd, "http-fetch") or eq(cmd, "http-push");
 }
 pub fn run(c: *Ctx, cmd: Str, args: Args) !void {
     if (starts(cmd, "credential")) return @import("net_credential.zig").run(c, cmd, args);
     if (eq(cmd, "http-backend")) return @import("net_cgi.zig").run(c);
+    if (eq(cmd, "http-fetch")) return @import("http_cmds.zig").runFetch(c, args);
+    if (eq(cmd, "http-push")) return @import("http_cmds.zig").runPush(c, args);
     if (eq(cmd, "daemon")) try daemon(c, args);
 }
 
