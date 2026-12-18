@@ -144,7 +144,7 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
     } else if (std.mem.eql(u8, cmd, "show-ref")) {
         try @import("cmd_refs.zig").show(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "rev-parse")) {
-        try @import("plumbing_rev.zig").run(&ctx, args);
+        if (args.len > 0 and std.mem.eql(u8, args[0], "--parseopt")) try @import("rev_parseopt.zig").run(&ctx, args[1..]) else try @import("plumbing_rev.zig").run(&ctx, args);
     } else if (std.mem.eql(u8, cmd, "for-each-ref")) {
         @import("plumbing_refs.zig").run(&ctx, args) catch |e| ctx.die("for-each-ref: {t}", .{e});
     } else if (std.mem.eql(u8, cmd, "grep")) {
@@ -166,6 +166,8 @@ fn dispatch(context: Ctx, cmd: [:0]const u8, args: []const [:0]const u8) !bool {
         std.mem.eql(u8, cmd, "diff-index") or std.mem.eql(u8, cmd, "diff-files"))
     {
         @import("cmd_diff.zig").run(&ctx, cmd, args);
+    } else if (@import("cmd_instaweb.zig").handles(cmd)) {
+        @import("cmd_instaweb.zig").run(&ctx, args);
     } else if (@import("remote_helper.zig").handles(cmd)) {
         @import("remote_helper.zig").run(&ctx, cmd, args);
     } else if (@import("cmd_wire.zig").handles(cmd)) {

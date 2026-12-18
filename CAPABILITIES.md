@@ -20,7 +20,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | Revisiones: hex completo y prefijo, nombres de ref en el orden de git, `@`, `^`, `~`, `^{tipo}`, `^{}`, `x@{n}`, `x@{fecha}`, `x:ruta`, `:ruta` y `:N:ruta` desde el índice. `cat-file` y `commit-tree` usan este resolvedor | parcial: sin álgebra de rangos (`a..b`, `^x`) ni `:/texto` | `refs.*`, `index.rev-parse-*` |
 | Índice DIRC v2, v3 y v4 (prefijos comprimidos), extensión TREE, flags extendidos, checksum SHA-1/SHA-256, lock + `rename` | parcial: descarta extensiones opcionales que no sean TREE; sin split/sparse index ni `index.skipHash`; ver `docs/f2/index.md` | `index.*` |
 | `repositoryformatversion` 0/1, extensiones desconocidas rechazadas | parcial: sin casos de prueba de extensiones aún | |
-| Packfiles: lectura (`.idx` v1/v2, deltas OFS/REF, índices inversos) y escritura atómica (`tmp_pack_*`, índice al final) | parcial: sin thin packs, `--strict`, alternates, `--revs`, bitmaps; en memoria con límite de 256 MiB; ver `docs/f6/pack.md` | `pack.*`, t5300-t5316, t1050 |
+| Packfiles: lectura (`.idx` v1/v2, deltas OFS/REF, índices inversos) y escritura atómica (`tmp_pack_*`, índice al final) | parcial: sin thin packs, `--strict`, alternates, `--revs`; bitmaps y cruft packs con casos en `tests/cases.d/scale.sh` (revisión independiente: faltan comprobaciones de límites al leer bitmaps); un clon local de 315 MB funcionó, el tope de 256 MiB no se reprodujo; ver `docs/f6/pack.md` | `pack.*`, t5300-t5316, t1050 |
 
 ## Comandos
 
@@ -87,7 +87,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 ## Gates F12 (integrados 2026-12-17)
 
 - Red: SSH, `git://` (`daemon`), smart HTTP(S) cliente y `http-backend` CGI, `credential` fill/approve/reject con cadenas de helpers y `credential-store` (`docs/f12/net.md`). Abierto: HTTP tonto, proxy, cookies, TLS configurable, `credential-cache`, `fetch-pack`/`send-pack` sueltos.
-- Fusiones: `rerere`, `range-diff`, estrategias `octopus`, `resolve`, `ours` y `subtree` (`docs/f12/merge2.md`). Abierto: REUC en el índice, mailmap, `mergetool`/`difftool`, firma.
+- Fusiones: `rerere`, `range-diff`, estrategias `octopus`, `resolve`, `ours` y `subtree` (`docs/f12/merge2.md`). REUC en el índice y los comandos `merge-recursive*`, `merge-resolve`, `merge-octopus` y `merge-subtree` (`tests/cases.d/mergecmds.sh`). Abierto: bases virtuales en `merge-tree --write-tree` para historias en cruz (5 casos conocidos).
 - Submódulos: `submodule` (add, init, update, sync, foreach, summary, absorbgitdirs, set-branch...), recursión en clone/fetch/push locales, status y diff de submódulos (`docs/f12/sub.md`). Abierto: clones superficiales o parciales, trabajos en paralelo.
 - Rendimiento y mantenimiento: cuenta de commits con commit-graph, MIDX con escritura y verificación, `maintenance`, `for-each-repo`, `pack-redundant`, `unpack-file`, caché de objetos por pack (`docs/f12/perf.md`). Las mediciones se hicieron con el disco saturado: no cuentan como mejora hasta repetirlas con la máquina tranquila.
 - `push` respeta `push.default` (`simple` actúa como `current` con un remoto triangular; `current`, `nothing`, `matching`).
@@ -108,7 +108,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - CLI: opciones globales (`-C`, `-c`, `--git-dir`, `--work-tree`, variables `GIT_*`), alias, ayuda y `git <cmd> -h` en el stream que usa git, `init` con plantillas y `--shared`, `includeIf`, `remote`, `pull`, ramas de seguimiento, `safe.directory` (`docs/f10/cli.md`).
 - Atributos: `.gitattributes`, `check-attr`, `text`/`eol`/`core.autocrlf`/`core.safecrlf`, `ident`, filtros `clean`/`smudge` por `/bin/sh` (sin protocolo de proceso largo), `diff`/`-diff`/`binary` (`docs/f10/attr.md`).
 - Autoalojamiento: ZiGit clona y mantiene su propia historia y la valida con `git fsck --full --strict` (`zig build selfhost`); índice de pack en memoria; compila para x86_64-windows, aarch64-macos y aarch64-linux, binarios no ejecutados (`docs/f10/selfhost.md`).
-- Abierto: clonar historias grandes completas (el pack se decodifica entero en memoria, tope 256 MiB); submódulos; sigue siendo de 5 a 20 veces más lento que git en casi todo.
+- Abierto: medir clones grandes por red (uno local de 315 MB tardó más de 3 minutos); sigue siendo de 5 a 20 veces más lento que git en casi todo.
 - Totales de la última corrida en `LEDGER.md`.
 
 ## Gates F8 y F9 (integrados 2026-12-17)

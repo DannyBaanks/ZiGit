@@ -125,14 +125,14 @@ Cada caso se ejecuta con `LC_ALL=C`, `TZ=UTC`, identidad y fechas fijas y sin co
 | Tests oficiales de git 2.43.0 | 258 de 999 scripts; 11417 tests pasan, 0 fallan, 2488 saltados con motivo |
 | Fuzz contra git | 3 semillas x 10000 entradas (30000 comprobaciones cada una), 0 bugs |
 | Autoalojamiento | PASS (repack + `git fsck --full --strict`) |
-| TLS contra servidor local con CA propia | 10 casos, mismo resultado que git salvo la divergencia de IP descrita abajo |
+| TLS contra servidor local con CA propia | 10 casos, mismo resultado que git (incluida la conexión por IP con `IP:` SAN) |
 | Compilación cruzada | x86_64-windows, aarch64-macos y aarch64-linux compilan |
 
 El workflow [`fuzz-10m`](.github/workflows/fuzz-10m.yml) repite el fuzz en GitHub Actions con 10 millones de entradas (100 tandas de 100 000, 3 comprobaciones por entrada) y falla ante cualquier bug, timeout o total incorrecto. Sus resultados están en la pestaña Actions; este README no copia cifras de una corrida que no ha terminado.
 
 ### Qué ya hace
 
-ZiGit reconoce 138 de los 155 comandos de la instalación de git 2.43.0 usada como oráculo (medido corriendo `zigit <cmd> -h` con cada nombre de `git --list-cmds=main,nohelpers`). "Reconoce" significa que el comando existe y responde; la paridad de cada opción se mide con las suites de arriba, y cada capacidad parcial figura como tal en [`CAPABILITIES.md`](CAPABILITIES.md).
+ZiGit reconoce los 155 comandos de la instalación de git 2.43.0 usada como oráculo (medido corriendo `zigit <cmd> -h` con cada nombre de `git --list-cmds=main,nohelpers`). "Reconoce" significa que el comando existe y responde; la paridad de cada opción se mide con las suites de arriba, y cada capacidad parcial figura como tal en [`CAPABILITIES.md`](CAPABILITIES.md).
 
 - **Almacenamiento:** objetos sueltos y packs (lectura y escritura), SHA-1 y SHA-256, refs con reflog, índice v2 a v4, `gc`, `repack`, `fsck`, MIDX, commit-graph.
 - **Árbol de trabajo e historia:** `add`, `commit`, `status`, `checkout`, `switch`, `restore`, `reset`, `worktree`, `sparse-checkout`, `log`, `blame`, `bisect`, `describe`, `notes`, `stash`.
@@ -145,12 +145,13 @@ ZiGit reconoce 138 de los 155 comandos de la instalación de git 2.43.0 usada co
 
 ### Qué aún no hace
 
-- **Comandos ausentes (17 de los 155):** `http-fetch` y `http-push` (HTTP tonto), `instaweb`, las estrategias de fusión como comandos sueltos (`merge-octopus`, `merge-recursive*`, `merge-resolve`, `merge-subtree`; se usan con `merge -s`), los helpers `remote-*` como ejecutables sueltos (`ext::` y `fd::` sí funcionan por URL) y `pickaxe` y `subtree`. Tampoco hay puentes con svn, cvs ni p4, interfaces gráficas ni `send-email`, que además dependen de perl o tcl.
-- **Red:** sin HTTP tonto, proxy ni cookies; sin certificados de cliente (`http.sslCert`, `http.sslKey`), `http.sslVersion` ni ajustes por URL. `http.sslVerify=false` y `GIT_SSL_NO_VERIFY` se rechazan con un error explícito en vez de ignorarse. Conectar a un servidor por dirección IP falla aunque el certificado la declare: la verificación de Zig solo compara nombres DNS, así que rechaza de más, nunca acepta de más.
+- **`instaweb`:** corre el script `git-instaweb` que trae la instalación de git, con cada `git` que llama atendido por ZiGit; `rev-parse --parseopt` coincide con git en 160 combinaciones de opciones. Solo se probaron las salidas de error y de uso, porque en esta máquina no hay servidor web (`lighttpd`, `apache2`, etc.) ni `gitweb` configurado: arrancar de verdad un servidor es NOT_DEMONSTRATED. Necesita `perl` y el script instalado en `GIT_EXEC_PATH`.
+- **Comandos ausentes:** ninguno de los 155. Tampoco hay puentes con svn, cvs ni p4, interfaces gráficas ni `send-email`, que además dependen de perl o tcl.
+- **Red:** HTTP tonto, proxy `http://`, cookies, `http.sslCert`/`http.sslKey`/`http.sslVersion` y ajustes por URL tienen 13 casos diferenciales contra git (`tests/cases.d/http.sh`); los de TLS comparan solo el código de salida, no la salida completa. Un proxy `https://` se rechaza con error en vez de ignorarse, y `http.sslVerify=false` y `GIT_SSL_NO_VERIFY` también. Una auditoría independiente de esta parte dejó hallazgos que siguen abiertos: `http-alternates` con `http.followRedirects=true` acepta URL de otro origen y les envía las mismas credenciales y cabeceras; las respuestas HTTPS sin `Content-Length` ni `chunked` se leen hasta el cierre y un corte inyectado las trunca sin error; CRLF en `http.userAgent` o en cookies no se filtra; `GIT_SSL_NO_VERIFY=0` se trata como activado; `http-push` ignora un `LOCK` rechazado con 423.
 - **Hooks:** el hook `pre-push` no se ejecuta con `send-pack`.
-- **Firmas:** la firma OpenPGP con clave privada y la X.509 no están probadas de punta a punta.
-- **Rebase, merge y mantenimiento:** según `CAPABILITIES.md`, sin bases virtuales recursivas en `merge-tree`, sin REUC en el índice, sin bitmaps ni cruft packs, y los clones superficiales o parciales de submódulos están abiertos.
-- **Escala:** el pack de un clon se decodifica entero en memoria con tope de 256 MiB, así que no clona historias grandes.
+- **Firmas:** hay casos diferenciales de X.509 y SSH; la firma OpenPGP con clave privada sigue sin probarse de punta a punta, y la verificación OpenPGP da por buena una línea `GOODSIG` sin exigir `VALIDSIG`.
+- **Fusión:** `merge-recursive*`, `merge-resolve`, `merge-octopus` y `merge-subtree` existen como comandos y REUC se escribe y se lee igual que git (`tests/cases.d/mergecmds.sh`). `merge-tree --write-tree` sigue sin bases virtuales para historias en cruz: 5 casos quedan como divergencias conocidas. Una auditoría independiente marca como abiertos: REUC incompleto tras renames fusionados automáticamente, cambios de modo de `theirs` perdidos en `merge-resolve`/`merge-octopus` y un código de salida distinto en `merge-octopus` con árbol sucio.
+- **Mantenimiento y escala:** hay bitmaps (`repack -b`, `rev-list --use-bitmap-index`), cruft packs (`gc --cruft`) y clones superficiales de submódulos con casos diferenciales (`tests/cases.d/scale.sh`). Abiertos según la auditoría: faltan comprobaciones de límites en la lectura de bitmaps, `gc --cruft` con `--prune=never` debilita la guarda de borrado de packs, y `subtree split` con `git-subtree-mainline` puede corromper su mapa. El tope de 256 MiB del README anterior no se reprodujo: un clon local de 315 MB terminó bien con `fsck` limpio, pero tardó más de 3 minutos; no se midió por red ni contra git.
 - **Plataformas:** Windows y macOS compilan pero sus suites no se han ejecutado.
 - **Rendimiento:** en casi todo sigue siendo más lento que git (de 5 a 20 veces según la fase 10). Las mediciones de la fase 12 se tomaron con el disco saturado y no cuentan como mejora.
 
@@ -245,7 +246,8 @@ La lista completa, con lo parcial y lo que falta, está en [`CAPABILITIES.md`](C
 | El lector de objetos no acepta lo que git rechaza | DEMONSTRATED, con clases más estrictas documentadas | `tests/fuzz_git_fast.py`, `CAPABILITIES.md` |
 | Funciona en Windows y macOS | NOT_DEMONSTRATED: compila, no se ejecutó | compilación cruzada |
 | HTTPS con CA propia, TLS 1.2 y 1.3, rechazo de certificados malos | DEMONSTRATED contra un servidor local, 10 casos | `zig build tls`, `docs/f13/tls.md` |
-| HTTPS por IP, certificados de cliente, proxy, servidores externos distintos de GitHub | NOT_DEMONSTRATED | `docs/f13/tls.md` |
+| Certificados de cliente y proxy HTTPS (`CONNECT`) | Casos diferenciales `http.tls-client-cert` y `http.proxy-https-connect`, que comparan solo el código de salida | `tests/cases.d/http.sh` |
+| Servidores HTTPS externos distintos de GitHub | NOT_DEMONSTRATED | `docs/f13/tls.md` |
 | Rendimiento comparable a git | NOT_DEMONSTRATED: sigue siendo más lento | `docs/f12/perf.md` |
 
 </details>

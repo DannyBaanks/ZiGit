@@ -26,17 +26,19 @@ the oracle. Each case clones a two-commit repository:
 | server limited to TLS 1.2 / to TLS 1.3 | ok | ok |
 | no CA given (untrusted) / wrong CA | refuses | refuses |
 | hostname mismatch / expired certificate | refuses | refuses |
-| connect by IP, certificate with `IP:` SAN | ok | **refuses** |
+| connect by IP, certificate with `IP:` SAN | ok | ok |
 
 Also checked by hand: a clone from github.com still works with the system CA.
 
 ## Known differences
 
-* Connecting by IP address fails: Zig's `Certificate.verifyHostName` matches
-  only `dNSName` entries, never `iPAddress`. It fails closed. Fixing it means
-  vendoring the TLS verification, as was done for flate.
-* No `sslVerify=false`, client certificates (`http.sslCert`, `sslKey`),
-  per-URL `http.<url>.*` settings, `http.sslVersion`, proxies or pinning.
+* Connecting by IP address now works: the TLS client in `src/http_tls_client.zig`
+  checks `iPAddress` SAN entries and omits SNI for IP literals (this table was
+  a documented divergence until the dumb-HTTP/TLS work).
+* `sslVerify=false` and `GIT_SSL_NO_VERIFY` are rejected with an error.
+  Client certificates, per-URL settings, `http.sslVersion` and HTTP proxies
+  have differential cases in `tests/cases.d/http.sh`; the TLS ones compare the
+  exit code only. `https://` proxies are refused, and there is no pinning.
 * Only RSA-2048 server certificates were tested against the local server;
   GitHub covers ECDSA with the system roots.
 * Windows and macOS only compile; their system certificate stores were not
