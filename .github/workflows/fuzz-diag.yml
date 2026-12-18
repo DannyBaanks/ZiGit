@@ -24,16 +24,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: zigit }
-      - name: spawn latency
+      - name: real fuzz with system stats (150 s cap)
+        env:
+          FUZZ_WATCHDOG: "30"
         run: |
           chmod +x zigit
-          grep -m1 'model name' /proc/cpuinfo; nproc; uptime; hostname
-          git --version
-          d=$(mktemp -d); cd $d; git init -q .
-          oid=$(printf 'hello\n' | git hash-object -w --stdin)
-          t() { local s=$(date +%s%N); for i in $(seq 1 50); do "$@" >/dev/null 2>&1; done; echo "$(( ($(date +%s%N) - s) / 50000000 ))ms avg x50: $*" ; }
-          t git cat-file -t $oid
-          t "$GITHUB_WORKSPACE/zigit" cat-file -t $oid
-          env -i PATH=$PATH "$GITHUB_WORKSPACE/zigit" --version >/dev/null; s=$(date +%s%N); for i in $(seq 1 50); do env -i PATH=$PATH "$GITHUB_WORKSPACE/zigit" cat-file -t $oid >/dev/null 2>&1; done; echo "$(( ($(date +%s%N) - s) / 50000000 ))ms avg x50 minimal env zigit"
-          sudo apt-get install -y -qq strace >/dev/null 2>&1 || true
-          which strace && strace -f -tt -T -o /tmp/st.txt "$GITHUB_WORKSPACE/zigit" cat-file -t $oid; sort -t'<' -k2 -rn /tmp/st.txt 2>/dev/null | awk -F'<' '{print $NF" "$0}' | sort -rn | head -8 | cut -c1-200
+          grep -m1 'model name' /proc/cpuinfo; nproc; git --version; df -h /tmp | tail -1; mount | grep -E ' / | /tmp ' | head -2
+          (vmstat 10 14 | sed 's/^/VMSTAT /' ) &
+          t0=$(date +%s)
+          timeout 150 python3 -u tests/fuzz_git_fast.py ./zigit 100000 2 4 process stream 2>&1 | grep -E 'WATCHDOG t=|fuzz_git_fast|TIMEOUT' ; echo "rc=${PIPESTATUS[0]} wall=$(( $(date +%s) - t0 ))s"
+          for f in cpu io memory; do echo "PSI $f: $(cat /proc/pressure/$f 2>/dev/null | tr '\n' ' ')"; done
+          wait
