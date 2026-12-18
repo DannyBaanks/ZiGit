@@ -7,6 +7,9 @@
 //!      Found by src/fuzz.zig; reproducer in src/fuzz_corpus/flate-toss-past-end.zlib.
 //!   3. the zlib header's FCHECK and FDICT bits were not checked (RFC 1950); zlib, and so git,
 //!      reject a stream whose header fails them.
+//!   4. `checkNextSymbol`: zlib decodes the next symbol and a match's distance code even when its
+//!      output buffer is already full (so it fails on "invalid distance code" there); this decoder
+//!      parks the match first. Used by object.inflateHeader, whose 32-byte window ends mid-match.
 //!   2. imports point at the `std` module and the vendored token.zig; upstream tests removed
 //!      (they @embedFile testdata that is not vendored).
 //! Drop this copy once the Zig version in use fixes the bug (src/fuzz_corpus/flate-toss-past-end.zlib
@@ -192,6 +195,27 @@ fn streamIndirectInner(d: *Decompress) Reader.Error!usize {
         else => |e| return e,
     };
     return 0;
+}
+
+/// ZIGIT PATCH 4. zlib's inflate, with its output buffer full, still decodes the next symbol
+/// and, for a match, its distance code (DIST state, before it checks for space); it fails there
+/// on an invalid literal/length or distance code. This decoder parks the match instead. Do the
+/// same here and report only those errors: "too far back" is zlib's MATCH state, which it does
+/// not reach with a full buffer. Consumes input; call it last.
+pub fn checkNextSymbol(d: *Decompress) !void {
+    switch (d.state) {
+        .fixed_block, .dynamic_block => {
+            var none: [0]u8 = .{};
+            var w: Writer = .fixed(&none);
+            _ = try d.streamInner(&w, .limited(0)); // decodes one symbol, writes nothing
+        },
+        else => {},
+    }
+    switch (d.state) {
+        .fixed_block_match => _ = try d.decodeDistance(@bitReverse(try d.takeIntBits(u5))),
+        .dynamic_block_match => _ = try d.decodeDistance(@intCast(try d.decodeSymbol(&d.dst_dec))),
+        else => {},
+    }
 }
 
 fn decodeLength(self: *Decompress, code_int: u5) !u16 {

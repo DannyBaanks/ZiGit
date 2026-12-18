@@ -162,6 +162,7 @@ pub fn inflateHeader(gpa: Allocator, compressed: []const u8) DecodeError!Header 
     // Each round either writes a byte, consumes input or ends: the guard only stops a
     // stream that would make no progress (none is known, the fuzzer checks for hangs).
     var rounds: usize = 0;
+    var overshot = false; // a match that straddles the window was finished: the decoder is past zlib
     while (out.end < max_header_len) : (rounds += 1) {
         if (rounds > compressed.len + 64) return error.CorruptZlib;
         // The inflater never splits a back-reference: when one is longer than the space
@@ -175,12 +176,18 @@ pub fn inflateHeader(gpa: Allocator, compressed: []const u8) DecodeError!Header 
         };
         // That call can decode past the match: zlib stops once its buffer is full, so
         // an error found after the header length never reaches git.
+        if (n == 0) overshot = true;
         if (n == 0) _ = d.reader.stream(&out, .limited(258)) catch |err| switch (err) {
             error.EndOfStream => break,
             error.ReadFailed => if (truncated(&d) or out.end >= max_header_len) break else return error.CorruptZlib,
             error.WriteFailed => unreachable,
         };
     }
+    // zlib's inflate, once its 32 bytes are full, still decodes the next symbol and, for a match,
+    // its distance code: an invalid one is an error git reports (found by the 10M fuzz run).
+    // (Not after a straddling match: zlib copies part of it and stops.)
+    if (!overshot and out.end >= max_header_len and d.state != .end)
+        d.checkNextSymbol() catch |err| if (err != error.EndOfStream) return error.CorruptZlib;
     const got = out.buffered();
     // zlib verifies the checksum when it reaches the end of the stream within the bytes asked for.
     if (d.state == .end and got.len <= max_header_len and std.hash.Adler32.hash(got) != d.container_metadata.zlib.adler) return error.CorruptZlib;
@@ -341,4 +348,36 @@ test "hex round trip and rejection" {
     try testing.expect(oid.eql(hash(.sha1, .blob, "")));
     try testing.expectError(error.InvalidOid, Oid.parseHex(.sha1, "E69DE29BB2D1D6434B8B29AE775AD8C2E48C5391"));
     try testing.expectError(error.InvalidOid, Oid.parseHex(.sha1, "e69de2"));
+}
+
+// Regression (10M fuzz run, seed 10): zlib decodes the next symbol once its 32-byte header buffer
+// is full, so an invalid distance code right there is an error for git; a match that straddles the
+// end of the window is only partly copied and what follows is never decoded.
+fn hexBytes(comptime hex: []const u8) [hex.len / 2]u8 {
+    var out: [hex.len / 2]u8 = undefined;
+    _ = std.fmt.hexToBytes(&out, hex) catch unreachable;
+    return out;
+}
+
+test "inflateHeader: invalid distance code at the 32-byte boundary is corrupt (as git)" {
+    const obj = hexBytes(
+        "78012b294a4d55303436603034303033315140617836f7d1ec4d17af397b776b" ++
+        "ae2b8fba71e8494ff044a864466a4e4ebe5e494509c33946335566ee15b757b2" ++
+        "7d0f9b563f6fcee2296e5e4045e6a6a60a45a5797ac5190c377a4b39b29fbc8c" ++
+        "d5bb7577e9123339bb9417c1fa260640a0505c9ac4308fab52ade3c089eb7206" ++
+        "a696f7cae7e55d5ff2b20f00bd48382f"
+    );
+    try std.testing.expectError(error.CorruptZlib, inflateHeader(std.testing.allocator, &obj));
+}
+
+test "inflateHeader: a match straddling the 32-byte boundary is accepted (as git)" {
+    const obj = hexBytes(
+        "78012b294a4d55303436603034303033315148657836f7d1ec4d17af397b776b" ++
+        "ae238fba71e8494ff044a964466a4e4ebe5e494509c33946335566ee15b757b2" ++
+        "7d0f9b563f6fcee2296e5e4045e6a6a60a45a5797ac5190c377a4b39b29fbc8c" ++
+        "d5bb7577e9123339bb9417c1fa260640a0505c9ac4308fab52ade3c089eb7206" ++
+        "a696f7cae7e55d5ff2b20f00bd48382f"
+    );
+    const h = try inflateHeader(std.testing.allocator, &obj);
+    try std.testing.expectEqual(@as(usize, 130), h.size);
 }
