@@ -15,7 +15,7 @@ pub fn handles(cmd: Str, args: Args) bool {
         };
         return n == 3;
     }
-    return eq(cmd, "merge") or eq(cmd, "cherry-pick") or eq(cmd, "revert") or eq(cmd, "rebase");
+    return @import("merge_commands.zig").handles(cmd) or eq(cmd, "merge") or eq(cmd, "cherry-pick") or eq(cmd, "revert") or eq(cmd, "rebase");
 }
 pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
     var r = ctx.openRepo();
@@ -33,6 +33,7 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
 fn execute(s: *ci.State, cmd: Str, args: Args) !void {
     if (refs.boolean(s.cfg.get("core", "bare"), false) and s.ctx.env.get("GIT_WORK_TREE") == null and !eq(cmd, "read-tree")) return s.fatal("this operation must be run in a work tree", .{});
     if (eq(cmd, "read-tree")) return @import("merge_tree.zig").read(s, args);
+    if (@import("merge_commands.zig").handles(cmd)) return @import("merge_commands.zig").run(s, cmd, args);
     if (eq(cmd, "merge")) return merge(s, args);
     if (eq(cmd, "rebase")) return @import("sequencer_rebase.zig").run(s, args);
     return @import("sequencer.zig").run(s, cmd, args);
