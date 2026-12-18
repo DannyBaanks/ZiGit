@@ -1,0 +1,84 @@
+name: fuzz-10m
+
+# Differential fuzz of loose-object reading against real git:
+# 100 shards x 100,000 inputs = 10,000,000 inputs (3 checks each).
+# Oracle = the runner's own git (ubuntu-24.04). Every shard prints one summary
+# line; the final job re-derives the totals from those lines.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fuzz-10m-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SHARDS: "100"
+  INPUTS_PER_SHARD: "100000"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - run: zig build -Doptimize=ReleaseSafe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zigit
+          path: zig-out/bin/zigit
+          retention-days: 3
+
+  fuzz:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON('[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zigit
+      - name: fuzz shard
+        run: |
+          chmod +x zigit
+          mkdir -p out
+          git --version | tee out/git-version.txt
+          nproc
+          # seed = shard+1 (distinct per shard); 4 workers = runner vCPUs
+          set +e
+          python3 tests/fuzz_git_fast.py ./zigit "$INPUTS_PER_SHARD" $(( ${{ matrix.shard }} + 1 )) 4 process stream | tee out/result.txt
+          rc=${PIPESTATUS[0]}
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.shard }}
+          path: |
+            out/
+            fuzz-failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  summary:
+    needs: fuzz
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - name: totals
+        run: |
+          set -o pipefail
+          total=$(( SHARDS * INPUTS_PER_SHARD ))
+          python3 tests/fuzz_ci_summary.py "$total" "$SHARDS" $(find results -name result.txt | sort) | tee -a "$GITHUB_STEP_SUMMARY"

@@ -123,7 +123,7 @@ Notes:
    binaries with a 13-key env (PATH, LANG, LC_ALL, TZ, HOME, GIT_*). cat-file
    on loose objects depends on none of the dropped variables; the oracle is
    unchanged. Same effect with zero code change: run the existing
-   `tests/fuzz_git.py` under `env -i PATH=<PATH> HOME=… TMPDIR=…`.
+   `tests/fuzz_git.py` under `env -i PATH=… HOME=… TMPDIR=…`.
 3. **ReleaseSafe build for the fuzz stage** (`zig build -Doptimize=ReleaseSafe`):
    measurement only in this clone; gate defaults on main untouched.
 
@@ -181,3 +181,34 @@ No 10M campaign was launched (per instructions).
   `tests/fuzzperf_strace.sh`, `tests/fuzzperf_threads.sh` — startup/env/syscall
   diagnostics (validated in this run; results in raw/).
 - Raw outputs: `docs/fuzzperf/raw/` (f0-*, f1-*, f2-*, f4-*, f5-*).
+
+## Worker sweep (62 points, 31 configs x ascending + descending pass)
+
+Raw table: `docs/fuzzperf/sweep.tsv` (wall, checks/s, cgroup peak RSS incl.
+descendants, swap, OOM, load, CPU pressure; a point is flagged `noisy` if the
+machine was not calm). All 62 points: status ok, no OOM, no swap, none noisy;
+every run reported the same verdict counts as the serial harness. Machine: 12
+cores, ReleaseSafe zigit, 10000 inputs (30000 checks) per point.
+
+- Process workers saturate around 8-16 (~3400-3900 checks/s); going to 256
+  gives no extra speed (peak 840 MB at 256, so memory is not the limit).
+- Thread workers are slower and more variable (~2000 checks/s) but use far
+  less memory (~190-210 MB at 256).
+- Serial (1 worker) ~210-390 checks/s: the parallel harness is ~10x faster.
+- Two passes differ by up to ~30% on the same point (e.g. process:stream:32
+  3756 vs 2664): single-point ranking is within noise; read the plateau, not
+  the maximum. This does not distinguish configs beyond "8-16 process workers".
+- Timeouts of the git/zigit oracle are retried once, then counted as
+  `TIMEOUT` (exit 2), never as a bug and never dropped.
+
+Scripts: `tests/fuzz_git_fast.py` (executor process|thread, mode slices|stream),
+`tests/fuzzperf_sweep.py`, `tests/fuzzperf_selftest.py` (synthetic bug detected
+in 4 configs; the aggregator rejects repeated/missing ids), `tests/fuzz_ci_summary.py`.
+
+## CI: 10M inputs
+
+`.github/workflows/fuzz-10m.yml`: 100 shards x 100,000 inputs (seed = shard+1),
+3 checks each, 4 process workers per runner, oracle = the runner's git
+(`git --version` is saved per shard). Totals are re-derived from each shard's
+summary line; the run fails on any bug, timeout, repeated seed or wrong total.
+Not yet run on GitHub at the time of writing.

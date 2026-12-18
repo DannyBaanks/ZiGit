@@ -10,7 +10,10 @@ Oracle-preserving changes vs fuzz_git.py:
   - workers only add concurrency: worker w owns a private copy of the fixture
     repo (built once by git, then copied), so object-file mutation is exclusive.
 
-Usage: tests/fuzz_git_fast.py ZIGIT [ITERATIONS] [SEED] [WORKERS]
+Usage: tests/fuzz_git_fast.py ZIGIT [ITERATIONS] [SEED] [WORKERS] [EXECUTOR] [MODE]
+  EXECUTOR process (default) | thread      MODE slices (default, pre-generates every input) | stream
+  stream generates lazily in the same rng order, keeps at most 2*WORKERS batches in flight and records one
+verdict byte per input id; a single aggregator rejects duplicated, missing or incomplete ids.
 Exit 1 if any BUG; failing inputs kept under $ZIGIT_FUZZ_KEEP (default ./fuzz-failures).
 """
 import os
@@ -21,12 +24,16 @@ import sys
 import tempfile
 import zlib
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
+import threading
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 
 ZIGIT = os.path.realpath(sys.argv[1])
 ITERS = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 20261217
 WORKERS = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+EXECUTOR = sys.argv[5] if len(sys.argv) > 5 else "process"
+MODE = sys.argv[6] if len(sys.argv) > 6 else "slices"
+assert EXECUTOR in ("process", "thread") and MODE in ("slices", "stream"), "bad EXECUTOR/MODE"
 KEEP = os.environ.get("ZIGIT_FUZZ_KEEP", "fuzz-failures")
 
 STRICTER = {
@@ -53,9 +60,22 @@ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE"):
     ENV.pop(k, None)
 
 
+class CheckTimeout(Exception):
+    pass
+
+
 def run(cmd, cwd, stdin=None):
-    p = subprocess.run(cmd, cwd=cwd, env=ENV, input=stdin, capture_output=True, timeout=30)
-    return p.returncode, p.stdout, p.stderr
+    for attempt in (0, 1):
+        try:
+            p = subprocess.run(cmd, cwd=cwd, env=ENV, input=stdin, capture_output=True, timeout=30)
+            return p.returncode, p.stdout, p.stderr
+        except subprocess.TimeoutExpired:
+            if attempt:
+                raise CheckTimeout(cmd[0])
+            _tl.retries = getattr(_tl, "retries", 0) + 1
+
+
+_tl = threading.local()
 
 
 def build_repo(path, fmt):
@@ -127,97 +147,184 @@ def mutate(rng, original):
     return zlib.compress(hdr + b"\0" + payload, rng.choice([0, 1, 6, 9])), tag
 
 
-def gen_inputs(root, iters, seed):
-    """Master: replay the exact serial rng stream; return per-input work items."""
+def make_repos(root, fmt_repo_src=None):
+    """Private repo copies for the calling thread (a process worker has one thread of its own)."""
+    key = f"w{os.getpid()}-{threading.get_ident()}"
+    repos = {}
+    for fmt in ("sha1", "sha256"):
+        dst = os.path.join(root, f"{key}-{fmt}")
+        if not os.path.isdir(dst):
+            shutil.copytree(os.path.join(root, fmt), dst)
+        repos[fmt] = dst
+    return repos
+
+
+def check_item(repos, item, stats, stricter, bugs):
+    """Run the three cat-file checks for one input; return its worst verdict code (1 same, 2 stricter, 3 bug, 4 timeout)."""
+    (i, fmt, _src_repo, oid, original, data, how) = item
+    repo = repos[fmt]
+    p = obj_path(repo, oid)
+    os.chmod(p, 0o644)
+    with open(p, "wb") as f:
+        f.write(data)
+    code = 1
+    try:
+        for opt in ("-t", "-s", "-p"):
+            try:
+                g = run(["git", "cat-file", opt, oid], repo)
+                z = run([ZIGIT, "cat-file", opt, oid], repo)
+            except CheckTimeout as e:
+                stats["TIMEOUT"] += 1
+                bugs.append(f"{i:05d}-{fmt}-{how}-{opt[1]}: TIMEOUT of {e} after one retry (not a verdict)")
+                code = max(code, 4)
+                continue
+            if g[0] == 0 and z[0] == 0:
+                verdict = "same" if g[1] == z[1] else "BUG: stdout differs"
+            elif g[0] != 0 and z[0] != 0:
+                verdict = "same"
+            elif z[0] == 0:
+                verdict = "BUG: zigit accepted what git rejects"
+            else:
+                cls = next((c for frag, c in STRICTER.items() if frag.encode() in z[2]), None)
+                verdict = "stricter" if cls else "BUG: zigit rejected with an undocumented error"
+                if cls:
+                    stricter[cls] += 1
+            stats[verdict.split(":")[0]] += 1
+            code = max(code, 3 if verdict.startswith("BUG") else 2 if verdict == "stricter" else 1)
+            if verdict.startswith("BUG"):
+                name = f"{i:05d}-{fmt}-{how}-{opt[1]}.zobj"
+                with open(os.path.join(KEEP, name), "wb") as f:
+                    f.write(data)
+                bugs.append(f"{name}: {verdict} (git rc={g[0]} zigit rc={z[0]}) "
+                            f"git:{g[2][:120]!r} zigit:{z[2][:120]!r} "
+                            f"git out:{g[1][:60]!r} zigit out:{z[1][:60]!r}")
+    finally:
+        with open(p, "wb") as f:
+            f.write(original)
+        os.chmod(p, 0o444)
+    return code
+
+
+def worker(args):
+    """slices mode: a contiguous slice of pre-generated items against a private repo copy."""
+    wid, root, slice_ = args
+    repos = make_repos(root)
+    stats, stricter, bugs, codes = Counter(), Counter(), [], []
+    for item in slice_:
+        codes.append((item[0], check_item(repos, item, stats, stricter, bugs)))
+    for r in repos.values():
+        shutil.rmtree(r, ignore_errors=True)
+    return stats, stricter, bugs, codes, getattr(_tl, "retries", 0)
+
+
+def batch_worker(args):
+    """stream mode: one small batch; repo copies live for the life of the worker thread/process."""
+    root, batch = args
+    repos = make_repos(root)
+    _tl.retries = 0
+    stats, stricter, bugs, codes = Counter(), Counter(), [], []
+    for item in batch:
+        codes.append((item[0], check_item(repos, item, stats, stricter, bugs)))
+    return stats, stricter, bugs, codes, _tl.retries
+
+
+def iter_inputs(root, iters, seed):
+    """Lazy version of gen_inputs: same rng stream, one item at a time."""
     rng = random.Random(seed)
     repos = {}
     for fmt in ("sha1", "sha256"):
         path = os.path.join(root, fmt)
         repos[fmt] = (path, build_repo(path, fmt))
-    items = []
     for i in range(iters):
         fmt = "sha1" if i % 2 == 0 else "sha256"
         repo, oids = repos[fmt]
         oid = rng.choice(oids)
-        p = obj_path(repo, oid)
-        with open(p, "rb") as f:
+        with open(obj_path(repo, oid), "rb") as f:
             original = f.read()
         data, how = mutate(rng, original)
-        items.append((i, fmt, repo, oid, original, data, how))
-    return items, repos
+        yield (i, fmt, repo, oid, original, data, how)
 
 
-def worker(args):
-    """Runs a contiguous slice of pre-generated items against a private repo copy."""
-    wid, root, slice_ = args
-    repos = {}
-    for fmt in ("sha1", "sha256"):
-        src = os.path.join(root, fmt)
-        dst = os.path.join(root, f"w{wid}-{fmt}")
-        shutil.copytree(src, dst)
-        repos[fmt] = dst
-    stats, stricter, bugs = Counter(), Counter(), []
-    for (i, fmt, _src_repo, oid, original, data, how) in slice_:
-        repo = repos[fmt]
-        p = obj_path(repo, oid)
-        os.chmod(p, 0o644)
-        with open(p, "wb") as f:
-            f.write(data)
-        try:
-            for opt in ("-t", "-s", "-p"):
-                g = run(["git", "cat-file", opt, oid], repo)
-                z = run([ZIGIT, "cat-file", opt, oid], repo)
-                if g[0] == 0 and z[0] == 0:
-                    verdict = "same" if g[1] == z[1] else "BUG: stdout differs"
-                elif g[0] != 0 and z[0] != 0:
-                    verdict = "same"
-                elif z[0] == 0:
-                    verdict = "BUG: zigit accepted what git rejects"
-                else:
-                    cls = next((c for frag, c in STRICTER.items() if frag.encode() in z[2]), None)
-                    verdict = "stricter" if cls else "BUG: zigit rejected with an undocumented error"
-                    if cls:
-                        stricter[cls] += 1
-                stats[verdict.split(":")[0]] += 1
-                if verdict.startswith("BUG"):
-                    name = f"{i:05d}-{fmt}-{how}-{opt[1]}.zobj"
-                    with open(os.path.join(KEEP, name), "wb") as f:
-                        f.write(data)
-                    bugs.append(f"{name}: {verdict} (git rc={g[0]} zigit rc={z[0]}) "
-                                f"git:{g[2][:120]!r} zigit:{z[2][:120]!r} "
-                                f"git out:{g[1][:60]!r} zigit out:{z[1][:60]!r}")
-        finally:
-            with open(p, "wb") as f:
-                f.write(original)
-            os.chmod(p, 0o444)
-    for fmt in ("sha1", "sha256"):
-        shutil.rmtree(repos[fmt], ignore_errors=True)
-    return stats, stricter, bugs
+def gen_inputs(root, iters, seed):
+    items = list(iter_inputs(root, iters, seed))
+    return items, None
+
+
+class Aggregator:
+    """The only place results are merged: one verdict byte per input id, checked for dups/gaps."""
+    def __init__(self, n):
+        self.n, self.seen = n, bytearray(n)
+        self.stats, self.stricter, self.bugs, self.retries, self.errors = Counter(), Counter(), [], 0, []
+
+    def add(self, res):
+        s, st, b, codes, retries = res
+        self.stats += s
+        self.stricter += st
+        self.bugs.extend(b)
+        self.retries += retries
+        for i, code in codes:
+            if not 0 <= i < self.n:
+                self.errors.append(f"id {i} out of range")
+            elif self.seen[i]:
+                self.errors.append(f"id {i} reported twice")
+            else:
+                self.seen[i] = code
+
+    def finish(self):
+        missing = self.seen.count(0)
+        if missing:
+            self.errors.append(f"{missing} ids never reported (first: {self.seen.index(0)})")
+        return self.errors
+
+
+def executor(n):
+    return ThreadPoolExecutor(max_workers=n) if EXECUTOR == "thread" else ProcessPoolExecutor(max_workers=n)
 
 
 def main():
     root = tempfile.mkdtemp(prefix="zigit-fuzzfast.")
     os.makedirs(KEEP, exist_ok=True)
-    stats, stricter, bugs = Counter(), Counter(), []
+    n = max(1, WORKERS)
+    agg = Aggregator(ITERS)
     try:
-        items, repos = gen_inputs(root, ITERS, SEED)
-        n = max(1, WORKERS)
-        slices = [(w, root, items[w::n]) for w in range(n)]
-        with ProcessPoolExecutor(max_workers=n) as ex:
-            for s, st, b in ex.map(worker, slices):
-                stats += s
-                stricter += st
-                bugs.extend(b)
+        if MODE == "slices":
+            items, _ = gen_inputs(root, ITERS, SEED)
+            slices = [(w, root, items[w::n]) for w in range(n)]
+            with executor(n) as ex:
+                for res in ex.map(worker, slices):
+                    agg.add(res)
+        else:
+            BATCH, max_inflight = 32, 2 * n
+            inflight = set()
+            with executor(n) as ex:
+                batch = []
+                for item in iter_inputs(root, ITERS, SEED):
+                    batch.append(item)
+                    if len(batch) == BATCH:
+                        inflight.add(ex.submit(batch_worker, (root, batch)))
+                        batch = []
+                        while len(inflight) >= max_inflight:
+                            done, inflight = wait(inflight, return_when=FIRST_COMPLETED)
+                            for f in done:
+                                agg.add(f.result())
+                if batch:
+                    inflight.add(ex.submit(batch_worker, (root, batch)))
+                for f in inflight:
+                    agg.add(f.result())
     finally:
         shutil.rmtree(root, ignore_errors=True)
-
-    print(f"fuzz_git_fast seed={SEED} inputs={ITERS} checks={sum(stats.values())} workers={WORKERS} "
-          f"same={stats['same']} stricter={stats['stricter']} bugs={stats['BUG']}")
-    for cls, c in sorted(stricter.items()):
+    errors = agg.finish()
+    stats = agg.stats
+    print(f"fuzz_git_fast seed={SEED} inputs={ITERS} checks={sum(v for k, v in stats.items() if k != 'TIMEOUT')} workers={WORKERS} "
+          f"same={stats['same']} stricter={stats['stricter']} bugs={stats['BUG']} timeouts={stats['TIMEOUT']} "
+          f"retries={agg.retries} executor={EXECUTOR} mode={MODE}")
+    for cls, c in sorted(agg.stricter.items()):
         print(f"  stricter ({cls}): {c}")
-    for b in bugs[:30]:
+    for b in sorted(agg.bugs)[:30]:
         print("  " + b)
-    sys.exit(1 if bugs else 0)
+    for e in errors[:10]:
+        print("  AGGREGATOR ERROR: " + e)
+    sys.exit(1 if stats["BUG"] else 2 if (stats["TIMEOUT"] or errors) else 0)
 
 
 if __name__ == "__main__":
