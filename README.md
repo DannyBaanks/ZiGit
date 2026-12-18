@@ -20,6 +20,7 @@ Git reimplementado en Zig 0.16, sin dependencias, con cada capacidad probada con
 <a href="#inicio-rápido">Inicio rápido</a> &middot;
 <a href="#cómo-se-verifica">Cómo se verifica</a> &middot;
 <a href="#estado">Estado</a> &middot;
+<a href="#qué-ya-hace">Qué hace y qué no</a> &middot;
 <a href="#guías">Guías</a> &middot;
 <a href="CAPABILITIES.md">Capacidades</a> &middot;
 <a href="LEDGER.md">Ledger</a>
@@ -107,26 +108,62 @@ Los binarios de Windows y macOS se compilan en cada fase, pero las suites solo s
 | `zig build faults` | Escrituras de objetos, refs, índice y transporte bajo `ENOSPC`/`EIO` inyectados en llamadas al sistema | `strace` |
 | `zig build upstream` | Scripts oficiales de git 2.43.0 sin modificar, con ZiGit en lugar de git en los comandos de cada área | git 2.43.0 compilado |
 | `zig build selfhost` | ZiGit clona, reempaqueta y mantiene su propia historia; `git fsck --full --strict` la revisa | git |
-| `python3 tests/fuzz_git.py zig-out/bin/zigit 10000 <semilla>` | Objetos corruptos o aleatorios leídos por ZiGit y por git | Python 3, git |
+| `python3 tests/fuzz_git_fast.py zig-out/bin/zigit 10000 <semilla> 4` | Objetos corruptos o aleatorios leídos por ZiGit y por git, con 4 procesos en paralelo y los mismos veredictos que `tests/fuzz_git.py` (serial) | Python 3, git |
+| `zig build tls` | Clones HTTPS contra un servidor local con CA propia, comparados con git | Python 3, git |
 
 Cada caso se ejecuta con `LC_ALL=C`, `TZ=UTC`, identidad y fechas fijas y sin configuración global. Los casos `known` son divergencias documentadas: si una deja de divergir, la suite falla para que se actualice.
 
 ## Estado
 
-Última corrida verificada: commit `8afc399`, 2026-12-17, Linux x86_64. Cifras copiadas de los logs de esa corrida; el historial completo está en [`LEDGER.md`](LEDGER.md).
+Última corrida completa de las compuertas: commit `2ea41d18`, 2026-12-17, Linux x86_64. Cifras copiadas de los logs de esa corrida; el historial completo está en [`LEDGER.md`](LEDGER.md).
 
 | Compuerta | Resultado |
 |---|---|
-| Suite diferencial | 1557 pasan, 0 fallan, 4 divergencias conocidas |
-| Fallos inyectados | 433 pasan, 0 fallan |
-| Tests oficiales de git 2.43.0 | 235 de 999 scripts; 10919 tests pasan, 0 fallan, 2448 saltados con motivo |
-| Fuzz contra git | 3 semillas x 10000 entradas, 0 bugs |
+| Suite diferencial | 1655 pasan, 0 fallan, 4 divergencias conocidas |
+| Fallos inyectados | 506 pasan, 0 fallan |
+| Tests oficiales de git 2.43.0 | 258 de 999 scripts; 11417 tests pasan, 0 fallan, 2488 saltados con motivo |
+| Fuzz contra git | 3 semillas x 10000 entradas (30000 comprobaciones cada una), 0 bugs |
 | Autoalojamiento | PASS (repack + `git fsck --full --strict`) |
+| TLS contra servidor local con CA propia | 10 casos, mismo resultado que git salvo la divergencia de IP descrita abajo |
 | Compilación cruzada | x86_64-windows, aarch64-macos y aarch64-linux compilan |
 
-ZiGit responde a 112 de los comandos de git 2.43. Lo que falta está en [`CAPABILITIES.md`](CAPABILITIES.md). Casi todo es periférico: puentes con svn, cvs y p4, interfaces gráficas, `send-email`, firmas (`verify-commit`, `verify-tag`), `mergetool`/`difftool`, `credential-cache`, y `fetch-pack`/`send-pack` como comandos sueltos.
+El workflow [`fuzz-10m`](.github/workflows/fuzz-10m.yml) repite el fuzz en GitHub Actions con 10 millones de entradas (100 tandas de 100 000, 3 comprobaciones por entrada) y falla ante cualquier bug, timeout o total incorrecto. Sus resultados están en la pestaña Actions; este README no copia cifras de una corrida que no ha terminado.
 
-En casi todo sigue siendo más lento que git. Las mediciones de la fase 12 se tomaron con el disco saturado y no cuentan como mejora hasta repetirlas con la máquina tranquila.
+### Qué ya hace
+
+ZiGit reconoce 138 de los 155 comandos de la instalación de git 2.43.0 usada como oráculo (medido corriendo `zigit <cmd> -h` con cada nombre de `git --list-cmds=main,nohelpers`). "Reconoce" significa que el comando existe y responde; la paridad de cada opción se mide con las suites de arriba, y cada capacidad parcial figura como tal en [`CAPABILITIES.md`](CAPABILITIES.md).
+
+- **Almacenamiento:** objetos sueltos y packs (lectura y escritura), SHA-1 y SHA-256, refs con reflog, índice v2 a v4, `gc`, `repack`, `fsck`, MIDX, commit-graph.
+- **Árbol de trabajo e historia:** `add`, `commit`, `status`, `checkout`, `switch`, `restore`, `reset`, `worktree`, `sparse-checkout`, `log`, `blame`, `bisect`, `describe`, `notes`, `stash`.
+- **Integración:** `merge` (ort, octopus, resolve, ours, subtree), `rebase`, `cherry-pick`, `revert`, `rerere`.
+- **Parches y exportación:** `diff`, `apply`, `am`, `format-patch`, `archive`, `bundle`, `fast-import`, `fast-export`.
+- **Red:** `clone`, `fetch`, `pull`, `push` (con `push.default`) por ruta local, `git://`, SSH y HTTP(S) inteligente; `daemon`, `http-backend`, `upload-pack`, `receive-pack`, `send-pack`, `fetch-pack`, `upload-archive`, `git-shell`, helpers `ext::` y `fd::`.
+- **Credenciales y firma:** `credential` con `credential-store` y `credential-cache`; firmar y verificar commits y tags (OpenPGP, SSH, X.509 según `gpg.format`); `mailmap`, hooks, `mergetool`, `difftool`, `request-pull`.
+- **Submódulos y herramientas:** `submodule` con recursión, `filter-branch`, `quiltimport`, `bugreport`, `imap-send`.
+- **HTTPS con CA propia:** `GIT_SSL_CAINFO`, `http.sslCAInfo`, `GIT_SSL_CAPATH`, `http.sslCAPath`, TLS 1.2 y 1.3; rechaza CA ajena, nombre incorrecto y certificado caducado igual que git.
+
+### Qué aún no hace
+
+- **Comandos ausentes (17 de los 155):** `http-fetch` y `http-push` (HTTP tonto), `instaweb`, las estrategias de fusión como comandos sueltos (`merge-octopus`, `merge-recursive*`, `merge-resolve`, `merge-subtree`; se usan con `merge -s`), los helpers `remote-*` como ejecutables sueltos (`ext::` y `fd::` sí funcionan por URL) y `pickaxe` y `subtree`. Tampoco hay puentes con svn, cvs ni p4, interfaces gráficas ni `send-email`, que además dependen de perl o tcl.
+- **Red:** sin HTTP tonto, proxy ni cookies; sin certificados de cliente (`http.sslCert`, `http.sslKey`), `http.sslVersion` ni ajustes por URL. `http.sslVerify=false` y `GIT_SSL_NO_VERIFY` se rechazan con un error explícito en vez de ignorarse. Conectar a un servidor por dirección IP falla aunque el certificado la declare: la verificación de Zig solo compara nombres DNS, así que rechaza de más, nunca acepta de más.
+- **Hooks:** el hook `pre-push` no se ejecuta con `send-pack`.
+- **Firmas:** la firma OpenPGP con clave privada y la X.509 no están probadas de punta a punta.
+- **Rebase, merge y mantenimiento:** según `CAPABILITIES.md`, sin bases virtuales recursivas en `merge-tree`, sin REUC en el índice, sin bitmaps ni cruft packs, y los clones superficiales o parciales de submódulos están abiertos.
+- **Escala:** el pack de un clon se decodifica entero en memoria con tope de 256 MiB, así que no clona historias grandes.
+- **Plataformas:** Windows y macOS compilan pero sus suites no se han ejecutado.
+- **Rendimiento:** en casi todo sigue siendo más lento que git (de 5 a 20 veces según la fase 10). Las mediciones de la fase 12 se tomaron con el disco saturado y no cuentan como mejora.
+
+### Dónde es más estricto que git
+
+En estos casos ZiGit rechaza un objeto que git acepta. Es deliberado, no un fallo, y está documentado para que cualquier diferencia nueva se note:
+
+| Caso | git | ZiGit |
+|---|---|---|
+| Objeto cuyo contenido no coincide con su nombre (hash) | lo imprime | falla (`corrupt.hash-mismatch`) |
+| Encabezado que declara más bytes de los que hay, o contenido más largo de lo declarado | imprime lo que hay y sale con 0 | falla (`corrupt.size-too-big`, `corrupt.trailing-garbage`) |
+| Bytes después del stream zlib | no mira más allá en blobs | los rechaza en todos los tipos (`corrupt.zlib-trailing-blob`) |
+
+Además, la lectura valida el zlib completo (FCHECK, adler32), el encabezado, el tamaño y el hash. En el fuzz, entre el 9 % y el 10 % de las comprobaciones caen en estas tres clases (2756, 2866 y 2768 de 30000 en las semillas 1, 2 y 3) y el resto da el mismo resultado que git. Esas comprobaciones se cuentan como "más estrictas", no como coincidencias; un rechazo con un error distinto de los tres documentados se cuenta como bug. Aparte, `commit-tree` sin fecha explícita usa la zona `+0000` donde git usa la zona local. `-t` y `-s` leen solo el encabezado, como git, y por eso no ven la corrupción posterior.
 
 <a id="guías"></a>
 
@@ -166,7 +203,9 @@ zig build upstream                       # o: zig build upstream -- /otra/ruta/g
 | Historia | `log`, `show`, `rev-list`, `blame`, `bisect`, `describe`, `shortlog`, `notes`, `range-diff` | `docs/f8`, `docs/f11`, `docs/f12` |
 | Integración | `merge` (estrategias ort, octopus, resolve, ours y subtree), `rebase`, `cherry-pick`, `revert`, `rerere`, `stash` | `docs/f5`, `docs/f9`, `docs/f12/merge2.md` |
 | Parches | `diff`, `apply`, `am`, `format-patch`, `patch-id`, `interpret-trailers` | `docs/f4`, `docs/f11` |
-| Red | `clone`, `fetch`, `pull`, `push`, `ls-remote`, `daemon`, `http-backend`, `upload-pack`, `receive-pack`, `credential` | `docs/f7`, `docs/f12/net.md` |
+| Red | `clone`, `fetch`, `pull`, `push`, `ls-remote`, `daemon`, `http-backend`, `upload-pack`, `receive-pack`, `send-pack`, `fetch-pack`, `upload-archive`, `git-shell`, `credential` (store y cache) | `docs/f7`, `docs/f12/net.md`, `docs/f13/wire.md`, `docs/f13/tls.md` |
+| Firma y revisión | firmar y verificar commits y tags, `mailmap`, `mergetool`, `difftool`, `request-pull` | `docs/f13/sign.md` |
+| Herramientas | `filter-branch`, `quiltimport`, `bugreport`, `imap-send` | `docs/f13/tools.md` |
 | Submódulos | `submodule` y recursión en clone, fetch, push, status y diff | `docs/f12/sub.md` |
 | Exportación | `archive`, `bundle`, `fast-import`, `fast-export`, `replace` | `docs/f11` |
 
@@ -202,9 +241,10 @@ La lista completa, con lo parcial y lo que falta, está en [`CAPABILITIES.md`](C
 | Lo que escribe ZiGit es un repositorio válido para git | DEMONSTRATED | `zig build selfhost`, `git fsck --full --strict` |
 | Los comandos cubiertos se comportan como git 2.43 | DEMONSTRATED en los casos y scripts listados | `zig build diff`, `zig build upstream` |
 | Las escrituras sobreviven a disco lleno y a errores de E/S | DEMONSTRATED en Linux, en los casos de `tests/faults.sh` | `zig build faults` |
-| El lector de objetos no acepta lo que git rechaza | DEMONSTRATED, con clases más estrictas documentadas | `tests/fuzz_git.py`, `CAPABILITIES.md` |
+| El lector de objetos no acepta lo que git rechaza | DEMONSTRATED, con clases más estrictas documentadas | `tests/fuzz_git_fast.py`, `CAPABILITIES.md` |
 | Funciona en Windows y macOS | NOT_DEMONSTRATED: compila, no se ejecutó | compilación cruzada |
-| TLS real, HTTP contra servidores externos, `credential-cache` | NOT_DEMONSTRATED | `docs/f12/net.md` |
+| HTTPS con CA propia, TLS 1.2 y 1.3, rechazo de certificados malos | DEMONSTRATED contra un servidor local, 10 casos | `zig build tls`, `docs/f13/tls.md` |
+| HTTPS por IP, certificados de cliente, proxy, servidores externos distintos de GitHub | NOT_DEMONSTRATED | `docs/f13/tls.md` |
 | Rendimiento comparable a git | NOT_DEMONSTRATED: sigue siendo más lento | `docs/f12/perf.md` |
 
 </details>
