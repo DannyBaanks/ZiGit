@@ -76,6 +76,13 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 - `tests/upstream/run.sh` dirige cada comando nuevo a ZiGit solo en los scripts de su área; el resto los prepara git.
 - Totales de la última corrida en `LEDGER.md`.
 
+## Gates F13 (integrados 2026-12-17)
+
+- Wire: `credential-cache`, `send-pack` y `fetch-pack` sueltos con profundidad, `upload-archive`, `git-shell`, helpers remotos `ext::` y `fd::` (`fd::` se rechaza en Windows) (`docs/f13/wire.md`). Abierto: `stateless-connect`, import/export y marks de helpers; HTTP tonto, proxy, cookies y TLS configurable.
+- Firma y revisión: firmar y verificar commits y tags (OpenPGP, SSH, X.509 según `gpg.format`), mailmap, hooks, `mergetool`/`difftool`, `request-pull` (`docs/f13/sign.md`). Abierto: firma OpenPGP con clave privada y X.509 sin probar; el hook `pre-push` no corre con `send-pack`.
+- Herramientas: `filter-branch`, `quiltimport`, `bugreport` con ZIP de diagnóstico, `imap-send` por túnel local (`docs/f13/tools.md`). Abierto: codificaciones raras, injertos y recorridos complejos limitados por ruta.
+- Totales de la última corrida en `LEDGER.md`.
+
 ## Gates F12 (integrados 2026-12-17)
 
 - Red: SSH, `git://` (`daemon`), smart HTTP(S) cliente y `http-backend` CGI, `credential` fill/approve/reject con cadenas de helpers y `credential-store` (`docs/f12/net.md`). Abierto: HTTP tonto, proxy, cookies, TLS configurable, `credential-cache`, `fetch-pack`/`send-pack` sueltos.

@@ -154,3 +154,20 @@ Presupuesto piloto sugerido: 300 USD, no autorizado como gasto. Checkpoint al ll
   - Las mediciones de perf se tomaron con presión de IO de ~47 %: no se publican como mejora.
 - Resultado verificado en `8afc399f` (F12 completa): `zig build test` ok; diff pass=1557 fail=0 known=4; faults pass=433 fail=0; selfhost PASS (stress repack + fsck); upstream 235 scripts, 10919 passed, 0 failed, 2448 skipped; compila para x86_64-windows, aarch64-macos y aarch64-linux. `tests/fuzz_git.py` semillas 1-3 x 10000, 0 bugs (stricter 2756/2866/2768).
 - Sin verificar: TLS real, cliente HTTP contra servidores externos, `credential-cache`, `send-pack`/`fetch-pack` sueltos; hang ocasional de `clone` HTTP v2 con redirección (1 de 6) pendiente para F13.
+
+## 2026-12-17 · sesión 9 · noche autónoma: F13 (wire, firma y herramientas)
+
+- Coordinador: Claude Opus 5.5 en Claude Code. Tres workers vía swarm-ext, cada uno en su clon desde `8afc399f`, con tope `systemd-run MemoryHigh=3G MemoryMax=4G`; entregaron bundles.
+- Tokens de los workers (del `usage` de su log de swarm-ext; solo se cuentan turnos con `usage` registrado):
+  - f13-sign: 24.994.266 de entrada (24.530.785 en caché), 61.776 de salida (5.135 de razonamiento).
+  - f13-tools: 15.869.290 de entrada (15.699.372 en caché), 40.699 de salida (3.122 de razonamiento).
+  - f13-wire: tres lanzamientos; solo el último (`T164331`) registró `usage`: 4.176.638 de entrada (4.104.145 en caché), 12.643 de salida (840 de razonamiento). El total real es mayor.
+  - Tokens del coordinador: el agente no los ve; completar con `/cost`.
+- Merges: `4d64f78c` wire (`credential-cache`, `send-pack`/`fetch-pack` con profundidad, `upload-archive`, `git-shell`, helpers `ext::` y `fd::`; `docs/f13/wire.md`), `1d11f4c6` sign (firma y verificación de commits y tags, mailmap, hooks, `mergetool`/`difftool`, `request-pull`; `docs/f13/sign.md`), `fab675df` tools (`filter-branch`, `quiltimport`, `bugreport` con ZIP de diagnóstico, `imap-send` por túnel local; `docs/f13/tools.md`).
+- Fallos de integración:
+  - sign y tools chocaron en `tests/faults.sh`, `tests/upstream/run.sh` y `skips.txt` (y sign también en `src/cmd_transport.zig`): se unieron los dos lados a mano y `skips.txt` se comprobó sin faltantes ni duplicados (2528 y 2531 entradas). Decisión: el hook `pre-push` no corre con `send-pack`.
+  - Windows no compilaba: `fd::` en `src/wire_helper.zig` usa descriptores POSIX. Ahora se rechaza con error de «no soportado» en Windows (`8c434be3`).
+  - La corrida completa de upstream destapó un único fallo, t0301.43 (`credential-cache` con el directorio del socket alcanzado por un enlace simbólico): se acepta (`b3aafb90`).
+  - El hang de `clone` HTTP v2 con redirección (1 de 6 en F12) ya no aparece: 5 vueltas x 24 combinaciones TCP reales = 120/120.
+- Resultado verificado en `b3aafb90` (F13 completa): `zig build test` ok; diff pass=1655 fail=0 known=4; faults pass=506 fail=0; selfhost PASS (stress repack + fsck); upstream 258 scripts, 11417 passed, 0 failed, 2488 skipped; compila para x86_64-windows, aarch64-macos y aarch64-linux. `tests/fuzz_git.py` semillas 1-3 x 10000 (30000 comprobaciones cada una), 0 bugs (stricter 2756/2866/2768).
+- Sin verificar: TLS real, cliente HTTP contra servidores externos, protocolo completo de helpers remotos (`stateless-connect`, import/export y marks siguen abiertos), firma OpenPGP con clave privada y X.509, ejecución en Windows y macOS (solo compilan). Sigue siendo más lento que git.
