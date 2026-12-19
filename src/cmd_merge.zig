@@ -8,6 +8,7 @@ fn eq(x: Str, y: Str) bool {
     return std.mem.eql(u8, x, y);
 }
 pub fn handles(cmd: Str, args: Args) bool {
+    if (eq(cmd, "merge-tree")) return true;
     if (eq(cmd, "read-tree") and @import("cmd_checkout.zig").mergeArgs(args)) {
         var n: usize = 0;
         for (args) |arg| if (!std.mem.startsWith(u8, arg, "-")) {
@@ -31,6 +32,7 @@ pub fn run(ctx: *Ctx, cmd: Str, args: Args) void {
     ctx.exit(s.code);
 }
 fn execute(s: *ci.State, cmd: Str, args: Args) !void {
+    if (eq(cmd, "merge-tree")) return @import("merge_commands.zig").writeTree(s, args);
     if (refs.boolean(s.cfg.get("core", "bare"), false) and s.ctx.env.get("GIT_WORK_TREE") == null and !eq(cmd, "read-tree")) return s.fatal("this operation must be run in a work tree", .{});
     if (eq(cmd, "read-tree")) return @import("merge_tree.zig").read(s, args);
     if (@import("merge_commands.zig").handles(cmd)) return @import("merge_commands.zig").run(s, cmd, args);

@@ -31,45 +31,44 @@ fn split(c: *Ctx, r: *Repo, tip: Oid, prefix: Str, annotation: Str, quiet: bool)
     try cache.createDir(c.io, "notree", .default_dir);
     const a = r.gpa;
     var mapped: std.AutoHashMapUnmanaged(Oid, ?Projected) = .empty;
-    var order: std.ArrayList(Record) = .empty;
-    var stack: std.ArrayList(Record) = .empty;
-    try stack.append(a, try Record.read(r, tip));
-    // Process every parent before its children without recursion on long histories.
-    outer: while (stack.items.len != 0) {
-        const rec = stack.getLast();
-        // A previous add records both sides of the join. Only accept it
-        // when the trailer names the real parents and the tree matches.
-        if (rec.parents.len == 2 and mem.indexOf(u8, rec.message, "git-subtree-mainline: ") != null) {
-            const main = rec.parents[0];
-            const side = rec.parents[1];
-            const trailer = t.fmt(c, "\ngit-subtree-dir: {s}\ngit-subtree-mainline: {x}\ngit-subtree-split: {x}\n", .{ prefix, main.bytes(), side.bytes() });
-            if (mem.endsWith(u8, rec.message, trailer)) {
-                const side_tree = try refs.peel(r, side, .tree);
-                const subtree = refs.treePath(r, rec.tree, prefix) catch null;
-                if (subtree != null and subtree.?.eql(side_tree)) {
-                    for (rec.parents) |id| {
-                        try mapped.put(a, id, .{ .id = side, .tree = side_tree });
-                        try cache.writeFile(c.io, .{ .sub_path = t.hex(c, id), .data = t.fmt(c, "{x}\n", .{side.bytes()}) });
-                    }
-                }
-            }
+    // Discover joins before projecting any parent. A shared parent may
+    // also be reachable through a branch which did not perform the add.
+    var walker = @import("log.zig").Walker{ .repo = r };
+    try walker.include(tip);
+    const records = try walker.walk(.{ .order = .topo });
+    for (records) |rec| {
+        if (rec.parents.len != 2 or mem.indexOf(u8, rec.message, "git-subtree-mainline: ") == null) continue;
+        const main = rec.parents[0];
+        const side = rec.parents[1];
+        const trailer = t.fmt(c, "\ngit-subtree-dir: {s}\ngit-subtree-mainline: {x}\ngit-subtree-split: {x}\n", .{ prefix, main.bytes(), side.bytes() });
+        if (!mem.endsWith(u8, rec.message, trailer)) continue;
+        const side_tree = try refs.peel(r, side, .tree);
+        const subtree = refs.treePath(r, rec.tree, prefix) catch |e| if (e == error.NotFound) continue else return e;
+        if (!subtree.eql(side_tree)) continue;
+        for (rec.parents) |id| {
+            if (mapped.contains(id)) fatal(c, "cache for {x} already exists!", .{id.bytes()});
+            try mapped.put(a, id, .{ .id = side, .tree = side_tree });
+            try cache.writeFile(c.io, .{ .sub_path = t.hex(c, id), .data = t.fmt(c, "{x}\n", .{side.bytes()}) });
         }
-        for (rec.parents) |oid| {
-            if (!mapped.contains(oid)) {
-                try stack.append(a, try Record.read(r, oid));
-                continue :outer;
-            }
-        }
-        try mapped.put(a, rec.oid, null);
-        try order.append(a, stack.pop().?);
     }
-    const seeded = mapped.count() - order.items.len;
+    // Stop at a seeded parent, but retain its place in the progress
+    // sequence. The reverse traversal now sees every mapping exactly once.
+    var needed: std.AutoHashMapUnmanaged(Oid, void) = .empty;
+    try needed.put(a, tip, {});
+    for (records) |rec| {
+        if (!needed.contains(rec.oid) or mapped.contains(rec.oid)) continue;
+        for (rec.parents) |id| try needed.put(a, id, {});
+    }
+    mem.reverse(*const Record, records);
     var latest: ?Oid = null;
-    for (0..seeded) |i| {
-        if (!quiet) try c.err.print("{d}/{d} (0) [0]\r", .{ i + 1, mapped.count() });
-    }
-    for (order.items, 0..) |rec, index| {
-        if (!quiet) try c.err.print("{d}/{d} ({d}) [0]\r", .{ index + seeded + 1, mapped.count(), index });
+    var visited: usize = 0;
+    var projected_count: usize = 0;
+    for (records) |rec| {
+        if (!needed.contains(rec.oid)) continue;
+        visited += 1;
+        if (!quiet) try c.err.print("{d}/{d} ({d}) [0]\r", .{ visited, needed.count(), projected_count });
+        if (mapped.contains(rec.oid)) continue;
+        projected_count += 1;
         var parents: std.ArrayList(Oid) = .empty;
         var prior: ?Projected = null;
         for (rec.parents) |oid| {
@@ -87,12 +86,13 @@ fn split(c: *Ctx, r: *Repo, tip: Oid, prefix: Str, annotation: Str, quiet: bool)
                 if (prior != null) {
                     try mapped.put(a, rec.oid, .{ .id = rec.oid, .tree = rec.tree });
                     try cache.writeFile(c.io, .{ .sub_path = t.hex(c, rec.oid), .data = t.fmt(c, "{x}\n", .{rec.oid.bytes()}) });
-                }
+                } else try mapped.put(a, rec.oid, null);
                 continue;
             },
             else => return e,
         };
-        if ((try r.readHeader(&tree)).kind != .tree) return error.NotTree;
+        const kind = (try r.readHeader(&tree)).kind;
+        if (kind != .tree) fatal(c, "assertion failed: test {s} = tree -o {s} = commit", .{ @tagName(kind), @tagName(kind) });
         const projected = reuse: {
             if (prior) |p| {
                 if (p.tree.eql(tree)) {
@@ -154,16 +154,17 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
     if (merging) {
         if (pos.items.len != 2 + @as(usize, @intFromBool(pulling)) or squash or branch != null or annotation.len != 0) c.usage("git subtree merge --prefix=<prefix> <commit>");
     } else if (pushing) {
-        if (pos.items.len != 3 or squash or message != null or branch != null or t.starts(pos.items[1], "-")) c.usage("git subtree push --prefix=<prefix> <repository> <refspec>");
+        if (pos.items.len != 3) fatal(c, "you must provide <repository> <refspec>", .{});
+        if (squash or message != null or branch != null or t.starts(pos.items[1], "-")) c.usage("git subtree push --prefix=<prefix> <repository> <refspec>");
     } else if (adding) {
         if ((pos.items.len != 2 and pos.items.len != 3) or branch != null or annotation.len != 0) c.usage("git subtree add --prefix=<prefix> <commit>");
     } else if (pos.items.len == 0 or !eq(pos.items[0], "split") or pos.items.len > 2 or squash or message != null) c.usage("git subtree split --prefix=<prefix> [<commit>]");
     if (prefix.len == 0) fatal(c, "you must provide the --prefix option.", .{});
     if (!@import("index.zig").validPath(prefix, 0o040000)) fatal(c, "invalid prefix '{s}'", .{prefix});
-    if (std.Io.Dir.cwd().statFile(c.io, prefix, .{ .follow_symlinks = false })) |_| {
+    if (std.Io.Dir.cwd().statFile(c.io, prefix, .{ .follow_symlinks = !adding })) |_| {
         if (adding) fatal(c, "prefix '{s}' already exists.", .{prefix});
     } else |e| {
-        if (e != error.FileNotFound) return e;
+        if (e != error.FileNotFound and (adding or (e != error.NotDir and e != error.SymLinkLoop))) return e;
         if (!adding) fatal(c, "'{s}' does not exist; use 'git subtree add'", .{prefix});
     }
     var r = c.openRepo();
@@ -191,7 +192,19 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
             try c.err.print(" * {s:<17} {s:<10} -> FETCH_HEAD\n", .{ label, name });
         }
     }
-    const rev = if (fetching) "FETCH_HEAD" else if (pos.items.len == 2) pos.items[1] else "HEAD";
+    var refspec: Str = "";
+    var dst: Str = "";
+    var rev: Str = if (fetching) "FETCH_HEAD" else if (pos.items.len == 2) pos.items[1] else "HEAD";
+    if (pushing) {
+        refspec = if (t.starts(pos.items[2], "+")) pos.items[2][1..] else pos.items[2];
+        dst = refspec;
+        if (mem.indexOfScalar(u8, refspec, ':')) |colon| {
+            rev = refspec[0..colon];
+            dst = refspec[colon + 1 ..];
+        }
+        if (!refs.valid(dst, true, false) or t.starts(dst, "-")) fatal(c, "'{s}' does not look like a ref", .{dst});
+    }
+    if (rev.len == 0) fatal(c, "'' does not refer to a commit", .{});
     const tip = refs.peel(&r, refs.resolve(&r, rev, null) catch fatal(c, "'{s}' does not refer to a commit", .{rev}), .commit) catch fatal(c, "'{s}' does not refer to a commit", .{rev});
     if (merging) {
         checkClean(c, &r) catch |err| switch (err) {
@@ -212,15 +225,14 @@ pub fn run(c: *Ctx, args: []const [:0]const u8) !void {
         return;
     }
     if (pushing) {
-        const dst = pos.items[2];
-        if (!refs.valid(dst, true, false) or t.starts(dst, "-") or t.starts(dst, "+")) return error.BadRef;
-        try c.out.print("git push using:  {s} {s}\n", .{ pos.items[1], dst });
+        try c.out.print("git push using:  {s} {s}\n", .{ pos.items[1], refspec });
         try c.out.flush();
-        const id = try split(c, &r, tip, prefix, annotation, quiet);
+    }
+    const id = try split(c, &r, tip, prefix, annotation, quiet);
+    if (pushing) {
         const spec = try std.fmt.allocPrintSentinel(c.gpa, "{x}:refs/heads/{s}", .{ id.bytes(), dst }, 0);
         return @import("cmd_transport.zig").run(c, "push", &.{ try c.gpa.dupeZ(u8, pos.items[1]), spec });
     }
-    const id = try split(c, &r, tip, prefix, annotation, quiet);
     if (branch) |b| {
         const name = t.fmt(c, "refs/heads/{s}", .{b});
         if (t.starts(b, "-") or !refs.valid(name, false, false)) fatal(c, "invalid branch name '{s}'", .{b});

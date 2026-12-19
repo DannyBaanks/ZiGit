@@ -208,3 +208,36 @@ git cat-file commit HEAD && cat .git/FETCH_HEAD &&
 helper_exec subtree pull -P sub -m imported . lib &&
 git cat-file commit HEAD && cat sub/lib && cat .git/FETCH_HEAD &&
 git fsck --strict'
+
+helpers_test helpers.subtree-repeat-push exact "$helpers_history"' &&
+git init --bare -qb main sink &&
+helper_exec subtree push -q -P lib sink main && helpers_cache first &&
+helper_exec subtree push -q -P lib sink main && helpers_cache second &&
+git -C sink show-ref && git -C sink fsck --strict'
+helpers_test helpers.subtree-prefix-file exact "$helpers_history"' &&
+helper_exec subtree split -q -P g; echo "status=$?"; helpers_cache rejected'
+helpers_test helpers.subtree-prefix-notdir exact "$helpers_history"' &&
+helper_exec subtree split -q -P g/missing'
+
+# The library may be reachable via another parent before visiting the add.
+helpers_test helpers.subtree-shared-parent exact "$helpers_join"' &&
+join=$(git rev-parse HEAD) &&
+tip=$(git commit-tree HEAD: -p lib -p "$join" -m combine) &&
+helper_exec subtree split -P sub "$tip" && helpers_cache shared &&
+git rev-parse lib && git fsck --strict'
+helpers_test helpers.subtree-duplicate-join exact "$helpers_join"' &&
+other=$(git cat-file commit HEAD | sed "1,/^$/d;s/^Add /Other /" |
+    git commit-tree HEAD: -p HEAD^1 -p HEAD^2) &&
+tip=$(git commit-tree HEAD: -p HEAD -p "$other" -m combine) &&
+helper_exec subtree split -P sub "$tip"; echo "status=$?"; helpers_cache duplicate'
+helpers_test helpers.subtree-push-refspec exact "$helpers_history"' &&
+git init --bare -qb main sink &&
+helper_exec subtree push -q -P lib sink HEAD~:main && helpers_cache first &&
+helper_exec subtree push -q -P lib sink +HEAD:main && helpers_cache second &&
+git -C sink show-ref && git -C sink fsck --strict'
+helpers_test helpers.subtree-push-duplicate exact "$helpers_history"' &&
+git init --bare -qb main sink && helper_exec subtree push -q -P lib sink main main'
+helpers_test helpers.subtree-dangling exact "$helpers_history"' &&
+ln -s missing dangling && helper_exec subtree split -q -P dangling'
+helpers_test helpers.subtree-loop exact "$helpers_history"' &&
+ln -s loop loop && helper_exec subtree split -q -P loop'

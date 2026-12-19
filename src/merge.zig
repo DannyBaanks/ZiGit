@@ -151,6 +151,7 @@ pub const ApplyOptions = struct {
     favor: Favor = .normal,
     notices: ?*Notices = null,
     write_auto: bool = true,
+    report_removals: bool = false,
     depth: usize = 0,
     renames: ?bool = null,
 };
@@ -165,12 +166,22 @@ pub fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right:
     var theirs = try duplicate(s, right);
     if (options.renames orelse refs.boolean(s.cfg.get("merge", "renames"), true)) {
         const out = output.Output{ .a = a, .repo = s.repo, .w = w };
-        for ([2]*Index{ &ours, &theirs }, 0..) |side, k| {
+        const changes = [2][]const output.Change{ try moves(s, original, left, out), try moves(s, original, right, out) };
+        for (changes, 0..) |list, k| {
             const other = if (k == 0) &theirs else &ours;
-            for (try moves(s, original, side.*, out)) |c| {
-                if (c.move != .rename or base.find(c.old.path) == null or other.find(c.old.path) == null or other.find(c.new.path) != null) continue;
+            for (list) |c| {
+                if (c.move != .rename or base.find(c.old.path) == null) continue;
+                if (other.find(c.old.path) != null and other.find(c.new.path) == null) {
+                    try relocate(s, other, c.old.path, c.new.path);
+                } else {
+                    // When both sides choose the same destination, move only
+                    // the ancestor. The two edits still have a common base.
+                    if (k != 0) continue;
+                    for (changes[1]) |opposite| {
+                        if (opposite.move == .rename and std.mem.eql(u8, opposite.old.path, c.old.path) and std.mem.eql(u8, opposite.new.path, c.new.path)) break;
+                    } else continue;
+                }
                 try relocate(s, &base, c.old.path, c.new.path);
-                try relocate(s, other, c.old.path, c.new.path);
             }
         }
     }
@@ -184,7 +195,11 @@ pub fn applyFull(s: *State, batch: ?*Batch, original: Index, left: Index, right:
         var conflict = false;
         var merged: Entry = undefined;
         var chosen = x;
-        if (same(x, ancestor)) chosen = y else if (!same(x, y) and !same(y, ancestor)) {
+        if (same(x, ancestor)) {
+            chosen = y;
+            if (options.report_removals and x != null and y == null)
+                try notice(s, notices, path, "Removing", "Removing {s}\n", .{path});
+        } else if (!same(x, y) and !same(y, ancestor)) {
             if (x == null or y == null) {
                 conflict = true;
                 chosen = x orelse y;
