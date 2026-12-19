@@ -70,7 +70,7 @@ fn recursive(b: *Batch, args: Args, tips: Args, subtree: bool) !void {
     var ids: std.ArrayList(Oid) = .empty;
     var path: ?Str = if (subtree) "" else null;
     var notes: m.Notices = .empty;
-    var opts = m.ApplyOptions{ .write_auto = false, .notices = &notes };
+    var opts = m.ApplyOptions{ .write_auto = false, .report_removals = true, .notices = &notes };
     // The historical -ours/-theirs command names are aliases in Git 2.43.
     // The explicit strategy options are what select a side.
     for (args) |arg| {
@@ -125,9 +125,8 @@ fn recursive(b: *Batch, args: Args, tips: Args, subtree: bool) !void {
     }
     const label = if (ids.items.len == 1) "constructed merge base" else orig.label;
     const result = try m.applyFull(s, b, aligned[0], ours, aligned[1], .{ tips[0], label, tips[1] }, opts);
+    try rememberResolved(s, aligned[0], ours, aligned[1]);
     for (notes.items) |note| {
-        if (eq(note.kind, "Auto-merging") and s.idx.find(note.path) != null and s.idx.find(note.path).?.stage == 0)
-            try remember(s, note.path, aligned[0], ours, aligned[1]);
         if (eq(note.kind, "CONFLICT (binary)")) {
             try s.ctx.err.writeAll(note.text);
         } else if (eq(note.kind, "CONFLICT (modify/delete)")) {
@@ -138,11 +137,25 @@ fn recursive(b: *Batch, args: Args, tips: Args, subtree: bool) !void {
     try b.finish("", &.{});
 }
 
-fn remember(s: *State, path: Str, orig: idx.Index, ours: idx.Index, theirs: idx.Index) !void {
-    const resolved = s.idx.find(path).?.*;
-    _ = s.idx.remove(path);
-    try @import("merge_tree.zig").stages(s, &s.idx, .{ orig.find(path), ours.find(path), theirs.find(path) });
-    try s.idx.put(s.ctx.gpa, resolved);
+// Recursive first unpacks the three original paths, then resolves renames.
+// REUC describes those initial stages, even for a source that disappeared.
+fn rememberResolved(s: *State, orig: idx.Index, ours: idx.Index, theirs: idx.Index) !void {
+    for (try co.unionPaths(s, &.{ orig, ours, theirs })) |path| {
+        const z = orig.find(path);
+        const x = ours.find(path);
+        const y = theirs.find(path);
+        if (x != null and y != null) {
+            if (co.same(x, y) or co.same(x, z) or co.same(y, z)) continue;
+        } else if (z == null) continue;
+        const resolved = if (s.idx.find(path)) |e| e.* else null;
+        if (resolved) |e| {
+            if (e.stage != 0) continue;
+            _ = s.idx.remove(path);
+        }
+        try @import("merge_tree.zig").stages(s, &s.idx, .{ z, x, y });
+        _ = s.idx.remove(path);
+        if (resolved) |e| try s.idx.put(s.ctx.gpa, e);
+    }
 }
 
 // resolve and octopus perform a pathwise index merge before attempting
@@ -152,6 +165,26 @@ fn temporaryLabel(s: *State) Str {
     var nonce: [3]u8 = undefined;
     s.ctx.io.random(&nonce);
     return fmt(s, ".merge_file_{s}", .{std.fmt.bytesToHex(nonce, .lower)});
+}
+
+fn reportConflict(s: *State, path: Str, ancestor: ?*idx.Entry, left: u32, right: u32, content: bool) !void {
+    const err = s.ctx.err;
+    try err.writeAll("ERROR: ");
+    if (content) try err.writeAll("content conflict");
+    if (left != right) {
+        if (content) try err.writeAll(", ");
+        try err.writeAll("permissions conflict: ");
+        if (ancestor) |e| try err.print("{o}", .{e.stat.mode});
+        try err.print("->{o},{o}", .{ left, right });
+    }
+    try err.print(" in {s}\n", .{path});
+}
+
+// A gitlink update changes only the superproject index. Do not try to
+// read or materialize a submodule commit as a blob.
+fn indexOnly(old: ?*idx.Entry, next: ?*idx.Entry) bool {
+    return old != null and old.?.stat.mode == 0o160000 and next != null and
+        (next.?.stage != 0 or next.?.stat.mode == 0o160000);
 }
 
 fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
@@ -192,6 +225,16 @@ fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
             }
             if (ff and common.len == 1 and common[0].eql(history.items[0])) {
                 try w.print("Fast-forwarding to: {s}\n", .{name});
+                // The standalone helper publishes each fast-forward before
+                // attempting the next head. A later refusal retains that state.
+                try m.replace(b, other, false);
+                try b.finish("", &.{});
+                if (n + 1 == tips.len) {
+                    s.code = 0;
+                    return;
+                }
+                b.* = try Batch.begin(s);
+                if (!try cleanIndex(s, other, true)) return;
                 current = other;
                 history.items[0] = side;
                 continue;
@@ -223,6 +266,7 @@ fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
         for (paths) |path| {
             const upcoming = next.find(path);
             if (co.same(current.find(path), upcoming)) continue;
+            if (indexOnly(current.find(path), upcoming)) continue;
             b.work(path, upcoming, false, true) catch |e| {
                 if (e == error.Reported) return;
                 return e;
@@ -236,8 +280,21 @@ fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
                 const x = current.find(path);
                 const y = other.find(path);
                 const z = orig.find(path);
-                if (x == null or y == null or x.?.stat.mode >> 12 != 8 or y.?.stat.mode >> 12 != 8) {
+                if (x == null or y == null) {
                     try err.print("ERROR: {s}: Not handling case {s} -> {s} -> {s}\n", .{ path, if (z) |e| m.hex(s, e.oid) else "", if (x) |e| m.hex(s, e.oid) else "", if (y) |e| m.hex(s, e.oid) else "" });
+                    failed = true;
+                    continue;
+                }
+                const left_mode = x.?.stat.mode;
+                const right_mode = y.?.stat.mode;
+                if (left_mode == 0o160000 or right_mode == 0o160000 or left_mode == 0o120000 or right_mode == 0o120000) {
+                    const kind: Str = if (left_mode == 0o160000 or right_mode == 0o160000) "conflicting submodule" else "symbolic link";
+                    try err.print("ERROR: {s}: Not merging {s} changes.\n", .{ path, kind });
+                    failed = true;
+                    continue;
+                }
+                if (z == null and x.?.oid.eql(y.?.oid)) {
+                    try err.print("ERROR: File {s} added identically in both branches,\nERROR: but permissions conflict {o}->{o}.\n", .{ path, left_mode, right_mode });
                     failed = true;
                     continue;
                 }
@@ -246,7 +303,13 @@ fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
                 const file = @import("merge_file.zig");
                 const l = (try s.repo.readObject(&merged.oid)).data;
                 const rdata = (try s.repo.readObject(&y.?.oid)).data;
-                const ancestor = if (z) |e| (try s.repo.readObject(&e.oid)).data else "";
+                const base_id = if (z) |e| e.oid else @import("object.zig").hash(s.repo.algo, .blob, "");
+                const ancestor = if (z != null and z.?.stat.mode == 0o160000 or (z == null and !s.repo.hasObject(&base_id))) {
+                    try err.print("fatal: unable to read blob object {s}\nerror: Could not stat : No such file or directory\n", .{m.hex(s, base_id)});
+                    try reportConflict(s, path, z, left_mode, right_mode, true);
+                    failed = true;
+                    continue;
+                } else (try s.repo.readObject(&base_id)).data;
                 const binary = @import("diff.zig").binary;
                 if (binary(l) or binary(ancestor) or binary(rdata)) {
                     try err.print("error: Cannot merge binary files: {s}\nERROR: content conflict in {s}\n", .{ temporaryLabel(s), path });
@@ -257,8 +320,8 @@ fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
                     .labels = .{ temporaryLabel(s), temporaryLabel(s), temporaryLabel(s) },
                     .style = file.style(s.cfg.get("merge", "conflictstyle")),
                 });
-                if (r.conflicts != 0 or z == null) {
-                    try err.print("ERROR: content conflict in {s}\n", .{path});
+                if (r.conflicts != 0 or z == null or left_mode != right_mode) {
+                    try reportConflict(s, path, z, left_mode, right_mode, r.conflicts != 0 or z == null);
                     try conflicts.append(a, .{ .path = path, .data = r.data, .mode = merged.stat.mode });
                     failed = true;
                 } else {
@@ -282,6 +345,7 @@ fn simple(b: *Batch, args: Args, tips: Args, octopus: bool) !void {
     }
     for (try co.unionPaths(s, &.{ s.idx, current })) |path| {
         const next = current.find(path);
+        if (indexOnly(s.idx.find(path), next)) continue;
         if (next != null and next.?.stage != 0) {
             for (conflicts.items) |c| {
                 if (!eq(c.path, path)) continue;
@@ -333,28 +397,65 @@ pub fn main(init: std.process.Init) !void {
     ctx.exit(s.code);
 }
 
-// Standalone two-head merge-tree. The virtual base and all intermediate
-// indexes stay private, even for bare repositories and conflicted merges.
-fn writeTree(s: *State, args: Args) !void {
-    const names = if (args.len > 0 and eq(args[0], "--write-tree")) args[1..] else args;
-    if (names.len != 2 or std.mem.startsWith(u8, names[0], "-")) return @import("hist2_tree.zig").run(s, args);
-    const left = base.resolve(s.repo, names[0]) catch return @import("hist2_tree.zig").run(s, args);
-    const right = base.resolve(s.repo, names[1]) catch return @import("hist2_tree.zig").run(s, args);
+// Keep the general merge-tree parser for trivial merges, explicit bases and
+// single-base histories. Only the multi-base case needs a virtual ancestor.
+pub fn writeTree(s: *State, args: Args) !void {
+    const general = @import("hist2_tree.zig").run;
+    var names = args;
+    var nul = false;
+    var names_only = false;
+    var messages: ?bool = null;
+    var favor: m.Favor = .normal;
+    while (names.len > 2) {
+        const arg = names[0];
+        names = names[1..];
+        if (eq(arg, "--")) break;
+        if (eq(arg, "--write-tree") or eq(arg, "--allow-unrelated-histories")) continue;
+        if (eq(arg, "--name-only")) {
+            names_only = true;
+        } else if (eq(arg, "-z")) {
+            nul = true;
+        } else if (eq(arg, "--messages") or eq(arg, "--no-messages")) {
+            messages = eq(arg, "--messages");
+        } else if (eq(arg, "--no-strategy-option")) {
+            favor = .normal;
+        } else {
+            const opt = if (eq(arg, "-X") or eq(arg, "--strategy-option")) blk: {
+                if (names.len < 3) return general(s, args);
+                const value = names[0];
+                names = names[1..];
+                break :blk value;
+            } else if (std.mem.startsWith(u8, arg, "-X")) arg[2..] else if (std.mem.startsWith(u8, arg, "--strategy-option=")) arg[18..] else return general(s, args);
+            if (eq(opt, "ours")) favor = .ours else if (eq(opt, "theirs")) favor = .theirs else return general(s, args);
+        }
+    }
+    if (names.len != 2 or std.mem.startsWith(u8, names[0], "-")) return general(s, args);
+    const left = base.resolve(s.repo, names[0]) catch return general(s, args);
+    const right = base.resolve(s.repo, names[1]) catch return general(s, args);
     const common = try base.bases(s.repo, &.{ left, right }, .normal);
-    if (common.len < 2) return @import("hist2_tree.zig").run(s, args);
+    if (common.len < 2) return general(s, args);
     const orig = try base.virtualBase(s, common);
     var notes: m.Notices = .empty;
-    const result = try m.applyTo(s, null, orig.tree, try m.tree(s, left), try m.tree(s, right), .{ names[0], orig.label, names[1] }, .normal, &notes);
+    const result = try m.applyTo(s, null, orig.tree, try m.tree(s, left), try m.tree(s, right), .{ names[0], orig.label, names[1] }, favor, &notes);
     const w = s.ctx.out;
-    try w.print("{s}\n", .{m.hex(s, result.auto)});
-    if (result.paths.len == 0) return;
+    const end: u8 = if (nul) 0 else '\n';
+    try w.print("{s}{c}", .{ m.hex(s, result.auto), end });
+    var last: Str = "";
     for (s.idx.entries.items) |e| {
-        if (e.stage == 0) continue;
-        try w.print("{o:0>6} {s} {d}\t", .{ e.stat.mode, m.hex(s, e.oid), e.stage });
-        try ci.quoted(w, e.path, @import("refs.zig").boolean(s.cfg.get("core", "quotepath"), true));
-        try w.writeByte('\n');
+        if (e.stage == 0 or (names_only and eq(last, e.path))) continue;
+        last = e.path;
+        if (!names_only) try w.print("{o:0>6} {s} {d}\t", .{ e.stat.mode, m.hex(s, e.oid), e.stage });
+        if (nul) try w.writeAll(e.path) else try ci.quoted(w, e.path, @import("refs.zig").boolean(s.cfg.get("core", "quotepath"), true));
+        try w.writeByte(end);
     }
-    try w.writeByte('\n');
-    for (notes.items) |note| try w.writeAll(note.text);
-    s.code = 1;
+    const conflict = result.paths.len != 0;
+    if (messages orelse conflict) {
+        try w.writeByte(end);
+        for (notes.items) |note| {
+            if (nul) try w.print("1\x00{s}\x00{s}\x00", .{ note.path, note.kind });
+            try w.writeAll(note.text);
+            if (nul) try w.writeByte(0);
+        }
+    }
+    s.code = @intFromBool(conflict);
 }
