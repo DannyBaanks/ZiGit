@@ -73,9 +73,8 @@ pub fn collectMtimes(g: *m.Graph) !std.AutoHashMapUnmanaged(Id, u32) {
 
     for (g.nodes.keys(), g.nodes.values()) |id, n| {
         if (n.loose) |path| {
-            if (d.statFile(io, path, .{})) |st| {
-                try recordMax(a, &map, id, toU32Seconds(st.mtime.nanoseconds));
-            } else |_| {}
+            const st = try d.statFile(io, path, .{});
+            try recordMax(a, &map, id, toU32Seconds(st.mtime.nanoseconds));
         }
     }
 
@@ -83,24 +82,36 @@ pub fn collectMtimes(g: *m.Graph) !std.AutoHashMapUnmanaged(Id, u32) {
         const mtimes_path = g.fmt("{s}.mtimes", .{old.base});
         if (try g.read(mtimes_path)) |raw| {
             const idx_path = g.fmt("{s}.idx", .{old.base});
-            if (try g.read(idx_path)) |idx_raw| {
-                if (pi.parse(a, g.r.algo, idx_raw)) |idx| {
-                    if (parseMtimes(a, g.r.algo, raw, old.rows.len, idx.sum)) |parsed| {
-                        for (old.rows, parsed) |row, ts| {
-                            try recordMax(a, &map, row.id, ts);
-                        }
-                        continue;
-                    } else |_| {}
-                } else |_| {}
-            }
+            const idx = try pi.parse(a, g.r.algo, (try g.read(idx_path)) orelse return error.MissingIndex);
+            const parsed = try parseMtimes(a, g.r.algo, raw, old.rows.len, idx.sum);
+            for (old.rows, parsed) |row, ts| try recordMax(a, &map, row.id, ts);
+            continue;
         }
         const pack_path = g.fmt("{s}.pack", .{old.base});
-        const pack_ts: u32 = if (d.statFile(io, pack_path, .{})) |st| toU32Seconds(st.mtime.nanoseconds) else |_| 0;
+        const pack_ts = toU32Seconds((try d.statFile(io, pack_path, .{})).mtime.nanoseconds);
         for (old.rows) |row| {
             try recordMax(a, &map, row.id, pack_ts);
         }
     }
     return map;
+}
+
+fn enqueue(g: *m.Graph, queue: *std.ArrayList(Id), seen: *std.AutoHashMapUnmanaged(Id, void), id: Id) !void {
+    const n = g.nodes.get(id) orelse return error.MissingObject;
+    if (n.live or n.kept or (try seen.getOrPut(g.c.gpa, id)).found_existing) return;
+    try queue.append(g.c.gpa, id);
+}
+
+/// Selection and retirement must agree on whether an omitted object may expire.
+pub fn expiresObjects(cutoff: ?u64) bool {
+    return (cutoff orelse 0) != 0;
+}
+
+test "neither an omitted cutoff nor never permits dropping a cruft object" {
+    try std.testing.expect(!expiresObjects(null));
+    try std.testing.expect(!expiresObjects(0));
+    try std.testing.expect(expiresObjects(1));
+    try std.testing.expect(expiresObjects(std.math.maxInt(u64)));
 }
 
 /// Select unreachable, non-kept objects to place in a cruft pack, respecting `expiration` cutoff.
@@ -114,7 +125,7 @@ pub fn selectCruft(
     var selected: std.ArrayList(Id) = .empty;
     if (expiration != null and expiration.? == std.math.maxInt(u64)) return selected;
 
-    if (expiration == null or expiration.? == 0) {
+    if (!expiresObjects(expiration)) {
         for (g.nodes.keys(), g.nodes.values()) |id, n| {
             if (!n.live and !n.kept) try selected.append(a, id);
         }
@@ -126,12 +137,8 @@ pub fn selectCruft(
     var queue: std.ArrayList(Id) = .empty;
     for (g.nodes.keys(), g.nodes.values()) |id, n| {
         if (n.live or n.kept) continue;
-        const ts: u64 = mtimes.get(id) orelse 0;
-        if (ts > cutoff) {
-            if (!(try kept_cruft.getOrPut(a, id)).found_existing) {
-                try queue.append(a, id);
-            }
-        }
+        const ts = mtimes.get(id) orelse return error.MissingMtime;
+        if (ts > cutoff) try enqueue(g, &queue, &kept_cruft, id);
     }
 
     // Propagate reachability among unreachable objects so unexpired tips keep their trees/blobs/parents.
@@ -142,44 +149,25 @@ pub fn selectCruft(
         if (g.nodes.get(id)) |n| if (n.kind == .blob) continue;
         var reader = g.r.*;
         reader.gpa = std.heap.smp_allocator;
-        const obj = reader.readObject(&id) catch continue;
+        const obj = try reader.readObject(&id);
         defer obj.deinit(std.heap.smp_allocator);
         switch (obj.kind) {
             .blob => {},
             .tree => {
                 var it = @import("tree.zig").iterate(g.r.algo, obj.data);
-                while (it.next() catch null) |e| {
-                    if (e.mode == 0o160000) continue;
-                    if (g.nodes.get(e.oid)) |cn| {
-                        if (!cn.live and !cn.kept and !(try kept_cruft.getOrPut(a, e.oid)).found_existing) {
-                            try queue.append(a, e.oid);
-                        }
-                    }
+                while (try it.next()) |e| {
+                    if (e.mode != 0o160000) try enqueue(g, &queue, &kept_cruft, e.oid);
                 }
             },
             .commit, .tag => {
                 var lines = std.mem.splitScalar(u8, obj.data, '\n');
                 const key: Str = if (obj.kind == .commit) "tree " else "object ";
-                if (lines.next()) |first| {
-                    if (std.mem.startsWith(u8, first, key)) {
-                        if (Id.parseHex(g.r.algo, first[key.len..])) |tid| {
-                            if (g.nodes.get(tid)) |cn| {
-                                if (!cn.live and !cn.kept and !(try kept_cruft.getOrPut(a, tid)).found_existing) {
-                                    try queue.append(a, tid);
-                                }
-                            }
-                        } else |_| {}
-                    }
-                }
+                const first = lines.next() orelse return error.BadHeader;
+                if (!std.mem.startsWith(u8, first, key)) return error.BadHeader;
+                try enqueue(g, &queue, &kept_cruft, try Id.parseHex(g.r.algo, first[key.len..]));
                 if (obj.kind == .commit) while (lines.next()) |line| {
                     if (!std.mem.startsWith(u8, line, "parent ")) break;
-                    if (Id.parseHex(g.r.algo, line[7..])) |pid| {
-                        if (g.nodes.get(pid)) |cn| {
-                            if (!cn.live and !cn.kept and !(try kept_cruft.getOrPut(a, pid)).found_existing) {
-                                try queue.append(a, pid);
-                            }
-                        }
-                    } else |_| {}
+                    try enqueue(g, &queue, &kept_cruft, try Id.parseHex(g.r.algo, line[7..]));
                 };
             },
         }
