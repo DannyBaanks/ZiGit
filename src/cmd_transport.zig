@@ -813,9 +813,9 @@ fn cloneRepo(c: *Ctx, remote: *Remote, opt: Options, url: Str, rest: []const Str
             try updates.append(a, .{ .name = "refs/remotes/origin/HEAD", .target = fmt(c, "refs/remotes/origin/{s}", .{short(name)}) });
     };
     remote.depth = opt.depth;
-    const bytes = try remote.download(&repo, wants.items);
-    defer if (bytes) |src| src.close();
-    const p = if (bytes) |src| try src.scan(a, repo.pack_cache.bases.limit) else null;
+    const local_path = if (local and !starts(url, "file://") and opt.program == null) file else null;
+    const p = try @import("clone_local.zig").download(remote, &repo, wants.items, local_path);
+    defer if (p) |pack| pack.source.close();
     try t.installDepth(c, &repo, p, updates.items, wants.items, false, fmt(c, "clone: from {s}", .{source}), null, if (remote.depth == 0) null else &remote.cuts);
     if (remote.list.items.len == 0) try c.err.writeAll("warning: You appear to have cloned an empty repository.\n");
     if (!opt.bare and !opt.no_checkout and chosen != null) {
