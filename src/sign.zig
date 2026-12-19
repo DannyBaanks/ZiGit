@@ -69,7 +69,15 @@ fn header(r: *const Repo) Str {
 }
 pub fn sign(c: *Ctx, r: *const Repo, cfg: *const Config, data: Str, who: @import("commit.zig").Ident, key: ?Str, tag: bool) !Str {
     const flag = key orelse if (@import("refs.zig").boolean(cfg.get(if (tag) "tag" else "commit", "gpgSign"), false)) @as(Str, "") else return data;
-    const kind = std.meta.stringToEnum(Format, cfg.get("gpg", "format") orelse "openpgp") orelse return error.InvalidSignatureFormat;
+    const format = cfg.get("gpg", "format") orelse "openpgp";
+    const kind = std.meta.stringToEnum(Format, format) orelse {
+        try c.err.print("error: invalid value for 'gpg.format': '{s}'\n", .{format});
+        for (cfg.entries.items) |entry| {
+            if (entry.line == 0 and std.ascii.eqlIgnoreCase(entry.name, "gpg.format") and eq(entry.value, format))
+                c.die("unable to parse 'gpg.format' from command-line config", .{});
+        }
+        c.die("unable to parse 'gpg.format'", .{});
+    };
     const program = kind.program(cfg);
     const id = if (flag.len != 0) flag else cfg.get("user", "signingkey") orelse if (kind == .ssh) {
         try c.err.writeAll("fatal: either user.signingkey or gpg.ssh.defaultKeyCommand needs to be configured\n");
@@ -138,31 +146,46 @@ fn trustLevel(value: Str) !usize {
 }
 fn gpg(c: *Ctx, kind: Format, program: Str, file: Str, data: Str) !Result {
     const output = try run(c, if (kind == .openpgp) &.{ program, "--status-fd=1", "--keyid-format=long", "--verify", file, "-" } else &.{ program, "--status-fd=1", "--verify", file, "-" }, data);
-    var result = Result{ .text = output.err, .raw = output.out, .status = "E" };
+    var result = Result{ .text = output.err, .raw = output.out };
     var lines = mem.tokenizeScalar(u8, output.out, '\n');
-    var found = false;
+    var good = false;
+    var saw_valid = false;
     while (lines.next()) |line| {
         if (!mem.startsWith(u8, line, "[GNUPG:] ")) continue;
         var words = mem.tokenizeScalar(u8, line[9..], ' ');
         const code = words.next() orelse continue;
-        if (eq(code, "VALIDSIG")) {
+        if (eq(code, "NEWSIG")) {
+            // A later signature must not supply a missing VALIDSIG.
+            if (!eq(result.status, "N")) return failedStatus(result);
+        } else if (eq(code, "VALIDSIG")) {
+            if (kind == .openpgp and saw_valid) return failedStatus(result);
             result.fingerprint = words.next() orelse "";
+            saw_valid = true;
+            if (kind == .openpgp and eq(result.status, "G") and result.fingerprint.len == 0) return failedStatus(result);
             for (0..8) |_| _ = words.next();
             result.primary = words.next() orelse "";
         } else if (mem.startsWith(u8, code, "TRUST_")) {
+            _ = trustLevel(code[6..]) catch return failedStatus(result);
             result.trust = try std.ascii.allocLowerString(c.gpa, code[6..]);
-            if (eq(result.trust, "undefined") or eq(result.trust, "never")) result.status = "U";
         } else {
             const status: Str = if (eq(code, "GOODSIG")) "G" else if (eq(code, "BADSIG")) "B" else if (eq(code, "ERRSIG")) "E" else if (eq(code, "EXPSIG")) "X" else if (eq(code, "EXPKEYSIG")) "Y" else if (eq(code, "REVKEYSIG")) "R" else continue;
-            if (found) return .{ .status = "E", .text = output.err, .raw = output.out };
-            found = true;
+            if (!eq(result.status, "N") or (kind == .openpgp and saw_valid)) return failedStatus(result);
             result.status = status;
             result.key = words.next() orelse "";
+            // Git looks for a newline-delimited GOODSIG after the preamble.
+            good = eq(status, "G") and line.ptr != output.out.ptr and result.key.len != 0;
             if (!eq(status, "E")) result.signer = words.rest();
         }
     }
-    result.valid = output.ok and found and (eq(result.status, "G") or eq(result.status, "U")) and mem.indexOf(u8, output.out, "[GNUPG:] GOODSIG ") != null;
+    if (eq(result.status, "G")) {
+        if (kind == .openpgp and (!saw_valid or result.key.len == 0)) return failedStatus(result);
+        if (eq(result.trust, "undefined") or eq(result.trust, "never")) result.status = "U";
+        result.valid = output.ok and good;
+    }
     return result;
+}
+fn failedStatus(result: Result) Result {
+    return .{ .status = "E", .text = result.text, .raw = result.raw, .trust = result.trust };
 }
 fn ssh(c: *Ctx, cfg: *const Config, program: Str, file: Str, data: Str, date: ?Str) !Result {
     const allowed = try path(c, cfg.get("gpg.ssh", "allowedSignersFile") orelse {
