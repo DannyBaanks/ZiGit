@@ -132,8 +132,18 @@ const hex = @import("transport.zig").hex;
 pub fn push(c: *Ctx, r: *Repo, cfg: Config, name: Str, url: Str, changes: anytype) !bool {
     var s = try state(c, r, cfg, false);
     if (!try exists(&s, "pre-push")) return true;
+    // Git walks advertised refs first, then appends new destinations in
+    // refspec order. Keep the sender's update/report order untouched.
+    const Change = @TypeOf(changes[0]);
+    const ordered = try c.gpa.dupe(Change, changes);
+    mem.sort(Change, ordered, {}, struct {
+        fn lessThan(_: void, a: Change, b: Change) bool {
+            if (mem.allEqual(u8, a.old.bytes(), 0)) return false;
+            return mem.allEqual(u8, b.old.bytes(), 0) or mem.lessThan(u8, a.dst, b.dst);
+        }
+    }.lessThan);
     var input: std.Io.Writer.Allocating = .init(c.gpa);
-    for (changes) |change| try input.writer.print("{s} {s} {s} {s}\n", .{ change.hook_src, hex(c, change.new), change.dst, hex(c, change.old) });
+    for (ordered) |change| try input.writer.print("{s} {s} {s} {s}\n", .{ change.hook_src, hex(c, change.new), change.dst, hex(c, change.old) });
     return try run(&s, "pre-push", &.{ name, url }, .{ .data = input.written() }) == 0;
 }
 pub fn receive(c: *Ctx, r: *const Repo, updates: []const refs.Update, before: bool) !void {
