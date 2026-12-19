@@ -116,16 +116,16 @@ Cada caso se ejecuta con `LC_ALL=C`, `TZ=UTC`, identidad y fechas fijas y sin co
 
 ## Estado
 
-Última corrida completa de las compuertas: commit `59b4c195`, 2026-12-18, Linux x86_64. Cifras copiadas de los logs de esa corrida; el historial completo está en [`LEDGER.md`](LEDGER.md).
+Última corrida completa de las compuertas: commit `2710ed1b`, 2026-12-19, Linux x86_64. Cifras copiadas de los logs de esa corrida; el historial completo está en [`LEDGER.md`](LEDGER.md).
 
 | Compuerta | Resultado |
 |---|---|
-| Suite diferencial | 1857 pasan, 1 falla, 9 divergencias conocidas. El fallo (`http.tls-client-cert`) es un timeout bajo carga: aislado pasa 3 de 3 veces |
+| Suite diferencial | 1919 pasan, 0 fallan, 8 divergencias conocidas |
 | Fallos inyectados | 506 pasan, 0 fallan |
 | Tests oficiales de git 2.43.0 | 258 de 999 scripts; 11417 tests pasan, 0 fallan, 2488 saltados con motivo |
 | Fuzz contra git | 3 semillas x 10000 entradas (30000 comprobaciones cada una), 0 bugs |
 | Autoalojamiento | PASS (repack + `git fsck --full --strict`) |
-| TLS contra servidor local con CA propia | 10 casos, mismo resultado que git (incluida la conexión por IP con `IP:` SAN) |
+| TLS contra servidor local con CA propia | 13 casos, mismo resultado que git (incluida la conexión por IP con `IP:` SAN) |
 | Compilación cruzada | x86_64-windows, aarch64-macos y aarch64-linux compilan |
 
 El workflow [`fuzz-10m`](.github/workflows/fuzz-10m.yml) repite el fuzz en GitHub Actions con 10 millones de entradas (100 tandas de 100 000, 3 comprobaciones por entrada) y falla ante cualquier bug, timeout o total incorrecto. Sus resultados están en la pestaña Actions; este README no copia cifras de una corrida que no ha terminado.
