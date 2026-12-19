@@ -20,7 +20,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | Revisiones: hex completo y prefijo, nombres de ref en el orden de git, `@`, `^`, `~`, `^{tipo}`, `^{}`, `x@{n}`, `x@{fecha}`, `x:ruta`, `:ruta` y `:N:ruta` desde el índice. `cat-file` y `commit-tree` usan este resolvedor | parcial: sin álgebra de rangos (`a..b`, `^x`) ni `:/texto` | `refs.*`, `index.rev-parse-*` |
 | Índice DIRC v2, v3 y v4 (prefijos comprimidos), extensión TREE, flags extendidos, checksum SHA-1/SHA-256, lock + `rename` | parcial: descarta extensiones opcionales que no sean TREE; sin split/sparse index ni `index.skipHash`; ver `docs/f2/index.md` | `index.*` |
 | `repositoryformatversion` 0/1, extensiones desconocidas rechazadas | parcial: sin casos de prueba de extensiones aún | |
-| Packfiles: lectura (`.idx` v1/v2, deltas OFS/REF, índices inversos) y escritura atómica (`tmp_pack_*`, índice al final) | parcial: sin thin packs, `--strict`, alternates, `--revs`; bitmaps y cruft packs con casos en `tests/cases.d/scale.sh` (revisión independiente: faltan comprobaciones de límites al leer bitmaps); un clon local de 315 MB funcionó, el tope de 256 MiB no se reprodujo; ver `docs/f6/pack.md` | `pack.*`, t5300-t5316, t1050 |
+| Packfiles: lectura (`.idx` v1/v2, deltas OFS/REF, índices inversos) y escritura atómica (`tmp_pack_*`, índice al final) | parcial: sin thin packs, `--strict`, alternates, `--revs`; bitmaps y cruft packs con casos en `tests/cases.d/scale.sh` y `tests/cases.d/maint_corrupt.sh`, incluidos límites EWAH y errores de lectura de cruft; clon local verificado con un blob de 315 000 000 bytes (`cmp` y `git fsck --full --strict`); ver `docs/f6/pack.md` | `pack.*`, t5300-t5316, t1050 |
 
 ## Comandos
 
@@ -47,7 +47,7 @@ Oráculo: git 2.43.0. Suite: `tests/cases.sh` (`zig build diff`). Además: `zig 
 | `merge`, `merge-base`, `merge-file`, `read-tree -m` (3 vías), `cherry-pick`, `revert`, `rebase` | parcial | merge ort de dos cabezas con estado y recuperación; sin bases virtuales recursivas, renombres complejos ni conflictos dir/archivo; sin rebase interactivo, autostash, rerere ni backend apply; ver `docs/f5/merge.md` |
 | `ls-remote`, `clone`, `fetch`, `push`, `upload-pack`, `receive-pack` | parcial | transporte local (ruta y `file://`); servidor v0/v1/v2 probado contra git real; cliente solo protocolo v0; sin smart HTTP, shallow, partial clone, hooks ni mirror; ver `docs/f7/transport.md` |
 | `log`, `rev-list`, `rev-parse` (rangos), `show`, `tag`, `describe`, `name-rev`, `shortlog` | parcial | rangos `A..B`, `A...B`, `^A`, `--not`, `A^@/^!/^-`, selección de refs con globs y `--exclude`; filtros de fecha, autor y grep; formatos pretty. Sin equivalencia de parches, grafo, bisect, reflog walk, seguimiento de renombres, color ni firma de tags; ver `docs/f8/history.md` |
-| `fsck`, `gc`, `repack`, `prune`, `prune-packed`, `count-objects -H`, `pack-refs`, `reflog`, `stash` | parcial | fsck parcial (orden y mensajes pueden diferir); sin alternates, shallow, bitmaps, MIDX, cruft packs, commit-graph ni GC en segundo plano; sin journal global entre fases de GC; ver `docs/f9/maint.md` |
+| `fsck`, `gc`, `repack`, `prune`, `prune-packed`, `count-objects -H`, `pack-refs`, `reflog`, `stash` | parcial | fsck parcial (orden y mensajes pueden diferir); `gc --cruft --prune=never` conserva los objetos inalcanzables y `repack -b` escribe bitmaps; sin alternates, shallow, MIDX, commit-graph ni GC en segundo plano; sin journal global entre fases de GC; ver `docs/f9/maint.md` |
 
 ## Divergencias conocidas
 

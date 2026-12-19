@@ -138,6 +138,13 @@ fn repack(
     for (g.nodes.keys(), g.nodes.values()) |id, n| {
         if (if (all) n.live and !n.kept else n.loose != null and !n.in_pack) try out.writer.print("{x}\n", .{id.bytes()});
     }
+    // Validate expiration metadata and the retained closure before publishing
+    // either pack. A damaged edge must not turn its children into garbage.
+    const cruft_mod = @import("pack_cruft.zig");
+    const Id = @import("object.zig").Oid;
+    const mtimes: std.AutoHashMapUnmanaged(Id, u32) = if (cruft) try cruft_mod.collectMtimes(g) else .empty;
+    const cruft_ids: std.ArrayList(Id) = if (cruft) try cruft_mod.selectCruft(g, &mtimes, cruft_cutoff) else .empty;
+
     var main_base: ?Str = null;
     var main_pack: ?@import("pack.zig").Pack = null;
     if (out.written().len > 0) {
@@ -149,18 +156,13 @@ fn repack(
 
     var cruft_base: ?Str = null;
     var cruft_pack: ?@import("pack.zig").Pack = null;
-    if (cruft) {
-        const cruft_mod = @import("pack_cruft.zig");
-        const mtimes = try cruft_mod.collectMtimes(g);
-        const cruft_ids = try cruft_mod.selectCruft(g, &mtimes, cruft_cutoff);
-        if (cruft_ids.items.len > 0) {
-            var cout: std.Io.Writer.Allocating = .init(a);
-            for (cruft_ids.items) |id| try cout.writer.print("{x}\n", .{id.bytes()});
-            const cresult = try writePackWith(g, cout.written(), aggressive, "pack", false, &mtimes);
-            cruft_pack = cresult.pack;
-            cruft_base = cresult.base;
-            for (cresult.pack.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
-        }
+    if (cruft_ids.items.len > 0) {
+        var cout: std.Io.Writer.Allocating = .init(a);
+        for (cruft_ids.items) |id| try cout.writer.print("{x}\n", .{id.bytes()});
+        const cresult = try writePackWith(g, cout.written(), aggressive, "pack", false, &mtimes);
+        cruft_pack = cresult.pack;
+        cruft_base = cresult.base;
+        for (cresult.pack.entries) |e| g.nodes.getPtr(e.id).?.in_pack = true;
     }
 
     if (main_base == null and cruft_base == null) {
@@ -205,7 +207,7 @@ fn repack(
                 const in_main = if (main_pack) |mp| mp.by_id.contains(row.id) else false;
                 const in_cruft = if (cruft_pack) |cp| cp.by_id.contains(row.id) else false;
                 if (n.live and !in_main and !n.kept) continue :outer;
-                if (!n.live and cruft_cutoff == null and !in_cruft and !n.kept) continue :outer;
+                if (!n.live and !cruft_mod.expiresObjects(cruft_cutoff) and !in_cruft and !n.kept) continue :outer;
             }
             for ([_]Str{ ".idx", ".rev", ".bitmap", ".mtimes", ".pack" }) |ext| dir.deleteFile(io, g.fmt("{s}{s}", .{ old.base, ext })) catch |e| if (e != error.FileNotFound) return e;
         }

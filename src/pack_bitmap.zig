@@ -17,12 +17,16 @@ pub const opt_lookup_table: u16 = 0x10;
 pub const flag_reuse: u8 = 0x1;
 pub const max_xor_offset: u8 = 160;
 
+fn wordsFor(bits: usize) usize {
+    return bits / 64 + @as(usize, @intFromBool(bits % 64 != 0));
+}
+
 pub const Bitset = struct {
     words: []u64,
     num_bits: usize,
 
     pub fn init(a: A, num_bits: usize) !Bitset {
-        const nwords = (num_bits + 63) / 64;
+        const nwords = wordsFor(num_bits);
         const words = try a.alloc(u64, nwords);
         @memset(words, 0);
         return .{ .words = words, .num_bits = num_bits };
@@ -113,7 +117,7 @@ pub const Ewah = struct {
         var out: std.ArrayList(u64) = .empty;
         errdefer out.deinit(a);
         // Trim trailing all-zero words beyond bit_size.
-        var used = (bit_size + 63) / 64;
+        var used = wordsFor(bit_size);
         if (used > words.len) used = words.len;
         while (used > 0 and words[used - 1] == 0) used -= 1;
         if (used == 0) {
@@ -168,46 +172,56 @@ pub const Ewah = struct {
         try w.writeInt(u32, self.rlw_pos, .big);
     }
 
-    pub fn parse(a: A, data: Str, pos: *usize) !Ewah {
-        if (pos.* + 8 > data.len) return error.BadBitmap;
-        const bit_size = std.mem.readInt(u32, data[pos.*..][0..4], .big);
-        const word_len = std.mem.readInt(u32, data[pos.* + 4 ..][0..4], .big);
-        pos.* += 8;
-        const byte_len = std.math.mul(usize, word_len, 8) catch return error.BadBitmap;
-        if (pos.* + byte_len + 4 > data.len) return error.BadBitmap;
+    pub fn parse(a: A, data: Str, pos: *usize, num_bits: usize) !Ewah {
+        if (pos.* > data.len or data.len - pos.* < 12) return error.BadBitmap;
+        const rest = data[pos.*..];
+        const bit_size = std.mem.readInt(u32, rest[0..4], .big);
+        const word_len: usize = std.mem.readInt(u32, rest[4..8], .big);
+        // Git rounds commit bitmaps up to a complete word. Never let an
+        // untrusted bit_size determine the size of the decoded allocation.
+        if (wordsFor(bit_size) > wordsFor(num_bits) or word_len == 0 or word_len > (rest.len - 12) / 8)
+            return error.BadBitmap;
+        const end = 8 + word_len * 8;
+        const rlw_pos = std.mem.readInt(u32, rest[end..][0..4], .big);
+        if (rlw_pos >= word_len) return error.BadBitmap;
         const words = try a.alloc(u64, word_len);
-        for (words, 0..) |*slot, i| {
-            slot.* = std.mem.readInt(u64, data[pos.* + i * 8 ..][0..8], .big);
+        errdefer a.free(words);
+        for (words, 0..) |*slot, i| slot.* = std.mem.readInt(u64, rest[8 + i * 8 ..][0..8], .big);
+        const ew: Ewah = .{ .bit_size = bit_size, .words = words, .rlw_pos = rlw_pos };
+        try ew.expand(null);
+        pos.* += end + 4;
+        return ew;
+    }
+
+    // Validate even the type maps and entries that this query won't decode.
+    fn expand(self: Ewah, output: ?[]u64) !void {
+        const limit = wordsFor(self.bit_size);
+        var dst: usize = 0;
+        var i: usize = 0;
+        var last: usize = 0;
+        while (i < self.words.len) {
+            last = i;
+            const rlw = self.words[i];
+            i += 1;
+            const run: usize = rlwRunLen(rlw);
+            const lit: usize = rlwLitLen(rlw);
+            if (run > limit - dst or lit > limit - dst - run or lit > self.words.len - i)
+                return error.BadBitmap;
+            if (output) |words| {
+                @memset(words[dst..][0..run], if (rlwBit(rlw) == 1) std.math.maxInt(u64) else 0);
+                @memcpy(words[dst + run ..][0..lit], self.words[i..][0..lit]);
+            }
+            dst += run + lit;
+            i += lit;
         }
-        pos.* += byte_len;
-        const rlw_pos = std.mem.readInt(u32, data[pos.*..][0..4], .big);
-        pos.* += 4;
-        if (word_len > 0 and rlw_pos >= word_len) return error.BadBitmap;
-        return .{ .bit_size = bit_size, .words = words, .rlw_pos = rlw_pos };
+        if (self.words.len == 0 or last != self.rlw_pos or dst != limit) return error.BadBitmap;
     }
 
     pub fn decode(self: Ewah, a: A, num_bits: usize) !Bitset {
-        const bs = try Bitset.init(a, @max(num_bits, self.bit_size));
-        var dst: usize = 0;
-        var i: usize = 0;
-        while (i < self.words.len) {
-            const rlw = self.words[i];
-            i += 1;
-            const fill: u64 = if (rlwBit(rlw) == 1) std.math.maxInt(u64) else 0;
-            const run: usize = rlwRunLen(rlw);
-            const lit: usize = rlwLitLen(rlw);
-            if (i + lit > self.words.len) return error.BadBitmap;
-            if (run > 0) {
-                const end = @min(dst + run, bs.words.len);
-                if (dst < end) @memset(bs.words[dst..end], fill);
-                dst += run;
-            }
-            for (0..lit) |k| {
-                if (dst < bs.words.len) bs.words[dst] = self.words[i + k];
-                dst += 1;
-            }
-            i += lit;
-        }
+        if (wordsFor(self.bit_size) > wordsFor(num_bits)) return error.BadBitmap;
+        const bs = try Bitset.init(a, num_bits);
+        errdefer bs.deinit(a);
+        try self.expand(bs.words);
         // Mask trailing unused bits beyond num_bits if any.
         if (bs.words.len > 0 and (bs.num_bits & 63) != 0) {
             const mask = (@as(u64, 1) << @intCast(bs.num_bits & 63)) - 1;
@@ -236,7 +250,7 @@ pub const Bitmap = struct {
     by_idx_pos: std.AutoHashMapUnmanaged(u32, usize) = .empty,
 
     pub fn parse(a: A, algo: o.Algo, data: Str, num_objects: usize) !Bitmap {
-        const body = try pack.checked(algo, data);
+        var body = try pack.checked(algo, data);
         const h = algo.len();
         if (body.len < 12 + h) return error.BadBitmap;
         if (!std.mem.eql(u8, body[0..4], magic)) return error.BadBitmap;
@@ -248,25 +262,39 @@ pub const Bitmap = struct {
         const pack_sum = o.Oid.fromBytes(algo, body[12 .. 12 + h]);
         var pos: usize = 12 + h;
 
-        const commits = try Ewah.parse(a, body, &pos);
-        const trees = try Ewah.parse(a, body, &pos);
-        const blobs = try Ewah.parse(a, body, &pos);
-        const tags = try Ewah.parse(a, body, &pos);
+        // Optional tables follow the entries and cannot supply missing EWAH bytes.
+        if (entry_count > num_objects) return error.BadBitmap;
+        if (flags & opt_hash_cache != 0) {
+            if (num_objects > (body.len - pos) / 4) return error.BadBitmap;
+            body = body[0 .. body.len - num_objects * 4];
+        }
+        if (flags & opt_lookup_table != 0) {
+            if (entry_count > (body.len - pos) / 16) return error.BadBitmap;
+            body = body[0 .. body.len - @as(usize, entry_count) * 16];
+        }
+        const commits = try Ewah.parse(a, body, &pos, num_objects);
+        const trees = try Ewah.parse(a, body, &pos, num_objects);
+        const blobs = try Ewah.parse(a, body, &pos, num_objects);
+        const tags = try Ewah.parse(a, body, &pos, num_objects);
 
+        // Each entry needs six header bytes and at least one RLW (20 bytes).
+        if (entry_count > (body.len - pos) / 26) return error.BadBitmap;
         const entries = try a.alloc(Entry, entry_count);
         var by_idx: std.AutoHashMapUnmanaged(u32, usize) = .empty;
-        try by_idx.ensureTotalCapacity(a, entry_count);
         for (entries, 0..) |*e, i| {
-            if (pos + 6 > body.len) return error.BadBitmap;
+            if (body.len - pos < 6) return error.BadBitmap;
             const cpos = std.mem.readInt(u32, body[pos..][0..4], .big);
             const xor_off = body[pos + 4];
             const eflags = body[pos + 5];
             pos += 6;
-            if (xor_off > max_xor_offset or xor_off > i) return error.BadBitmap;
-            const ewah = try Ewah.parse(a, body, &pos);
+            if (cpos >= num_objects or xor_off > max_xor_offset or xor_off > i) return error.BadBitmap;
+            const ewah = try Ewah.parse(a, body, &pos, num_objects);
             e.* = .{ .commit_pos = cpos, .xor_offset = xor_off, .flags = eflags, .ewah = ewah };
-            by_idx.putAssumeCapacity(cpos, i);
+            const slot = try by_idx.getOrPut(a, cpos);
+            if (slot.found_existing) return error.BadBitmap;
+            slot.value_ptr.* = i;
         }
+        if (pos != body.len) return error.BadBitmap;
         return .{
             .flags = flags,
             .pack_sum = pack_sum,
@@ -285,7 +313,7 @@ pub const Bitmap = struct {
         var depth: usize = 0;
         var cur = entry_idx;
         while (true) {
-            if (depth >= chain.len) return error.BadBitmap;
+            if (cur >= self.entries.len or depth >= chain.len) return error.BadBitmap;
             chain[depth] = cur;
             depth += 1;
             const off = self.entries[cur].xor_offset;
@@ -542,7 +570,11 @@ pub const Loaded = struct {
             const idx_bytes = dir.readFileAlloc(r.io, idx_name, a, .unlimited) catch continue;
             const idx = pi.parse(a, r.algo, idx_bytes) catch continue;
             const bm_bytes = dir.readFileAlloc(r.io, file.name, a, .unlimited) catch continue;
-            const bm = Bitmap.parse(a, r.algo, bm_bytes, idx.rows.len) catch continue;
+            const bm = Bitmap.parse(a, r.algo, bm_bytes, idx.rows.len) catch |err| {
+                if (err == error.OutOfMemory) return err;
+                try std.Io.File.stderr().writeStreamingAll(r.io, "error: corrupted bitmap index\n");
+                continue;
+            };
             if (!bm.pack_sum.eql(idx.sum)) continue;
 
             // Build pack_pos <-> idx_pos mapping by sorting rows by pack offset.
@@ -780,7 +812,7 @@ test "ewah encode and decode roundtrip with runs and literals" {
     var buf = std.Io.Writer.Allocating.init(a);
     try ew.write(&buf.writer);
     var pos: usize = 0;
-    const parsed = try Ewah.parse(a, buf.written(), &pos);
+    const parsed = try Ewah.parse(a, buf.written(), &pos, bs.num_bits);
     try std.testing.expectEqual(buf.written().len, pos);
 
     const decoded = try parsed.decode(a, bs.num_bits);
@@ -802,4 +834,61 @@ test "ewah empty bitset roundtrip" {
 
     const decoded = try ew.decode(a, 128);
     try std.testing.expectEqual(@as(usize, 0), decoded.popcount());
+}
+
+test "reject truncated EWAH, invalid RLWs and expansion beyond the pack" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var buf: std.Io.Writer.Allocating = .init(a);
+    const ew: Ewah = .{ .bit_size = 64, .words = &.{ rlwMake(0, 0, 1), 1 }, .rlw_pos = 0 };
+    try ew.write(&buf.writer);
+    for (0..buf.written().len) |end| {
+        var pos: usize = 0;
+        try std.testing.expectError(error.BadBitmap, Ewah.parse(a, buf.written()[0..end], &pos, 1));
+    }
+    var pos: usize = std.math.maxInt(usize);
+    try std.testing.expectError(error.BadBitmap, Ewah.parse(a, buf.written(), &pos, 1));
+    for ([_]Ewah{
+        .{ .bit_size = 64, .words = &.{rlwMake(1, std.math.maxInt(u32), 0)}, .rlw_pos = 0 },
+        .{ .bit_size = 64, .words = &.{rlwMake(0, 0, 1)}, .rlw_pos = 0 },
+        .{ .bit_size = 64, .words = ew.words, .rlw_pos = 1 },
+        .{ .bit_size = std.math.maxInt(u32), .words = ew.words, .rlw_pos = 0 },
+    }) |invalid| {
+        try std.testing.expectError(error.BadBitmap, invalid.decode(a, 1));
+    }
+}
+
+test "bitmap truncation with recomputed checksum cannot consume extension tables" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var buf: std.Io.Writer.Allocating = .init(a);
+    const w = &buf.writer;
+    try w.writeAll(magic);
+    try w.writeInt(u16, 1, .big);
+    try w.writeInt(u16, opt_full_dag | opt_hash_cache | opt_lookup_table, .big);
+    try w.writeInt(u32, 1, .big);
+    try w.writeAll(&(@as([20]u8, @splat(0))));
+    const one: Ewah = .{ .bit_size = 1, .words = &.{ rlwMake(0, 0, 1), 1 }, .rlw_pos = 0 };
+    try one.write(w);
+    const empty: Ewah = .{ .bit_size = 0, .words = &.{0}, .rlw_pos = 0 };
+    for (0..3) |_| try empty.write(w);
+    const entry_offset = buf.written().len;
+    try w.writeAll(&(@as([6]u8, @splat(0))));
+    try one.write(w);
+    try w.writeInt(u32, 0, .big);
+    try w.writeInt(u64, entry_offset, .big);
+    try w.writeInt(u32, std.math.maxInt(u32), .big);
+    try w.writeInt(u32, 0, .big);
+    for (0..buf.written().len + 1) |end| {
+        const body = buf.written()[0..end];
+        const data = try std.mem.concat(a, u8, &.{ body, pack.checksum(.sha1, body).bytes() });
+        if (end < buf.written().len) {
+            try std.testing.expectError(error.BadBitmap, Bitmap.parse(a, .sha1, data, 1));
+        } else {
+            const bm = try Bitmap.parse(a, .sha1, data, 1);
+            try std.testing.expectError(error.BadBitmap, bm.resolve(a, bm.entries.len));
+        }
+    }
 }
