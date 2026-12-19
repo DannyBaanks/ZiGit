@@ -184,12 +184,14 @@ pub const Fetcher = struct {
                             while (lines.next()) |raw_line| {
                                 const line = std.mem.trim(u8, raw_line, " \t\r");
                                 if (line.len == 0 or line[0] == '#') continue;
+                                // Only http-alternates can name an absolute URL.
+                                if (eq(alt_file, "alternates") and (starts(line, "//") or std.mem.indexOf(u8, line, "://") != null)) continue;
                                 const resolved = resolveAlternateUrl(c, obj_base, line) orelse continue;
                                 const display_root = if (std.mem.endsWith(u8, resolved, "/objects"))
                                     resolved[0 .. resolved.len - "/objects".len]
                                 else
                                     resolved;
-                                if (!self.client.allow_alternates) {
+                                if (!self.client.follow_all) {
                                     c.err.print("warning: alternate disabled by http.followRedirects: {s}/\n", .{display_root}) catch {};
                                     continue;
                                 }
@@ -214,15 +216,7 @@ pub const Fetcher = struct {
     }
 
     fn resolveAlternateUrl(c: *Ctx, obj_base: Str, line: Str) ?Str {
-        if (starts(line, "http://") or starts(line, "https://")) {
-            return std.mem.trimEnd(u8, line, "/");
-        }
-        // Relative path from obj_base (e.g. "../../other.git/objects")
-        const base_uri = std.Uri.parse(fmt(c, "{s}/", .{obj_base})) catch return null;
-        var buf = c.gpa.alloc(u8, @max(line.len + 1024, 4096)) catch return null;
-        @memcpy(buf[0..line.len], line);
-        const next = base_uri.resolveInPlace(line.len, &buf) catch return null;
-        const out = fmt(c, "{f}", .{next});
+        const out = http_client.resolveUrl(c, fmt(c, "{s}/", .{obj_base}), line) catch return null;
         return std.mem.trimEnd(u8, out, "/");
     }
 

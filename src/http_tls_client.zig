@@ -699,10 +699,10 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                             };
                             const subject = try subject_cert.parse();
                             if (cert_index == 0) {
-                                // Verify the host on the first certificate.
+                                // Preserve SNI even when Git disables peer verification.
                                 switch (options.host) {
                                     .no_verification => {},
-                                    .explicit => try verifyHostOrIp(subject, host),
+                                    .explicit => if (options.ca != .no_verification) try verifyHostOrIp(subject, host),
                                 }
 
                                 // Keep track of the public key for the
@@ -1742,7 +1742,6 @@ else
         .ECDHE_RSA_WITH_AES_256_GCM_SHA384,
     });
 
-
 fn isIpLiteral(host: []const u8) bool {
     if (std.Io.net.IpAddress.parse(host, 0)) |_| return true else |_| return false;
 }
@@ -1930,4 +1929,16 @@ fn sendTls13HandshakeRecord(comptime P: type, output: *Writer, hs_msg: []const u
     const tag = rec_buf[tls.record_header_len + pt_len ..][0..P.AEAD.tag_length];
     P.AEAD.encrypt(ct, tag, pt_buf[0..pt_len], ad, nonce, key);
     try output.writeAll(rec_buf[0 .. tls.record_header_len + ct_len]);
+}
+
+test "TLS EOF without close_notify fails before another record can be read" {
+    var empty: Reader = .fixed("");
+    var client: Client = undefined;
+    client.input = &empty;
+    client.received_close_notify = false;
+    client.allow_truncation_attacks = false;
+    try std.testing.expectError(error.ReadFailed, readIndirect(&client));
+    try std.testing.expect(client.read_err.? == error.TlsConnectionTruncated);
+    client.received_close_notify = true;
+    try std.testing.expectError(error.EndOfStream, readIndirect(&client));
 }

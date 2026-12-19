@@ -19,6 +19,16 @@ const fmt = t.fmt;
 const hex = t.hex;
 
 pub fn runFetch(c: *Ctx, args: Args) !void {
+    fetch(c, args) catch |e| switch (e) {
+        error.ObjectNotFound => {
+            try c.err.writeAll("error: cannot obtain needed object\n");
+            c.exit(255);
+        },
+        else => return e,
+    };
+}
+
+fn fetch(c: *Ctx, args: Args) !void {
     const a = c.gpa;
     var commits = false;
     var trees = false;
@@ -194,6 +204,13 @@ pub fn runFetch(c: *Ctx, args: Args) !void {
 }
 
 pub fn runPush(c: *Ctx, args: Args) !void {
+    push(c, args) catch |e| switch (e) {
+        error.LockFailed => c.exit(1),
+        else => return e,
+    };
+}
+
+fn push(c: *Ctx, args: Args) !void {
     const a = c.gpa;
     var push_all = false;
     var dry_run = false;
@@ -349,6 +366,27 @@ pub fn runPush(c: *Ctx, args: Args) !void {
         return;
     }
 
+    // Lock info/refs and the affected branches before publishing any
+    // objects. Release previously acquired locks even if a later LOCK fails.
+    const info_url = fmt(c, "{s}/info/refs", .{base});
+    var locks: std.ArrayList(Lock) = .empty;
+    defer for (locks.items) |lock| unlockRef(c, &client, lock.url, lock.token);
+    try locks.ensureTotalCapacity(a, specs.items.len + 1);
+    try ensureRemoteDirs(c, &client, base, "info/refs");
+    locks.appendAssumeCapacity(try acquireLock(c, &client, info_url, "info/refs"));
+    for (specs.items, 0..) |sp, spec_index| {
+        if (sp.new_id) |new_id| {
+            if (remote_refs.get(sp.dst)) |old_id| {
+                if (old_id.eql(new_id)) continue;
+            }
+        }
+        try ensureRemoteDirs(c, &client, base, sp.dst);
+        const url_ref = fmt(c, "{s}/{s}", .{ base, sp.dst });
+        var lock = try acquireLock(c, &client, url_ref, sp.dst);
+        lock.spec_index = spec_index;
+        locks.appendAssumeCapacity(lock);
+    }
+
     // Upload missing loose objects via MKCOL + PUT
     var created_dirs = std.StringHashMapUnmanaged(void).empty;
     for (to_upload.items) |id| {
@@ -369,37 +407,23 @@ pub fn runPush(c: *Ctx, args: Args) !void {
         if (put_res.status < 200 or put_res.status >= 300) return error.HttpFailure;
     }
 
-    // Update refs on remote (LOCK -> PUT/DELETE -> UNLOCK)
-    var refs_changed = false;
-    for (specs.items) |sp| {
-        const ref_url = fmt(c, "{s}/{s}", .{ base, sp.dst });
+    for (locks.items[1..]) |lock| {
+        const sp = specs.items[lock.spec_index];
+        const hdrs = [_]http_client.Header{lock.condition(c)};
         if (sp.new_id) |new_id| {
-            if (remote_refs.get(sp.dst)) |old_id| {
-                if (old_id.eql(new_id)) continue;
-            }
-            try ensureRemoteDirs(c, &client, base, sp.dst);
-            const lock_token = tryLock(c, &client, ref_url);
-            defer if (lock_token) |tok| unlockRef(c, &client, ref_url, tok);
-
-            var put_hdrs: std.ArrayList(http_client.Header) = .empty;
-            if (lock_token) |tok| {
-                try put_hdrs.append(a, .{ .name = "If", .value = fmt(c, "(<{s}>)", .{tok}) });
-            }
             const ref_body = fmt(c, "{s}\n", .{hex(c, new_id)});
-            const put_res = try client.send("PUT", ref_url, "text/plain", put_hdrs.items, ref_body, true);
+            const put_res = try client.send("PUT", lock.url, "text/plain", &hdrs, ref_body, true);
             if (put_res.status < 200 or put_res.status >= 300) return error.HttpFailure;
             try remote_refs.put(a, sp.dst, new_id);
-            refs_changed = true;
         } else {
-            const del_res = try client.send("DELETE", ref_url, null, &.{}, null, true);
+            const del_res = try client.send("DELETE", lock.url, null, &hdrs, null, true);
             if (del_res.status != 404 and (del_res.status < 200 or del_res.status >= 300)) return error.HttpFailure;
             _ = remote_refs.remove(sp.dst);
-            refs_changed = true;
         }
     }
 
     // Update remote info/refs so dumb HTTP readers see the new refs
-    if (refs_changed) {
+    if (locks.items.len > 1) {
         var names: std.ArrayList(Str) = .empty;
         var it = remote_refs.keyIterator();
         while (it.next()) |k| try names.append(a, k.*);
@@ -420,15 +444,8 @@ pub fn runPush(c: *Ctx, args: Args) !void {
                 } else |_| {}
             }
         }
-        const info_url = fmt(c, "{s}/info/refs", .{base});
-        try ensureRemoteDirs(c, &client, base, "info/refs");
-        const lock_token = tryLock(c, &client, info_url);
-        defer if (lock_token) |tok| unlockRef(c, &client, info_url, tok);
-        var put_hdrs: std.ArrayList(http_client.Header) = .empty;
-        if (lock_token) |tok| {
-            try put_hdrs.append(a, .{ .name = "If", .value = fmt(c, "(<{s}>)", .{tok}) });
-        }
-        const put_res = try client.send("PUT", info_url, "text/plain", put_hdrs.items, info_buf.written(), true);
+        const hdrs = [_]http_client.Header{locks.items[0].condition(c)};
+        const put_res = try client.send("PUT", info_url, "text/plain", &hdrs, info_buf.written(), true);
         if (put_res.status < 200 or put_res.status >= 300) return error.HttpFailure;
     }
 }
@@ -462,12 +479,31 @@ fn ensureRemoteDirs(c: *Ctx, client: *http_client.HttpClient, base: Str, rel_pat
     }
 }
 
-fn tryLock(c: *Ctx, client: *http_client.HttpClient, url: Str) ?Str {
-    _ = c;
+const Lock = struct {
+    url: Str,
+    token: Str,
+    spec_index: usize = 0,
+
+    fn condition(self: Lock, c: *Ctx) http_client.Header {
+        return .{ .name = "If", .value = fmt(c, "(<{s}>)", .{self.token}) };
+    }
+};
+
+fn acquireLock(c: *Ctx, client: *http_client.HttpClient, url: Str, name: Str) !Lock {
     const hdrs = [_]http_client.Header{.{ .name = "Timeout", .value = "Second-600" }};
     const body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>";
-    const res = client.send("LOCK", url, "text/xml", &hdrs, body, true) catch return null;
-    if (res.status < 200 or res.status >= 300) return null;
+    const res = try client.send("LOCK", url, "text/xml", &hdrs, body, true);
+    if (res.status >= 200 and res.status < 300) {
+        if (lockToken(res)) |token| {
+            if (token.len > 0 and std.mem.indexOfAny(u8, token, "\r\n<>") == null)
+                return .{ .url = url, .token = token };
+        }
+    }
+    try c.err.print("error: cannot lock {s} (HTTP {d})\n", .{ name, res.status });
+    return error.LockFailed;
+}
+
+fn lockToken(res: http_client.Response) ?Str {
     if (res.getHeader("Lock-Token")) |lt| {
         return std.mem.trim(u8, lt, " \t<>");
     }

@@ -5,7 +5,6 @@ const Config = @import("config.zig").Config;
 const http_cfg = @import("http_config.zig");
 const http_cookie = @import("http_cookie.zig");
 const cred_mod = @import("net_credential.zig");
-const refs = @import("refs.zig");
 const t = @import("transport.zig");
 const Str = []const u8;
 const eq = t.eq;
@@ -50,8 +49,10 @@ pub const HttpClient = struct {
     cred: cred_mod.Credential,
     authorization: ?Str = null,
     approved: bool = false,
+    origin: std.Uri,
     follow_redirects: bool = true,
-    allow_alternates: bool = false,
+    follow_all: bool = false,
+    ssl_verify: bool = true,
     ssl_version: SslVersion = .default,
     ssl_cert: ?Str = null,
     ssl_key: ?Str = null,
@@ -60,22 +61,34 @@ pub const HttpClient = struct {
     ca_initialized: bool = false,
 
     pub fn init(c: *Ctx, cfg: *const Config, url: Str) !HttpClient {
+        return initForOrigin(c, cfg, url, true);
+    }
+
+    fn initForOrigin(c: *Ctx, cfg: *const Config, url: Str, original: bool) !HttpClient {
         const a = c.gpa;
         const follow = http_cfg.get(cfg, url, "followRedirects") orelse "initial";
-        const follow_all = !eq(follow, "initial") and refs.boolean(follow, false);
+        const initial = std.ascii.eqlIgnoreCase(follow, "initial");
+        const follow_all = !initial and http_cfg.getBool(cfg, url, "followRedirects", false);
         var self: HttpClient = .{
             .c = c,
             .cfg = cfg,
             .client = .{ .allocator = std.heap.smp_allocator, .io = c.io },
             .cred = try cred_mod.Credential.url(c, url, false),
-            .follow_redirects = eq(follow, "initial") or follow_all,
-            .allow_alternates = follow_all,
+            .origin = try std.Uri.parse(url),
+            .follow_redirects = initial or follow_all,
+            .follow_all = follow_all,
             .user_agent = c.env.get("GIT_HTTP_USER_AGENT") orelse http_cfg.get(cfg, url, "userAgent"),
         };
         errdefer self.client.deinit();
 
+        if (self.user_agent) |ua| try validateField(ua);
         try self.configureTls(url);
         try self.configureProxy(url);
+        if (!original) {
+            self.ssl_cert = null;
+            self.ssl_key = null;
+            return self;
+        }
         try http_cfg.collectExtraHeaders(a, cfg, url, &self.extra_headers);
 
         self.cookie_file = http_cfg.get(cfg, url, "cookieFile");
@@ -100,8 +113,8 @@ pub const HttpClient = struct {
     fn configureTls(self: *HttpClient, url: Str) !void {
         const c = self.c;
         const cfg = self.cfg;
-        const verify = c.env.get("GIT_SSL_NO_VERIFY") == null and http_cfg.getBool(cfg, url, "sslVerify", true);
-        if (!verify) return error.SslVerifyDisabledUnsupported;
+        // Git 2.43 checks presence, including an empty value or "0".
+        self.ssl_verify = c.env.get("GIT_SSL_NO_VERIFY") == null and http_cfg.getBool(cfg, url, "sslVerify", true);
 
         if (c.env.get("GIT_SSL_VERSION") orelse http_cfg.get(cfg, url, "sslVersion")) |v| {
             if (v.len == 0 or std.ascii.eqlIgnoreCase(v, "default") or
@@ -122,6 +135,7 @@ pub const HttpClient = struct {
         self.ssl_cert = c.env.get("GIT_SSL_CERT") orelse http_cfg.get(cfg, url, "sslCert");
         self.ssl_key = c.env.get("GIT_SSL_KEY") orelse http_cfg.get(cfg, url, "sslKey");
 
+        if (!self.ssl_verify) return;
         const info = c.env.get("GIT_SSL_CAINFO") orelse http_cfg.get(cfg, url, "sslCAInfo");
         const path = c.env.get("GIT_SSL_CAPATH") orelse http_cfg.get(cfg, url, "sslCAPath");
         if (info == null and path == null) return;
@@ -161,23 +175,66 @@ pub const HttpClient = struct {
         return null;
     }
 
-    fn isIpLiteral(host: Str) bool {
-        if (std.Io.net.IpAddress.parse(host, 0)) |_| return true else |_| return false;
+    pub fn sameOrigin(self: *const HttpClient, uri: std.Uri) !bool {
+        const origin = self.origin;
+        if (!std.ascii.eqlIgnoreCase(origin.scheme, uri.scheme)) return false;
+        const default = http_cfg.defaultPort(uri.scheme);
+        if ((origin.port orelse default) != (uri.port orelse default)) return false;
+        const a = self.c.gpa;
+        return std.ascii.eqlIgnoreCase((try origin.getHostAlloc(a)).bytes, (try uri.getHostAlloc(a)).bytes);
     }
 
-    fn needsCustomTransport(self: *const HttpClient, method: Str, uri: std.Uri, host: Str) bool {
-        if (parseStdMethod(method) == null) return true;
-        if (self.proxy != null) return true;
-        if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) {
-            if (isIpLiteral(host)) return true;
-            if (self.ssl_version != .default) return true;
-            if (self.ssl_cert != null or self.ssl_key != null) return true;
+    pub fn send(
+        self: *HttpClient,
+        method: Str,
+        url: Str,
+        content_type: ?Str,
+        req_headers: []const Header,
+        payload: ?[]const u8,
+        allow_auth: bool,
+    ) !Response {
+        var target = url;
+        for (0..6) |_| {
+            const res = try self.sendOnce(method, target, content_type, req_headers, payload, allow_auth);
+            if (!self.follow_all or !isRedirect(res.status) or
+                !(eq(method, "GET") or eq(method, "HEAD") or eq(method, "POST"))) return res;
+            const next = try resolveUrl(self.c, target, res.location orelse return error.BadRedirect);
+            if (!try self.sameOrigin(try std.Uri.parse(next))) {
+                try self.c.err.print("warning: redirecting to {s}\n", .{next});
+            }
+            target = next;
         }
-        return false;
+        return error.RedirectLoop;
+    }
+
+    // A redirected request or alternate must not reuse the original
+    // credential, auth retry, extra headers, cookie file or client key.
+    pub fn sendOnce(
+        self: *HttpClient,
+        method: Str,
+        url: Str,
+        content_type: ?Str,
+        req_headers: []const Header,
+        payload: ?[]const u8,
+        allow_auth: bool,
+    ) !Response {
+        try validateField(url);
+        if (content_type) |ct| try validateField(ct);
+        for (req_headers) |h| {
+            try validateField(h.name);
+            try validateField(h.value);
+        }
+        const uri = try std.Uri.parse(url);
+        if (http_cfg.defaultPort(uri.scheme) == 0) return error.BadRedirect;
+        if (try self.sameOrigin(uri)) return self.request(method, url, content_type, req_headers, payload, allow_auth);
+
+        var foreign = try initForOrigin(self.c, self.cfg, url, false);
+        defer foreign.deinit();
+        return foreign.request(method, url, content_type, req_headers, payload, false);
     }
 
     /// Execute a single HTTP request (handles 401 Basic auth retry automatically if `allow_auth`).
-    pub fn send(
+    fn request(
         self: *HttpClient,
         method: Str,
         url: Str,
@@ -195,6 +252,7 @@ pub const HttpClient = struct {
             uri.password = null;
             const host_name = try uri.getHostAlloc(a);
             const host = host_name.bytes;
+            try validateField(host);
             const path = componentRaw(uri.path);
             const now_sec = std.Io.Clock.real.now(c.io).toSeconds();
 
@@ -204,7 +262,9 @@ pub const HttpClient = struct {
             if (try self.jar.headerFor(a, uri.scheme, host, path, now_sec)) |cookie_hdr| {
                 try hdrs.append(a, .{ .name = "Cookie", .value = cookie_hdr });
             }
-            const use_custom = self.needsCustomTransport(method, uri, host);
+            // std.http.Client permits an unauthenticated EOF on TLS.
+            const use_custom = std.ascii.eqlIgnoreCase(uri.scheme, "https") or
+                self.proxy != null or parseStdMethod(method) == null;
             if (use_custom) {
                 if (self.user_agent) |ua| {
                     try hdrs.append(a, .{ .name = "User-Agent", .value = ua });
@@ -326,7 +386,7 @@ pub const HttpClient = struct {
         defer stream.close(c.io);
 
         if (is_https) {
-            try self.ensureCaBundle();
+            if (self.ssl_verify) try self.ensureCaBundle();
             const tls_mod = @import("http_tls.zig");
             return try tls_mod.exchangeHttps(self, &stream, method, uri, host, target_port, hdrs, content_type, payload);
         }
@@ -352,6 +412,31 @@ pub const HttpClient = struct {
         );
     }
 };
+
+fn validateField(value: Str) !void {
+    if (std.mem.indexOfAny(u8, value, "\r\n\x00") != null) return error.InvalidHeader;
+}
+
+pub fn isRedirect(status: u16) bool {
+    return switch (status) {
+        301, 302, 303, 307, 308 => true,
+        else => false,
+    };
+}
+
+pub fn resolveUrl(c: *Ctx, base: Str, location: Str) !Str {
+    if (location.len == 0 or location.len > 8192) return error.BadRedirect;
+    try validateField(location);
+    var uri = try std.Uri.parse(base);
+    uri.user = null;
+    uri.password = null;
+    var buffer = try c.gpa.alloc(u8, 2 * location.len + base.len + 1);
+    @memcpy(buffer[0..location.len], location);
+    const next = try uri.resolveInPlace(location.len, &buffer);
+    if (next.user != null or next.host == null or http_cfg.defaultPort(next.scheme) == 0)
+        return error.BadRedirect;
+    return fmt(c, "{f}", .{next});
+}
 
 fn componentRaw(comp: std.Uri.Component) Str {
     return switch (comp) {
@@ -479,9 +564,17 @@ pub fn exchangeHttp11(
             const sz_str = std.mem.sliceTo(std.mem.trimEnd(u8, sz_line, "\r\n"), ';');
             const n = try std.fmt.parseInt(usize, std.mem.trim(u8, sz_str, " \t"), 16);
             if (n > limit - buf.written().len) return error.StreamTooLong;
-            if (n == 0) break;
+            if (n == 0) {
+                // The last chunk is followed by trailers and a final empty line.
+                while (true) {
+                    const trailer = try r.takeDelimiterInclusive('\n');
+                    if (eq(trailer, "\r\n")) break;
+                    if (std.mem.indexOfScalar(u8, trailer, ':') == null) return error.HttpFailure;
+                }
+                break;
+            }
             try r.streamExact(&buf.writer, n);
-            _ = try r.takeDelimiterInclusive('\n');
+            if (!eq(try r.takeDelimiterInclusive('\n'), "\r\n")) return error.HttpFailure;
         }
         out.body = buf.written();
     } else if (content_length) |n| {
@@ -493,4 +586,21 @@ pub fn exchangeHttp11(
         out.body = try r.allocRemaining(a, .limited(limit));
     }
     return out;
+}
+
+test "redirects strip userinfo and distinguish origins by effective port" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var c: Ctx = undefined;
+    c.gpa = arena.allocator();
+    const base = "https://u:p@example.org/repo/info/refs";
+    var client: HttpClient = undefined;
+    client.c = &c;
+    client.origin = try std.Uri.parse(base);
+    try std.testing.expect(try client.sameOrigin(try std.Uri.parse("https://EXAMPLE.org:443/")));
+    try std.testing.expect(!try client.sameOrigin(try std.Uri.parse("https://example.org:8443/")));
+    try std.testing.expect(!try client.sameOrigin(try std.Uri.parse("http://example.org:443/")));
+    try std.testing.expectEqualStrings("https://example.org/other", try resolveUrl(&c, base, "/other"));
+    for ([_]Str{ "file:///repo", "https://u:p@other.org/", "/x\r\nX: injected" }) |url|
+        try std.testing.expectError(if (url[0] == '/') error.InvalidHeader else error.BadRedirect, resolveUrl(&c, base, url));
 }

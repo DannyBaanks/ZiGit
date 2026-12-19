@@ -32,7 +32,8 @@ pub const Jar = struct {
     pub fn parseNetscape(self: *Jar, a: Allocator, data: Str) !void {
         var lines = std.mem.splitScalar(u8, data, '\n');
         while (lines.next()) |raw_line| {
-            const line = std.mem.trimEnd(u8, raw_line, "\r");
+            // libcurl ends a Netscape record at the first CR or LF.
+            const line = std.mem.sliceTo(raw_line, '\r');
             if (line.len == 0) continue;
             var http_only = false;
             var rest = line;
@@ -51,7 +52,7 @@ pub const Jar = struct {
             const name_raw = fields.next() orelse continue;
             const value_raw = fields.rest();
             if (domain_raw.len == 0 or name_raw.len == 0) continue;
-            const expires = std.fmt.parseInt(i64, std.mem.trim(u8, expires_raw, " "), 10) catch 0;
+            const expires = std.fmt.parseInt(i64, std.mem.trim(u8, expires_raw, " "), 10) catch continue;
             const domain = std.mem.trimStart(u8, domain_raw, ".");
             try self.upsert(a, .{
                 .domain = try std.ascii.allocLowerString(a, domain),
@@ -67,6 +68,10 @@ pub const Jar = struct {
     }
 
     fn upsert(self: *Jar, a: Allocator, cookie: Cookie) !void {
+        // These fields are stored verbatim in tab-separated records.
+        for ([_]Str{ cookie.domain, cookie.path, cookie.name, cookie.value }) |field| {
+            for (field) |ch| if (std.ascii.isControl(ch)) return;
+        }
         for (self.cookies.items) |*existing| {
             if (std.ascii.eqlIgnoreCase(existing.domain, cookie.domain) and
                 std.mem.eql(u8, existing.path, cookie.path) and
@@ -115,6 +120,7 @@ pub const Jar = struct {
 
     /// Parse a single `Set-Cookie` header value and update the jar.
     pub fn ingestSetCookie(self: *Jar, a: Allocator, req_host: Str, req_path: Str, header_val: Str, now_sec: i64) !void {
+        if (std.mem.indexOfAny(u8, header_val, "\r\n\x00") != null) return;
         var parts = std.mem.splitScalar(u8, header_val, ';');
         const first = std.mem.trim(u8, parts.next() orelse return, " \t");
         const eq_pos = std.mem.indexOfScalar(u8, first, '=') orelse return;
@@ -147,7 +153,7 @@ pub const Jar = struct {
                     path = try a.dupe(u8, v);
                 } else if (std.ascii.eqlIgnoreCase(k, "max-age")) {
                     if (std.fmt.parseInt(i64, v, 10)) |delta| {
-                        expires = if (delta <= 0) 1 else now_sec + delta;
+                        expires = if (delta <= 0) 1 else now_sec +| delta;
                         has_max_age = true;
                     } else |_| {}
                 } else if (std.ascii.eqlIgnoreCase(k, "expires") and !has_max_age) {
@@ -260,4 +266,16 @@ test "netscape cookie parse and header generation" {
     try std.testing.expectEqualStrings("tok=xyz", h2);
     const h3 = try jar.headerFor(a, "http", "sub.example.com", "/repo/info/refs", 1000);
     try std.testing.expect(h3 == null);
+}
+
+test "cookie records cannot inject headers or extra jar columns" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var jar: Jar = .{};
+    try jar.parseNetscape(a, "example.org\tFALSE\t/\tFALSE\t0\tsess\tstart\rX-Injected: yes\n");
+    for ([_]Str{ "x=a\tb", "x=a\r\nX: b", "x=a; Path=/a\tb", "x=a\x00b" }) |header|
+        try jar.ingestSetCookie(a, "example.org", "/", header, 0);
+    try std.testing.expectEqual(1, jar.cookies.items.len);
+    try std.testing.expectEqualStrings("sess=start", (try jar.headerFor(a, "https", "example.org", "/", 0)).?);
 }

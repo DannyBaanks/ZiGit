@@ -15,7 +15,7 @@ pub const ParsedUrl = struct {
     wildcard: bool = false,
 };
 
-fn defaultPort(scheme: Str) u16 {
+pub fn defaultPort(scheme: Str) u16 {
     if (std.ascii.eqlIgnoreCase(scheme, "https")) return 443;
     if (std.ascii.eqlIgnoreCase(scheme, "http")) return 80;
     return 0;
@@ -174,12 +174,17 @@ pub fn collectExtraHeaders(a: Allocator, cfg: *const Config, url: Str, out: *std
             continue;
         }
         const i = std.mem.indexOfScalar(u8, entry.value, ':') orelse return error.InvalidHeader;
-        if (i == 0 or std.mem.indexOfAny(u8, entry.value, "\r\n") != null) return error.InvalidHeader;
+        if (i == 0 or std.mem.indexOfAny(u8, entry.value, "\r\n\x00") != null) return error.InvalidHeader;
         try out.append(a, .{
             .name = entry.value[0..i],
             .value = std.mem.trimStart(u8, entry.value[i + 1 ..], " \t"),
         });
     }
+}
+
+fn matchesPort(text: Str, port: u16) bool {
+    for (text) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return (std.fmt.parseInt(u16, text, 10) catch return false) == port;
 }
 
 pub fn noProxyMatches(no_proxy: Str, host: Str, port: u16) bool {
@@ -189,22 +194,19 @@ pub fn noProxyMatches(no_proxy: Str, host: Str, port: u16) bool {
         if (item.len == 0) continue;
         if (std.mem.eql(u8, item, "*")) return true;
 
-        var item_port: ?u16 = null;
+        // An invalid port is not a wildcard. parseInt also accepts signs
+        // and digit separators, which are not part of a URI port.
         if (std.mem.startsWith(u8, item, "[")) {
-            if (std.mem.indexOfScalar(u8, item, ']')) |close| {
-                const after = item[close + 1 ..];
-                if (after.len > 1 and after[0] == ':') {
-                    item_port = std.fmt.parseInt(u16, after[1..], 10) catch null;
-                }
-                item = item[1..close];
-            }
-        } else if (std.mem.lastIndexOfScalar(u8, item, ':')) |colon| {
-            if (std.mem.indexOfScalar(u8, item, ':') == colon) {
-                item_port = std.fmt.parseInt(u16, item[colon + 1 ..], 10) catch null;
+            const close = std.mem.indexOfScalar(u8, item, ']') orelse continue;
+            const after = item[close + 1 ..];
+            if (after.len > 0 and (after[0] != ':' or !matchesPort(after[1..], port))) continue;
+            item = item[1..close];
+        } else if (std.mem.indexOfScalar(u8, item, ':')) |colon| {
+            if (std.mem.lastIndexOfScalar(u8, item, ':') == colon) {
+                if (!matchesPort(item[colon + 1 ..], port)) continue;
                 item = item[0..colon];
             }
         }
-        if (item_port) |p| if (p != port) continue;
 
         const clean = std.mem.trimStart(u8, item, ".");
         if (clean.len == 0) continue;
@@ -302,6 +304,10 @@ test "no_proxy matching" {
     try std.testing.expect(!noProxyMatches("localhost,127.0.0.1,.example.com", "notexample.com", 443));
     try std.testing.expect(noProxyMatches("127.0.0.1:8080", "127.0.0.1", 8080));
     try std.testing.expect(!noProxyMatches("127.0.0.1:8080", "127.0.0.1", 9090));
+    for ([_]Str{ "host:", "host:bad", "host:65536", "host:+80", "host:8_0" }) |item|
+        try std.testing.expect(!noProxyMatches(item, "host", 80));
+    try std.testing.expect(!noProxyMatches("[::1]:bad,[::1]junk", "::1", 443));
+    try std.testing.expect(noProxyMatches("host:bad,host", "host", 80));
     try std.testing.expect(noProxyMatches("*", "anything.org", 80));
 }
 

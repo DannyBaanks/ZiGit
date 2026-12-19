@@ -1,4 +1,4 @@
-//! Custom HTTPS exchange using `http_tls_client.zig` for IP-in-SAN verification,
+//! HTTPS exchange with authenticated EOF, IP-in-SAN verification,
 //! `http.sslVersion`, and `http.sslCert`/`http.sslKey` (client certificates).
 const std = @import("std");
 const http_client = @import("http_client.zig");
@@ -43,7 +43,7 @@ pub fn exchangeHttps(
 
     var tls_conn = try TlsClient.init(&sr.interface, &sw.interface, .{
         .host = .{ .explicit = host },
-        .ca = .{
+        .ca = if (!client.ssl_verify) .no_verification else .{
             .bundle = .{
                 .gpa = client.client.allocator,
                 .io = c.io,
@@ -55,12 +55,12 @@ pub fn exchangeHttps(
         .write_buffer = tls_w_buf,
         .entropy = &entropy,
         .realtime_now = std.Io.Clock.real.now(c.io),
-        .allow_truncation_attacks = true,
+        .allow_truncation_attacks = false,
         .version_policy = version_policy,
         .client_auth = client_auth,
     });
 
-    return try http_client.exchangeHttp11(
+    return http_client.exchangeHttp11(
         c,
         &tls_conn.reader,
         &tls_conn.writer,
@@ -74,7 +74,12 @@ pub fn exchangeHttps(
         hdrs,
         content_type,
         payload,
-    );
+    ) catch |err| {
+        if (err == error.ReadFailed) {
+            if (tls_conn.read_err) |cause| return cause;
+        }
+        return err;
+    };
 }
 
 fn loadClientAuth(c: *@import("main.zig").Ctx, cert_path: ?Str, key_path: ?Str) !?TlsClient.Options.ClientAuth {

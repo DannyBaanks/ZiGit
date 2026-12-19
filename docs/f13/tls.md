@@ -10,10 +10,31 @@ outside the system store: every `https://` clone failed with
 * `GIT_SSL_CAINFO` / `http.sslCAInfo` (a PEM file) and `GIT_SSL_CAPATH` /
   `http.sslCAPath` (a directory of hashed certificates). As in git they replace
   the system roots, and the environment wins over the configuration.
-  Implemented in `src/net_http.zig` (`Session.trustFromConfig`).
-* `http.sslVerify=false` and `GIT_SSL_NO_VERIFY` are **refused** with
-  `SslVerifyDisabledUnsupported` instead of being ignored: std.http.Client has
-  no way to skip verification, and silently verifying would hide the setting.
+  See `HttpClient.configureTls` in `src/http_client.zig`.
+* Verification is on by default. Git 2.43 checks whether
+  `GIT_SSL_NO_VERIFY` exists. Even an empty string, `0` or `false` disables
+  certificate and hostname verification, overriding `http.sslVerify=true`.
+  Unset it to restore the configured policy. SNI remains enabled for DNS names.
+* HTTPS uses `src/http_tls_client.zig` for both DNS names and IP literals.
+  A response delimited by EOF needs TLS `close_notify`. A complete
+  Content-Length or chunked body can finish without waiting for TLS shutdown.
+
+## HTTP regression checks
+
+The new loopback cases in `tests/cases.d/http.sh` and `tests/tls.sh` are
+NOT_DEMONSTRATED in the sandbox, which blocks TCP sockets. An offline
+comparison with Git 2.43 over local pipes exercised EOF, framed responses,
+verification settings, cross-port redirects and alternates, cookie records,
+invalid proxy exclusions and WebDAV 423. This used a test build with a pipe
+transport. The regular binary also runs `http.ssl-config-local` without TCP.
+
+Git follows discovery redirects with `initial` or `true`. Object alternates
+require `true`. ZiGit warns and isolates the destination on a change of
+scheme, host or effective port. Git can forward custom headers to alternates
+and reuse sensitive headers on subsequent requests. ZiGit suppresses them.
+Git with the tested libcurl also sends CRLF embedded in `http.userAgent` or
+`http.extraHeader`. ZiGit rejects both. The differential suite marks these
+intentional differences as `known`.
 
 ## Verified (`zig build tls`, `tests/tls.sh`)
 
@@ -35,8 +56,7 @@ Also checked by hand: a clone from github.com still works with the system CA.
 * Connecting by IP address now works: the TLS client in `src/http_tls_client.zig`
   checks `iPAddress` SAN entries and omits SNI for IP literals (this table was
   a documented divergence until the dumb-HTTP/TLS work).
-* `sslVerify=false` and `GIT_SSL_NO_VERIFY` are rejected with an error.
-  Client certificates, per-URL settings, `http.sslVersion` and HTTP proxies
+* Client certificates, per-URL settings, `http.sslVersion` and HTTP proxies
   have differential cases in `tests/cases.d/http.sh`; the TLS ones compare the
   exit code only. `https://` proxies are refused, and there is no pinning.
 * Only RSA-2048 server certificates were tested against the local server;

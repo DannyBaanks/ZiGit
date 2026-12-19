@@ -4,6 +4,7 @@
 # Each case states what git does and what zigit must do. A case where they differ is a known,
 # documented difference: zigit must refuse (fail closed) instead of accepting.
 set -u
+unset GIT_SSL_NO_VERIFY
 Z=$(realpath "$1"); here=$(cd "$(dirname "$0")" && pwd)
 command -v openssl >/dev/null && command -v python3 >/dev/null || { echo "tls: openssl and python3 required"; exit 77; }
 T=$(mktemp -d); SP=; trap 'kill $SP 2>/dev/null; rm -rf "$T"' EXIT; cd "$T"
@@ -32,6 +33,9 @@ run() { # client host mode -> ok|fail
     envca) env+=("GIT_SSL_CAINFO=$T/ca.pem");;
     other) args=(-c "http.sslCAInfo=$T/other.pem");;
     capath) args=(-c "http.sslCAPath=$T/cadir");;
+    zero) env+=("GIT_SSL_NO_VERIFY=0"); args=(-c http.sslVerify=true);;
+    empty) env+=("GIT_SSL_NO_VERIFY=");;
+    off) args=(-c http.sslVerify=false);;
     none) ;;
   esac
   if [ "$cli" = git ]; then c=(git); else c=("$Z"); fi
@@ -55,5 +59,8 @@ check "untrusted (no CA given)"  good any localhost none   fail fail
 check "wrong CA"                 good any localhost other  fail fail
 check "hostname mismatch"        wrongname any localhost ca fail fail
 check "expired certificate"      expired any localhost ca fail fail
+check "GIT_SSL_NO_VERIFY=0"      wrongname any localhost zero ok ok
+check "GIT_SSL_NO_VERIFY empty"  good any localhost empty ok ok
+check "http.sslVerify=false"     wrongname any localhost off ok ok
 check "connect by IP (SAN IP:)"  good any 127.0.0.1 ca     ok ok
 [ $fail = 0 ] && echo "tls: all cases as expected" || { echo "tls: $fail case(s) differ"; exit 1; }

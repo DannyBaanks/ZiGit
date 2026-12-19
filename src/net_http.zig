@@ -64,7 +64,7 @@ pub const Session = struct {
 
         for (0..6) |_| {
             const full_url = fmt(c, "{s}{s}", .{ self.base, suffix });
-            const res = try self.http.send("GET", full_url, null, req_headers.items, null, true);
+            const res = try self.http.sendOnce("GET", full_url, null, req_headers.items, null, true);
             switch (res.status) {
                 200 => {
                     const ct = std.mem.sliceTo(res.content_type orelse "", ';');
@@ -91,21 +91,14 @@ pub const Session = struct {
                     self.response = .fixed(adv.written());
                     return;
                 },
-                301, 302, 307, 308 => {
+                301, 302, 303, 307, 308 => {
                     if (!self.http.follow_redirects) return error.RedirectDenied;
                     const location = res.location orelse return error.BadRedirect;
-                    if (location.len > 8192 or !std.mem.endsWith(u8, location, suffix)) return error.BadRedirect;
-                    const uri = try std.Uri.parse(full_url);
-                    var buffer = try a.alloc(u8, 16384);
-                    @memcpy(buffer[0..location.len], location);
-                    const next = try uri.resolveInPlace(location.len, &buffer);
-                    // Keep credentials, custom headers and POSTs on the original origin.
-                    if (!eq(uri.scheme, next.scheme) or uri.port != next.port or !std.ascii.eqlIgnoreCase((try uri.getHostAlloc(a)).bytes, (try next.getHostAlloc(a)).bytes)) {
-                        return error.RedirectDenied;
-                    }
-                    const target = fmt(c, "{f}", .{next});
+                    const target = try http_client.resolveUrl(c, full_url, location);
                     if (!std.mem.endsWith(u8, target, suffix)) return error.BadRedirect;
                     self.base = target[0 .. target.len - suffix.len];
+                    if (!try self.http.sameOrigin(try std.Uri.parse(target)))
+                        try c.err.print("warning: redirecting to {s}/\n", .{self.base});
                     continue;
                 },
                 else => return error.HttpFailure,
@@ -140,7 +133,7 @@ pub const Session = struct {
         const full_url = fmt(c, "{s}{s}", .{ self.base, suffix });
         const res = try self.http.send("POST", full_url, req_ct, req_headers.items, payload, true);
         if (res.status != 200) {
-            if (res.status == 301 or res.status == 302 or res.status == 307 or res.status == 308) return error.RedirectDenied;
+            if (http_client.isRedirect(res.status)) return error.RedirectDenied;
             return error.HttpFailure;
         }
         if (!eq(std.mem.sliceTo(res.content_type orelse "", ';'), expected)) return error.BadContentType;

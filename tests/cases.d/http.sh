@@ -2,6 +2,18 @@
 # http.<url>.*, http.sslVersion, http.sslCert/sslKey, and HTTPS IP-in-SAN.
 # shellcheck shell=bash disable=SC2016
 
+# A local object exercises HTTP configuration without opening a socket.
+# The separate tls-no-verify case checks the handshake against an untrusted CA.
+t http.ssl-config-local exact '
+git init -qb main work &&
+git -C work commit -qm local --allow-empty &&
+oid=$(git -C work rev-parse HEAD) || exit 1
+unset GIT_SSL_NO_VERIFY
+for value in 0 false "" 1; do
+    GIT_SSL_NO_VERIFY="$value" timeout 15 $G -C work -c http.sslVerify=true http-fetch -a "$oid" https://example.invalid/r || exit $?
+done
+timeout 15 $G -C work -c http.sslVerify=false http-fetch -a "$oid" https://example.invalid/r'
+
 if python3 "$HERE/net_loopback.py" port >/dev/null; then
 
 http_setup='
@@ -105,6 +117,80 @@ kill $SP 2>/dev/null; wait $SP 2>/dev/null || true
 rm -rf work srvroot copy copy_def
 exit $rc'
 
+# Two origins on the same host, with a record of headers received by the second.
+http_origins="$http_setup"'
+mkdir -p child/objects/info &&
+cp -r bare.git/info bare.git/HEAD child/ &&
+cat >origins.py <<\PY
+import http.server, threading
+class Target(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if "info/refs" in self.path:
+            open("discovery", "a").write(str("Authorization" in self.headers or "Cookie" in self.headers) + "\n")
+        elif "objects/" in self.path and ("Authorization" in self.headers or "X-Private" in self.headers):
+            open("forwarded", "w").write("received\n")
+        super().do_GET()
+class Source(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if "X-Injected" in self.headers:
+            open("injected", "w").write("received\n")
+        if self.path.startswith("/start/"):
+            self.send_response(302)
+            self.send_header("Location", base + self.path[len("/start"):])
+            self.end_headers()
+        else:
+            super().do_GET()
+target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Target)
+base = f"http://127.0.0.1:{target.server_port}/bare.git"
+open("child/objects/info/http-alternates", "w").write(base + "/objects\n")
+threading.Thread(target=target.serve_forever, daemon=True).start()
+source = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Source)
+open("ports", "w").write(f"{source.server_port} {target.server_port}\n")
+source.serve_forever()
+PY
+python3 origins.py >/dev/null 2>&1 &
+SP=$!; trap "kill $SP 2>/dev/null || true" EXIT
+for _ in $(seq 50); do [ -s ports ] && break; sleep .05; done
+read -r P Q <ports || exit 1
+url="http://127.0.0.1:$P"
+oid=$(git -C work rev-parse HEAD)'
+
+t http.redirect-origin exit "$http_origins"'
+for follow in false initial true; do
+    timeout 15 $G -c http.followRedirects=$follow -c "http.extraHeader=Authorization: Basic YTpi" \
+        -c "http.extraHeader=Cookie: tok=private" ls-remote "$url/start" 2>err
+    echo "$follow $?"
+    if [ "$follow" != false ]; then sed "s/:$Q\//:<PORT>\//g" err; fi
+done
+cat discovery'
+
+t http.alternate-origin exit "$http_origins"'
+for follow in false initial true; do
+    git init -q "$follow" || exit 1
+    timeout 15 $G -c http.followRedirects=$follow -C "$follow" http-fetch -a "$oid" "$url/child" 2>err
+    echo "$follow $?"
+    sed -n "s/:$Q\//:<PORT>\//gp" err
+done
+git -C true cat-file -p "$oid:a.txt"'
+
+t http.alternate-private known "$http_origins"'
+git init -q dst &&
+timeout 15 $G -C dst -c http.followRedirects=true -c "http.extraHeader=X-Private: sentinel" http-fetch -a "$oid" "$url/child" &&
+git -C dst cat-file -p "$oid:a.txt" &&
+if test -f forwarded; then cat forwarded; else echo isolated; fi' \
+    "git 2.43 forwards extra headers to alternate stores. ZiGit isolates the other origin"
+
+for key in userAgent extraHeader; do
+    t "http.crlf-$key" known "$http_origins"'
+    value=$(printf "test\r\nX-Injected: yes")
+    if [ "$key" = extraHeader ]; then value="X-Test: $value"; fi
+    timeout 15 $G -c "http.$key=$value" ls-remote "$url/child"
+    rc=$?
+    if test -f injected; then cat injected; fi
+    exit $rc' \
+        "git 2.43/libcurl sends embedded CRLF in $key. ZiGit refuses it before connecting"
+done
+
 # 4. GIT_SMART_HTTP=0 forces dumb HTTP (no ?service= query parameter)
 t http.dumb-force-env exact "$http_setup"' &&
 cat >force_srv.py <<\PY
@@ -161,7 +247,7 @@ rm -rf work bare.git dst1 dst2 dst3
 exit $rc'
 
 # 6. Standalone http-push over WebDAV (initial push, ff push, dry-run, non-ff reject, force, delete)
-t http.push-webdav exit '
+http_dav_setup='
 git init -qb main work &&
 printf "v1\n" >work/f.txt &&
 git -C work add f.txt &&
@@ -261,6 +347,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self._send(204)
     def do_LOCK(self):
         _ = self._body()
+        if os.path.exists("deny") and self.path == open("deny").read().strip():
+            open("denied", "a").write(self.path + "\n")
+            return self._send(423)
         tok = "opaquelocktoken:test-lock-1"
         xml = f"<?xml version=\"1.0\" encoding=\"utf-8\"?><D:prop xmlns:D=\"DAV:\"><D:lockdiscovery><D:activelock><D:locktoken><D:href>{tok}</D:href></D:locktoken><D:timeout>Second-600</D:timeout></D:activelock></D:lockdiscovery></D:prop>".encode()
         self._send(200, xml, "text/xml; charset=utf-8", {"Lock-Token": f"<{tok}>"})
@@ -274,7 +363,9 @@ PY
 python3 dav_srv.py remote.git port >/dev/null 2>&1 &
 SP=$!; trap "kill $SP 2>/dev/null || true" EXIT
 for _ in $(seq 50); do [ -s port ] && break; sleep .05; done
-P=$(cat port)
+P=$(cat port)'
+
+t http.push-webdav exit "$http_dav_setup"'
 timeout 15 $G -C work http-push "http://127.0.0.1:$P/" main topic &&
 git -C remote.git show-ref &&
 git -C remote.git fsck --strict &&
@@ -300,8 +391,19 @@ kill $SP 2>/dev/null; wait $SP 2>/dev/null || true
 rm -rf work remote.git
 exit $rc'
 
+t http.push-locked exit "$http_dav_setup"'
+for path in /info/refs /refs/heads/main; do
+    echo "$path" >deny
+    timeout 15 $G -C work http-push "http://127.0.0.1:$P/" main
+    echo "push $path: $?"
+    cat denied
+    git -C remote.git show-ref
+    git -C remote.git count-objects
+    cat remote.git/info/refs
+done'
+
 # 7. HTTP proxy (http.proxy, http_proxy env, no_proxy, empty http.proxy="", auth, scheme-less)
-t http.proxy-http exact "$http_setup && $http_static_srv"'
+http_proxy_setup="$http_setup && $http_static_srv"'
 cat >proxy_srv.py <<\PY
 import base64, http.client, http.server, sys, urllib.parse
 portfile, logf, req_auth = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -351,7 +453,18 @@ python3 proxy_srv.py apport aplog "puser:ppass" >/dev/null 2>&1 &
 APP=$!
 trap "kill $SP $PP $APP 2>/dev/null || true" EXIT
 for _ in $(seq 50); do [ -s sport ] && [ -s pport ] && [ -s apport ] && break; sleep .05; done
-S=$(cat sport); P=$(cat pport); AP=$(cat apport)
+S=$(cat sport); P=$(cat pport); AP=$(cat apport)'
+
+t http.proxy-invalid-no-proxy-port exact "$http_proxy_setup"'
+unset no_proxy
+export http_proxy="http://127.0.0.1:$P"
+for port in bad 99999 "" +$S; do
+    : >plog
+    NO_PROXY="127.0.0.1:$port" timeout 15 $G ls-remote "http://127.0.0.1:$S" || exit $?
+    cat plog
+done'
+
+t http.proxy-http exact "$http_proxy_setup"'
 timeout 15 $G -c "http.proxy=http://127.0.0.1:$P" clone -q "http://127.0.0.1:$S" c1 &&
 grep -q "GET /info/refs" plog && echo proxy-cfg-ok &&
 : >plog &&
@@ -375,7 +488,7 @@ rm -rf work bare.git c1 c2 c3 c4 c5 c6
 exit $rc'
 
 # 8. Cookies: http.cookieFile (Netscape + #HttpOnly_ + expired ignored) and http.saveCookies
-t http.cookies exact "$http_setup"' &&
+http_cookie_setup="$http_setup"' &&
 cat >cookie_srv.py <<\PY
 import functools, http.server, sys
 root, portfile, mode, logf = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -390,10 +503,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             if "tok=secret" not in ck or "old=dead" in ck:
                 self.send_response(403); self.send_header("Content-Length", "0"); self.end_headers(); return
             super().do_GET()
-        elif mode == "set":
+        elif mode in ("set", "controls"):
             if "info/refs" in self.path:
                 data = open(f"{root}/info/refs", "rb").read()
                 self.send_response(200)
+                if mode == "controls":
+                    self.send_header("Set-Cookie", "bad=tab\tvalue; Path=/")
                 self.send_header("Set-Cookie", "sid=xyz99; Path=/; Max-Age=3600")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -404,6 +519,18 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, dir
 open(portfile, "w").write(str(srv.server_port))
 srv.serve_forever()
 PY
+'
+
+t http.cookie-controls exact "$http_cookie_setup"'
+python3 cookie_srv.py bare.git port controls log >/dev/null 2>&1 &
+SP=$!; trap "kill $SP 2>/dev/null || true" EXIT
+for _ in $(seq 50); do [ -s port ] && break; sleep .05; done
+printf "127.0.0.1\tFALSE\t/\tFALSE\t0\tsess\tstart\rX-Injected: yes\n" >jar
+timeout 15 $G -c "http.cookieFile=$PWD/jar" -c http.saveCookies=true ls-remote "http://127.0.0.1:$(cat port)" &&
+cat log &&
+awk -F "\t" "!/^#/ && NF {print NF, \$6, \$7}" jar | sort'
+
+t http.cookies exact "$http_cookie_setup"'
 python3 cookie_srv.py bare.git p1 require log1 >/dev/null 2>&1 &
 SP1=$!
 python3 cookie_srv.py bare.git p2 set log2 >/dev/null 2>&1 &
@@ -471,6 +598,61 @@ rm -rf work bare.git repos
 exit $rc'
 
 if command -v openssl >/dev/null; then
+
+# A complete response can end at its declared length. Only an EOF-delimited
+# response needs a TLS close_notify. Exercise DNS and IP connections.
+http_tls_framing="$http_setup"' &&
+openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 2 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>/dev/null &&
+cat >framing.py <<\PY
+import http.server, ssl
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        mode = self.path.split("/")[1]
+        name = "info/refs" if "/info/refs" in self.path else "HEAD"
+        data = open("bare.git/" + name, "rb").read()
+        self.send_response(200)
+        self.send_header("Connection", "close")
+        if mode == "length":
+            self.send_header("Content-Length", str(len(data)))
+        if mode == "chunked":
+            self.send_header("Transfer-Encoding", "chunked")
+            data = b"%x\r\n" % len(data) + data + b"\r\n0\r\n\r\n"
+        self.end_headers()
+        self.wfile.write(data)
+        if mode == "clean":
+            self.connection.settimeout(3)
+            try: self.connection.unwrap()
+            except OSError: pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain("c.pem", "k.pem")
+server.socket = ctx.wrap_socket(server.socket, server_side=True)
+open("port", "w").write(str(server.server_port))
+server.serve_forever()
+PY
+python3 framing.py >/dev/null 2>&1 &
+SP=$!; trap "kill $SP 2>/dev/null || true" EXIT
+for _ in $(seq 100); do [ -s port ] && break; sleep .05; done
+P=$(cat port) || exit 1
+unset GIT_SSL_NO_VERIFY'
+
+t http.tls-framing exit "$http_tls_framing"'
+for host in localhost 127.0.0.1; do
+    for mode in length chunked clean abrupt; do
+        timeout 30 $G -c "http.sslCAInfo=$PWD/c.pem" ls-remote "https://$host:$P/$mode"
+        echo "$host $mode $?"
+    done
+done'
+
+t http.tls-no-verify exit "$http_tls_framing"'
+url="https://localhost:$P/length"
+timeout 30 $G ls-remote "$url"
+echo "unset $?"
+for value in 0 false "" 1; do
+    GIT_SSL_NO_VERIFY="$value" timeout 30 $G -c http.sslVerify=true ls-remote "$url"
+    echo "defined [$value] $?"
+done'
+
 
 # 10. HTTPS IP-in-SAN (accepts matching IP SAN, rejects missing/wrong IP SAN)
 t http.tls-ip-san exit "$http_setup"' &&

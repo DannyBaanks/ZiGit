@@ -143,15 +143,11 @@ fn get(c: *Ctx, cfg: *const Config, arg: Str) !void {
 }
 fn httpRead(c: *Ctx, cfg: *const Config, url: Str) !Str {
     (try endpoint(c, url)).check(c, cfg);
-    var client: std.http.Client = .{ .allocator = std.heap.smp_allocator, .io = c.io };
+    var client = try @import("http_client.zig").HttpClient.init(c, cfg, url);
     defer client.deinit();
-    var req = try client.request(.GET, try std.Uri.parse(url), .{ .redirect_behavior = .unhandled });
-    defer req.deinit();
-    try req.sendBodiless();
-    var res = try req.receiveHead(&.{});
-    if (res.head.status != .ok) return error.HttpFailure;
-    var buf: [8192]u8 = undefined;
-    return res.reader(&buf).allocRemaining(c.gpa, .limited(128 * 1024 * 1024));
+    const res = try client.send("GET", url, null, &.{}, null, true);
+    if (res.status != 200) return error.HttpFailure;
+    return res.body;
 }
 
 pub fn run(c: *Ctx, args: []const [:0]const u8, input: *std.Io.Reader) !void {
